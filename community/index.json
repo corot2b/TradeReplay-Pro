@@ -1,0 +1,349 @@
+{
+  "version": 1,
+  "updated": "2026-12-02T10:04:39Z",
+  "scripts": [
+    {
+      "id": "tradereplay-ema-cross-signals",
+      "issue": null,
+      "name": "EMA Cross Signals",
+      "description": "Two EMAs with a shaded gap and buy/sell markers where they cross.",
+      "kind": "indicator",
+      "tags": [
+        "ema",
+        "crossover"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:41Z",
+      "updated": "2026-11-23T01:07:00Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-ema-cross-signals.js",
+      "size": 793,
+      "sha256": "ab52c8d593cbb4707bd5438087feb56e711a645b65ef86c0088894d9789a6468"
+    },
+    {
+      "id": "tradereplay-rsi-zones",
+      "issue": null,
+      "name": "RSI Zones",
+      "description": "RSI in its own pane; the line turns red when overbought and green when oversold.",
+      "kind": "indicator",
+      "tags": [
+        "rsi"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:42Z",
+      "updated": "2026-11-23T01:07:00Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-rsi-zones.js",
+      "size": 602,
+      "sha256": "2c5fb2641aa8a627f6664e0ed8458a99b99ffb858302d126cfe88cc2f118e439"
+    },
+    {
+      "id": "tradereplay-volume-spikes",
+      "issue": null,
+      "name": "Volume Spikes",
+      "description": "Marks bars whose volume is far above its recent average.",
+      "kind": "indicator",
+      "tags": [
+        "volume"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:43Z",
+      "updated": "2026-11-23T01:07:00Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-volume-spikes.js",
+      "size": 668,
+      "sha256": "45c6913559a8b51cf7cc1050faa0ea246f50457140f7b73c19ae931acf639391"
+    },
+    {
+      "id": "tradereplay-macd-colors",
+      "issue": null,
+      "name": "MACD Colors",
+      "description": "MACD with a histogram colored by direction and whether it is growing or fading.",
+      "kind": "indicator",
+      "tags": [
+        "macd"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:44Z",
+      "updated": "2026-11-23T01:07:00Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-macd-colors.js",
+      "size": 648,
+      "sha256": "ec6c9026d7775ac2cc1e8ae56ec4ae992db2fbadd0e5d14c41697cd66080b708"
+    },
+    {
+      "id": "tradereplay-ema-cross-strategy",
+      "issue": null,
+      "name": "EMA Cross Strategy",
+      "description": "Goes long when the fast EMA crosses above the slow one and short when it crosses below, with a stop loss and a take profit on every trade. Results appear in the Strategy tester.",
+      "kind": "strategy",
+      "tags": [
+        "ema"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:45Z",
+      "updated": "2026-11-23T01:07:00Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-ema-cross-strategy.js",
+      "size": 969,
+      "sha256": "61fd40f581578bedda3ff9fef04e0cb472da4e02db98fe3fda50dfe0708d6f27"
+    },
+    {
+      "id": "tradereplay-rsi-mean-reversion",
+      "issue": null,
+      "name": "RSI Mean Reversion",
+      "description": "Buys when RSI climbs back above the oversold level and sells when it reaches the exit level.",
+      "kind": "strategy",
+      "tags": [
+        "rsi",
+        "mean-reversion"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:46Z",
+      "updated": "2026-11-23T01:07:00Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-rsi-mean-reversion.js",
+      "size": 759,
+      "sha256": "6e41a9fe8896c78d3a50f00846725da27716c224fbe0fe8f2cfc8b62ff7dcd81"
+    },
+    {
+      "id": "tradereplay-breakout-trailing-stop",
+      "issue": null,
+      "name": "Breakout + Trailing Stop",
+      "description": "Buys a breakout above the highest high of the last N bars and rides it with a trailing stop.",
+      "kind": "strategy",
+      "tags": [
+        "breakout",
+        "trailing-stop"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:47Z",
+      "updated": "2026-11-23T10:33:49Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-breakout-trailing-stop.js",
+      "size": 1051,
+      "sha256": "3275ccd14012923e7615d51ceb202c50a13f9b724457feac94f2347fa23d396f"
+    },
+    {
+      "id": "tradereplay-supertrend-time-stop",
+      "issue": null,
+      "name": "Supertrend + Time Stop",
+      "description": "Enters when Supertrend turns up and exits when it turns down or after a maximum number of bars. It uses strategy.onBar, which runs once per bar, for logic that depends on the open position.",
+      "kind": "strategy",
+      "tags": [
+        "supertrend"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:48Z",
+      "updated": "2026-11-23T01:07:00Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-supertrend-time-stop.js",
+      "size": 1027,
+      "sha256": "1acaffad3de2193a1f47fde7c3fb1dedd6ba9757ea5e45744adc9aae80e65e05"
+    },
+    {
+      "id": "tradereplay-golden-cross",
+      "issue": null,
+      "name": "Golden Cross",
+      "description": "The classic long-term trend signal: be long while the 50-period SMA is above the 200, and step aside when it falls back below.",
+      "kind": "strategy",
+      "tags": [
+        "sma",
+        "trend"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:49Z",
+      "updated": "2026-11-23T10:33:49Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-golden-cross.js",
+      "size": 884,
+      "sha256": "36543cad80918f7cdb38f518bbd4a16b92c8b229bce3644ba86b035a0ff92059"
+    },
+    {
+      "id": "tradereplay-macd-trend-filter",
+      "issue": null,
+      "name": "MACD + Trend Filter",
+      "description": "Trades MACD signal-line crosses, but only in the direction of the long-term trend: longs above the 200 EMA, shorts below it. Every trade has a stop loss and a take profit.",
+      "kind": "strategy",
+      "tags": [
+        "ema",
+        "macd",
+        "trend"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:50Z",
+      "updated": "2026-11-23T01:07:00Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-macd-trend-filter.js",
+      "size": 1354,
+      "sha256": "033a8487aa710f713c2326e549bc55f87c09f8cfee128fd54f4ad612e0c14a73"
+    },
+    {
+      "id": "tradereplay-bollinger-mean-reversion",
+      "issue": null,
+      "name": "Bollinger Mean Reversion",
+      "description": "Buys when price closes back above the lower Bollinger Band (a stretched move snapping back) and sells when it reaches the middle band.",
+      "kind": "strategy",
+      "tags": [
+        "bollinger",
+        "mean-reversion"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:51Z",
+      "updated": "2026-11-23T01:07:00Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-bollinger-mean-reversion.js",
+      "size": 922,
+      "sha256": "12e1dec3beb8bdcd08b74c97a6865e8678784bd538c885345c4ce91426842ba7"
+    },
+    {
+      "id": "tradereplay-turtle-breakout",
+      "issue": null,
+      "name": "Turtle Breakout",
+      "description": "The Turtle traders' rules: buy a 20-bar high, sell a 10-bar low, and get out if price closes 2 ATRs below the entry.",
+      "kind": "strategy",
+      "tags": [
+        "breakout",
+        "donchian"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:52Z",
+      "updated": "2026-11-23T10:33:49Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-turtle-breakout.js",
+      "size": 1299,
+      "sha256": "f5f1a606f559d1bdafd20bc07141f0ee32e2390d8e3c58eb193bfecae0188a1f"
+    },
+    {
+      "id": "tradereplay-rsi-2-pullback",
+      "issue": null,
+      "name": "RSI(2) Pullback",
+      "description": "A short-term pullback system: when price is above its 200 SMA (an uptrend), buy when the 2-period RSI is deeply oversold, and sell as soon as price closes above its 5 SMA.",
+      "kind": "strategy",
+      "tags": [
+        "sma",
+        "rsi",
+        "pullback"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:53Z",
+      "updated": "2026-11-23T10:33:49Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-rsi-2-pullback.js",
+      "size": 1130,
+      "sha256": "d8fd3f7c0dfa0a103e5d5f83e5b941f90b232306d376221b06942370191fca6d"
+    },
+    {
+      "id": "tradereplay-supertrend-adx",
+      "issue": null,
+      "name": "Supertrend + ADX",
+      "description": "Follows Supertrend flips both ways, but only opens a trade when ADX says the market is actually trending (above the threshold). A flip the other way closes the trade.",
+      "kind": "strategy",
+      "tags": [
+        "supertrend",
+        "adx"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:54Z",
+      "updated": "2026-11-23T01:07:00Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-supertrend-adx.js",
+      "size": 1204,
+      "sha256": "00715001605011f4b8b9f39527ae4bb3767ce2774ea84332dd2bf654c4abb7cc"
+    },
+    {
+      "id": "tradereplay-parabolic-sar-flip",
+      "issue": null,
+      "name": "Parabolic SAR Flip",
+      "description": "Always in the market: long while price is above the Parabolic SAR, short while it is below.",
+      "kind": "strategy",
+      "tags": [
+        "parabolic-sar"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:55Z",
+      "updated": "2026-11-23T01:07:00Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-parabolic-sar-flip.js",
+      "size": 862,
+      "sha256": "5c4a3ca64d5b202dc4ecf3984f5ff7d71a9e299fdbdcc7dfdbce8d4744938d60"
+    },
+    {
+      "id": "tradereplay-stochastic-pullback",
+      "issue": null,
+      "name": "Stochastic Pullback",
+      "description": "Buys when the Stochastic turns up from oversold while price is above its 200 EMA, and sells when the Stochastic reaches overbought (or on the stop loss).",
+      "kind": "strategy",
+      "tags": [
+        "ema",
+        "stochastic",
+        "pullback"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:56Z",
+      "updated": "2026-11-23T01:07:00Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-stochastic-pullback.js",
+      "size": 1390,
+      "sha256": "9afec4941c731be3e5b7141e6e86f70b5672a56d3df86cc4647898dafa3599c0"
+    },
+    {
+      "id": "tradereplay-squeeze-breakout",
+      "issue": null,
+      "name": "Squeeze Breakout",
+      "description": "Volatility comes in waves: when the Bollinger Bands get as narrow as they have been in a while (a squeeze), trade the first close outside the bands, and ride it with a trailing stop.",
+      "kind": "strategy",
+      "tags": [
+        "bollinger",
+        "breakout",
+        "trailing-stop",
+        "squeeze"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:57Z",
+      "updated": "2026-11-23T10:33:49Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-squeeze-breakout.js",
+      "size": 1823,
+      "sha256": "d099dcbd8a60b90b7609571d1296f2333ae6fa54579c6db1c0f84cc469708eb5"
+    },
+    {
+      "id": "tradereplay-range-breakout",
+      "issue": null,
+      "name": "Range Breakout",
+      "description": "Highest high and lowest low of the last N bars, with markers on breakouts.",
+      "kind": "indicator",
+      "tags": [
+        "breakout"
+      ],
+      "author": "TradeReplay Pro",
+      "created": "2026-11-23T01:06:58Z",
+      "updated": "2026-11-23T01:07:00Z",
+      "likes": 0,
+      "file": "scripts/tradereplay-range-breakout.js",
+      "size": 993,
+      "sha256": "fd92120cf2a7ffba6df61aa3c743b309c13e3c1332a06cb9e69987d583ffd754"
+    },
+    {
+      "id": "25-bar-count",
+      "issue": 25,
+      "name": "Bar Count",
+      "description": "Numbers intraday bars every X candles, with Beijing 08:00 / New York 09:30 resets, custom time zones, DST handling and configurable label colors. Uses true UTC timestamps for session resets.",
+      "kind": "indicator",
+      "tags": [
+        "bar-count",
+        "price-action",
+        "intraday",
+        "sessions",
+        "timezone"
+      ],
+      "author": "CoRoT2b",
+      "created": "2026-11-28T08:26:56Z",
+      "updated": "2026-12-02T10:04:39Z",
+      "likes": 0,
+      "file": "scripts/25-bar-count.js",
+      "size": 8225,
+      "sha256": "a9c185eacceb5da9561c2ef72b8e30d55d23040d22c89f31b384cc38089b82b1"
+    }
+  ]
+}

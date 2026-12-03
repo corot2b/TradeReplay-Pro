@@ -1,0 +1,26 @@
+{
+  "name": "tradereplay-pro",
+  "version": "0.1.17",
+  "description": "TradeReplay Pro: free, open-source charting, backtesting and market replay platform for local and static web use.",
+  "license": "MIT",
+  "type": "module",
+  "private": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "update-data": "node scripts/update-data.mjs"
+  },
+  "keywords": [
+    "charts",
+    "trading",
+    "candlestick",
+    "crypto",
+    "stocks",
+    "technical-analysis",
+    "backtesting",
+    "metatrader"
+  ],
+  "author": "NXION-XD"
+}
