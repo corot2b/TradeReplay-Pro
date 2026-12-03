@@ -2084,7 +2084,14 @@ if (!POPOUT) {
       isOpen: () => !!(dashboard?.accountModal && !dashboard.accountModal.hidden),
       close: () => { clearTimeout(dashboard._syncPoll); dashboard.accountModal.hidden = true; },
     },
+    { id: 'dash-prompt-modal', isOpen: () => !!(dashboard?.promptModal && !dashboard.promptModal.hidden), close: () => { dashboard.promptModal.hidden = true; } },
+    { id: 'dash-edit-modal', isOpen: () => !!(dashboard?.editModal && !dashboard.editModal.hidden), close: () => { dashboard.editModal.hidden = true; } },
     { id: 'dash-session-modal', isOpen: () => !!(dashboard?.modal && !dashboard.modal.hidden), close: () => { dashboard.modal.hidden = true; } },
+    {
+      id: 'dash-mobile-rail',
+      isOpen: () => !!(dashboard && !dashboard.el.hidden && dashboard.mobileRailOpen),
+      close: () => { dashboard.mobileRailOpen = false; dashboard.el.classList.remove('mobile-rail-open'); },
+    },
     hiddenStep('publish-modal', () => $('#publish-modal')),
     { id: 'settings-modal', isOpen: () => !settingsModal.hidden, close: () => settingsDialog.cancel() },
     { id: 'alert-line-modal', isOpen: () => !alertLineModal.hidden, close: () => closeAlertLineDialog() },
@@ -2114,6 +2121,11 @@ if (!POPOUT) {
       id: 'dash-subtab',
       isOpen: () => !!(dashboard && dashboard.subtab !== 'dashboard'),
       close: () => { dashboard.subtab = 'dashboard'; dashboard.render(); dashboard.animatePage?.(); },
+    },
+    {
+      id: 'dash-rail',
+      isOpen: () => !!(dashboard && !dashboard.el.hidden && dashboard.rail !== 'testing' && dashboard.rail !== 'live'),
+      close: () => { dashboard.rail = dashboard.mode === 'live' ? 'live' : 'testing'; dashboard.subtab = 'dashboard'; dashboard.render(); dashboard.animatePage?.(); },
     },
   ];
   navBack = createBackNavigation({

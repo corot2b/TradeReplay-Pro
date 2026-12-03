@@ -1,13 +1,21 @@
 // TradeReplay Pro — Backtesting Dashboard & Analytics Suite
 import {
   equityAreaSvg, profitFactorRingSvg, donutSvg, radarSvg,
-  bilateralBarSvg, drawdownBarSvg, divergingRowsSvg, multiLineSimSvg, SIM_PALETTE,
+  bilateralBarSvg, divergingRowsSvg, multiLineSimSvg, SIM_PALETTE,
 } from './fxr-charts.js';
 import { computeMetrics } from './metrics.js';
 import { chartModeNow, setChartMode } from './chart-mode.js';
 import { displayTicker } from './datafeed.js';
 import { notifySync, registerFlushHook } from './util.js';
 import { getCurrentUser, logoutAccount } from './backend-sync.js';
+import {
+  defaultFilters, formatHoldDuration, computeActivityStreak,
+  collectOverviewData, filterAnalyticsTrades, buildTradesCsv, buildSummaryShareText,
+} from './dash-filters.js';
+import {
+  renderOverviewHtml, renderSessionDetailHtml, renderAnalyticsFilterBarHtml,
+  renderPerformanceTabHtml, renderDrawdownTabHtml, renderEducationHtml,
+} from './dash-views.js';
 
 const SESSIONS_KEY = 'tradereplay.sessions';
 const STRATEGIES_KEY = 'tradereplay.strategies';
@@ -33,8 +41,10 @@ const DEFAULT_SESSIONS = [
     tf: '15m',
     balance: 100000,
     mode: 'prop',
+    targetPct: 8,
+    maxDrawdownPct: 10,
     strategy: 'London Breakout',
-    description: 'Phase 1 Prop Firm rules: 8% target, 5% max daily loss.',
+    description: 'Phase 1 Prop Firm rules: 8% target, 10% max drawdown.',
     createdAt: Date.now() - 86400000 * 2,
   },
   {
@@ -77,6 +87,7 @@ const money = (n) => {
 };
 
 const ICO = {
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/>',
   theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor" stroke="none"/>',
   fullscreen: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
@@ -84,11 +95,16 @@ const ICO = {
   arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   chevLeft: '<path d="M15 6l-6 6 6 6"/>',
   chevRight: '<path d="M9 6l6 6-6 6"/>',
+  chevDown: '<path d="M6 9l6 6 6-6"/>',
+  chevUp: '<path d="M6 15l6-6 6 6"/>',
   dashboard: '<rect x="3" y="3" width="8" height="8" rx="1.8"/><rect x="13" y="3" width="8" height="8" rx="1.8"/><rect x="3" y="13" width="8" height="8" rx="1.8"/><rect x="13" y="13" width="8" height="8" rx="1.8"/>',
   live: '<circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/><path d="M16.24 7.76a6 6 0 0 1 0 8.48M7.76 16.24a6 6 0 0 1 0-8.48M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14"/>',
   sessions: '<path d="M12 3L3 8l9 5 9-5-9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 18l9 5 9-5"/>',
   trades: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
   analytics: '<path d="M4 19V5M4 19h16M8 15l4-5 3 3 5-6"/>',
+  strategies: '<circle cx="12" cy="12" r="9"/><polygon points="10 14 14 10 16 16 10 14" fill="currentColor" stroke="none"/>',
+  journal: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+  book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
   performance: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
   drawdown: '<path d="M3 7l6 6 4-4 8 8"/><path d="M15 17h6v-6"/>',
   simulation: '<path d="M2 12h4l2.5-6 5 12 2.5-6H22"/>',
@@ -97,6 +113,14 @@ const ICO = {
   refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+  flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>',
+  home: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 };
 const svgIcon = (name, size = 15) => `<svg class="fxr-ico" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICO[name] || ''}</svg>`;
 
@@ -118,7 +142,7 @@ export class BacktestDashboard {
     this.subtab = 'dashboard'; // dashboard | sessions | trades | analytics
     this.analyticsTab = 'performance'; // performance | drawdown | simulation
     this.sessions = loadList(SESSIONS_KEY, DEFAULT_SESSIONS);
-    this.sessions.sort((a,b) => b.createdAt - a.createdAt);
+    this.sessions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     document.addEventListener('visibilitychange', () => this.checkpoint());
     window.addEventListener('pagehide', () => this.checkpoint());
     window.addEventListener('beforeunload', () => this.checkpoint());
@@ -137,23 +161,54 @@ export class BacktestDashboard {
     this.rrHidden = new Set();
     this.rrFocus = null;
 
+    // Dashboard overview, session, filter & chart view states
+    this.overviewScope = 'selected';
+    this.overviewRange = 'lifetime';
+    this.sessionSearch = '';
+    this.sessionFilterType = 'all';
+    this.sessionSort = 'newest';
+    this.expandedSessions = new Set();
+    this.sessionPage = 1;
+    this.sessionRowsPerPage = 5;
+    this.editingDesc = false;
+    this.tradesSearch = '';
+    this.tradesSide = 'all';
+    this.tradesOutcome = 'all';
+    this.filtersOpen = false;
+    this.filters = defaultFilters();
+    this.draftFilters = defaultFilters();
+    this.beThreshold = 0;
+    this.pnlGranularity = 'all';
+    this.pnlZoom = 0;
+    this.timeMetric = 'pnl';
+    this.monthMetric = 'accum';
+    this.monthBase = 'initial';
+    this.monthYear = new Date().getFullYear();
+    this.ddUnit = '%';
+    this.ddHelpOpen = false;
+    this.railCollapsed = false;
+    this.mobileRailOpen = false;
+
     this.el = this._buildRoot();
     document.body.appendChild(this.el);
     this.modal = this._buildModal();
     document.body.appendChild(this.modal);
+    this.editModal = this._buildEditModal();
+    document.body.appendChild(this.editModal);
     this.accountModal = this._buildAccountModal();
     document.body.appendChild(this.accountModal);
+    this.promptModal = this._buildPromptModal();
+    document.body.appendChild(this.promptModal);
     this._tooltip = this._buildTooltip();
     document.body.appendChild(this._tooltip);
     this.render();
-    // The overlay is visible from the start (the app opens on the dashboard), so begin live sync here too.
     if (this.mode === 'live') this.startMt5Poll();
-    // The chart's Backtest | Live switch is the same choice as this dashboard's mode.
+
     this.onChartMode = (e) => {
       const mode = e.detail?.mode;
       if (mode === this.mode || (mode !== 'live' && mode !== 'backtest')) return;
       this.mode = mode;
-      this.rail = 'testing';
+      this.rail = mode === 'live' ? 'live' : 'testing';
       this.subtab = 'dashboard';
       this.analyticsTab = 'performance';
       this.render();
@@ -175,9 +230,17 @@ export class BacktestDashboard {
     const logoutBtn = user
       ? `<button type="button" class="fxr-logout-btn" data-fxr-act="logout">Log out</button>`
       : '';
+
+    const railBtn = (id, ico, label, current = false) => `
+      <button type="button" class="fxr-rail-btn" data-rail="${id}" ${current ? 'aria-current="page"' : ''} title="${label}">
+        ${svgIcon(ico, 17)}<span>${label}</span>
+      </button>
+    `;
+
     el.innerHTML = `
       <header class="fxr-topbar">
         <div class="fxr-top-left">
+          <button type="button" class="fxr-icon-btn" id="fxr-rail-toggle" aria-label="Toggle navigation sidebar" title="Menu">${svgIcon('menu', 17)}</button>
           <details class="fxr-profile">
             <summary class="fxr-avatar" aria-label="Profile: choose Backtesting or Live Analysis" title="Account & mode">${avatarTxt}</summary>
             <nav aria-label="Account mode">
@@ -193,18 +256,35 @@ export class BacktestDashboard {
           </div>
         </div>
         <div class="fxr-top-right">
+          <button class="fxr-icon-btn" data-rail="education" aria-label="Tutorials" title="Tutorials & Guide">${svgIcon('book', 16)}</button>
           <button class="fxr-icon-btn" data-rail="settings" aria-label="Settings" title="Settings">${svgIcon('settings', 16)}</button>
           <button class="fxr-icon-btn" data-fxr-act="theme" aria-label="Toggle theme" title="Toggle Theme">${svgIcon('theme', 16)}</button>
           <button class="fxr-icon-btn" data-fxr-act="fullscreen" aria-label="Fullscreen" title="Fullscreen">${svgIcon('fullscreen', 16)}</button>
           <button class="fxr-pill-blue" data-fxr-act="chart"><span>Go to chart</span>${svgIcon('play', 12)}</button>
         </div>
       </header>
+      <aside class="fxr-rail" aria-label="Workspace navigation">
+        <div class="fxr-rail-group">
+          <span class="fxr-pro-pill">Pro</span>
+          ${railBtn('testing', 'analytics', 'Testing', true)}
+          ${railBtn('live', 'live', 'Live')}
+          ${railBtn('strategies', 'strategies', 'Strategies')}
+          ${railBtn('journal', 'journal', 'Journal')}
+          ${railBtn('prop', 'trophy', 'Prop Firm')}
+        </div>
+        <div class="fxr-rail-group">
+          <div class="fxr-rail-ring" title="All Pro Analytics Unlocked">PRO</div>
+          ${railBtn('education', 'book', 'Education')}
+          ${railBtn('settings', 'settings', 'Settings')}
+        </div>
+      </aside>
+      <div class="fxr-rail-backdrop" id="fxr-rail-backdrop"></div>
       <main class="fxr-main" id="fxr-main"></main>
     `;
 
     el.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch') return;
-      const card = e.target.closest('.fxr-card, .fxr-hero-opt, .fxr-live-connection');
+      const card = e.target.closest('.fxr-card, .fxr-hero-opt, .fxr-quick-card, .fxr-live-connection');
       if (!card) return;
       const r = card.getBoundingClientRect();
       card.style.setProperty('--gx', `${Math.round(e.clientX - r.left)}px`);
@@ -219,53 +299,85 @@ export class BacktestDashboard {
         e.stopPropagation();
       }
     });
+
     el.addEventListener('click', (e) => {
       if (!profile.contains(e.target)) profile.open = false;
-      // Scoped to the profile menu: <body data-mode> belongs to the app's data source.
+
+      if (e.target.closest('#fxr-rail-toggle')) {
+        if (window.innerWidth <= 820) {
+          this.mobileRailOpen = !this.mobileRailOpen;
+          el.classList.toggle('mobile-rail-open', this.mobileRailOpen);
+        } else {
+          this.railCollapsed = !this.railCollapsed;
+          el.classList.toggle('rail-collapsed', this.railCollapsed);
+        }
+        return;
+      }
+      if (e.target.id === 'fxr-rail-backdrop') {
+        this.mobileRailOpen = false;
+        el.classList.remove('mobile-rail-open');
+        return;
+      }
+
       const modePick = e.target.closest('[data-acct-mode]');
       if (modePick && profile.contains(modePick)) {
         this.mode = modePick.dataset.acctMode;
-        this.rail = 'testing';
+        this.rail = this.mode === 'live' ? 'live' : 'testing';
         this.subtab = 'dashboard';
         this.analyticsTab = 'performance';
-        setChartMode(this.mode); // the chart workspace follows the same Backtesting / Live Trade choice
+        setChartMode(this.mode);
         if (profile.open) { profile.open = false; profile.querySelector('summary').focus(); }
         this.render();
         this.animatePage();
         if (this.mode === 'live') this.startMt5Poll(); else this.stopMt5Poll();
         return;
       }
+
       const railBtn = e.target.closest('[data-rail]');
       if (railBtn) {
         const r = railBtn.dataset.rail;
         this.rail = r;
-        el.querySelector('[data-rail][aria-current]')?.removeAttribute('aria-current');
-        railBtn.setAttribute('aria-current', 'page');
+        if (r === 'live' && this.mode !== 'live') {
+          this.mode = 'live';
+          setChartMode('live');
+          this.startMt5Poll();
+        } else if (r === 'testing' && this.mode !== 'backtest') {
+          this.mode = 'backtest';
+          setChartMode('backtest');
+          this.stopMt5Poll();
+        }
+        if (railBtn.dataset.subtab) this.subtab = railBtn.dataset.subtab;
+        this.mobileRailOpen = false;
+        el.classList.remove('mobile-rail-open');
+        this._syncRailAria();
         this.render();
         this.animatePage();
         return;
       }
+
       const tab = e.target.closest('[data-subtab], [data-seg]');
       if (tab) {
         if (tab.classList.contains('on')) return;
         const group = tab.parentElement;
-        const from = group.querySelector('.on').getBoundingClientRect();
+        const from = group.querySelector('.on')?.getBoundingClientRect();
         const scroll = group.scrollLeft;
         const attr = tab.hasAttribute('data-seg') ? 'data-seg' : 'data-subtab';
         this[attr === 'data-seg' ? 'analyticsTab' : 'subtab'] = tab.getAttribute(attr);
         this.render();
         const selected = el.querySelector(`[${attr}].on`);
-        selected.parentElement.scrollLeft = scroll;
-        selected.focus({ preventScroll: true });
-        const main = el.querySelector('#fxr-main');
-        main.scrollTop = 0;
-        if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
-          const to = selected.getBoundingClientRect();
-          selected.style.setProperty('--glass-x', `${from.left - to.left}px`);
-          selected.style.setProperty('--glass-scale', from.width / to.width);
-          selected.classList.add('fxr-glide');
-          this.animatePage();
-          selected.addEventListener('animationend', () => selected.classList.remove('fxr-glide'), { once: true });
+        if (selected) {
+          selected.parentElement.scrollLeft = scroll;
+          selected.focus({ preventScroll: true });
+          const main = el.querySelector('#fxr-main');
+          main.scrollTop = 0;
+          if (from && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+            const to = selected.getBoundingClientRect();
+            selected.style.setProperty('--glass-x', `${from.left - to.left}px`);
+            selected.style.setProperty('--glass-scale', from.width / Math.max(1, to.width));
+            selected.classList.add('fxr-glide');
+            this.animatePage();
+            selected.addEventListener('animationend', () => selected.classList.remove('fxr-glide'), { once: true });
+          }
         }
         return;
       }
@@ -273,7 +385,6 @@ export class BacktestDashboard {
       const act = e.target.closest('[data-fxr-act]')?.dataset.fxrAct;
       if (act === 'logout') { logoutAccount(); return; }
       if (act === 'chart') {
-        // Backtesting: the chart belongs to the selected session, so its closed trades count there.
         if (this.mode === 'backtest' && !this.running) {
           this.running = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0] || null;
           if (this.running) this.checkpoint();
@@ -282,10 +393,7 @@ export class BacktestDashboard {
       }
       if (act === 'add-account') { this.openAccountModal(); return; }
       const syncAccount = e.target.closest('[data-account-sync]')?.dataset.accountSync;
-      if (syncAccount) {
-        this.openAccountModal(this.accounts.find((a) => a.id === syncAccount) || null);
-        return;
-      }
+      if (syncAccount) { this.openAccountModal(this.accounts.find((a) => a.id === syncAccount) || null); return; }
       const dropAccount = e.target.closest('[data-remove-account]')?.dataset.removeAccount;
       if (dropAccount) { this._removeAccount(dropAccount); return; }
       if (act === 'new-backtest') { this.openModal('backtest'); return; }
@@ -296,19 +404,43 @@ export class BacktestDashboard {
       if (act === 'cal-next') { this.calDate = new Date(this.calDate.getFullYear(), this.calDate.getMonth() + 1, 1); this.render(); return; }
 
       const launch = e.target.closest('[data-launch]')?.dataset.launch;
-      const step = e.target.closest('[data-session-step]');
-      if (step) {
-        const index = this.sessions.findIndex(s => s.id === this.activeSessionId);
-        this.activeSessionId = this.sessions[(index + Number(step.dataset.sessionStep) + this.sessions.length) % this.sessions.length].id;
-        this.render();
-        el.querySelector(`[data-session-step="${step.dataset.sessionStep}"]`)?.focus();
-        return;
-      }
       if (launch) {
         const s = this.sessions.find((x) => x.id === launch);
-        if (s) { this.activeSessionId = s.id; this.hide(); this._animateChartReturn(); this.onLaunchSession?.(s); this.running = s; this.checkpoint(); }
+        if (s) {
+          this.activeSessionId = s.id;
+          this.hide();
+          this._animateChartReturn();
+          this.onLaunchSession?.(s);
+          this.running = s;
+          this.checkpoint();
+        }
         return;
       }
+
+      const sessToggle = e.target.closest('[data-sess-toggle]')?.dataset.sessToggle;
+      if (sessToggle) {
+        if (this.expandedSessions.has(sessToggle)) this.expandedSessions.delete(sessToggle);
+        else this.expandedSessions.add(sessToggle);
+        this.render();
+        return;
+      }
+
+      const sessAna = e.target.closest('[data-sess-analytics]')?.dataset.sessAnalytics;
+      if (sessAna) {
+        this.activeSessionId = sessAna;
+        this.subtab = 'analytics';
+        this.filters = { ...defaultFilters(), scopeMode: 'custom', sessionIds: [sessAna] };
+        this.draftFilters = { ...this.filters };
+        this.render();
+        return;
+      }
+
+      const sessEdit = e.target.closest('[data-sess-edit]')?.dataset.sessEdit;
+      if (sessEdit) { this.openEditModal(sessEdit); return; }
+
+      const sessDup = e.target.closest('[data-sess-dup]')?.dataset.sessDup;
+      if (sessDup) { this._duplicateSession(sessDup); return; }
+
       const delSess = e.target.closest('[data-del-session]')?.dataset.delSession;
       if (delSess) {
         this.sessions = this.sessions.filter((x) => x.id !== delSess);
@@ -317,6 +449,7 @@ export class BacktestDashboard {
         this.render();
         return;
       }
+
       const delStrat = e.target.closest('[data-del-strat]')?.dataset.delStrat;
       if (delStrat) { this.strategies = this.strategies.filter((x) => x.id !== delStrat); saveList(STRATEGIES_KEY, this.strategies); this.render(); return; }
       const delNote = e.target.closest('[data-del-note]')?.dataset.delNote;
@@ -326,11 +459,20 @@ export class BacktestDashboard {
     el.addEventListener('change', (e) => {
       if (e.target.id === 'fxr-session-select') {
         this.activeSessionId = e.target.value;
+        this.sessionPage = 1;
+        this.editingDesc = false;
         this.render();
       }
     });
 
     return el;
+  }
+
+  _syncRailAria() {
+    this.el.querySelectorAll('.fxr-rail [data-rail]').forEach((b) => {
+      if (b.dataset.rail === this.rail) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
   }
 
   _buildModal() {
@@ -345,7 +487,6 @@ export class BacktestDashboard {
           <input name="name" required maxlength="80" placeholder="Name your session" autocomplete="off">
           <small class="dash-field-hint" data-hint="name" hidden>This field is required.</small>
         </label>
-
         <div class="dash-field">
           <span>Account balance</span>
           <div class="fxr-balance-presets" role="group" aria-label="Account balance">
@@ -357,16 +498,14 @@ export class BacktestDashboard {
           </div>
           <input name="balance" type="number" min="100" step="100" value="50000" required aria-label="Account balance">
         </div>
-
-        <div class="dash-field-row">
-          <label class="dash-field">Strategy
-            <select name="strategy" required></select>
-          </label>
-          <label class="dash-field">New strategy (optional)
-            <input name="strategyNew" maxlength="60" placeholder="Or type a new one" autocomplete="off">
-          </label>
+        <div class="dash-field-row" id="fxr-prop-fields" hidden>
+          <label class="dash-field">Profit target (%)<input name="targetPct" type="number" min="1" max="100" step="0.5" value="8"></label>
+          <label class="dash-field">Max drawdown (%)<input name="maxDrawdownPct" type="number" min="1" max="100" step="0.5" value="10"></label>
         </div>
-
+        <div class="dash-field-row">
+          <label class="dash-field">Strategy<select name="strategy" required></select></label>
+          <label class="dash-field">New strategy (optional)<input name="strategyNew" maxlength="60" placeholder="Or type a new one" autocomplete="off"></label>
+        </div>
         <div class="dash-field">
           <span>Asset / Pair</span>
           <button type="button" class="fxr-asset-pick" id="fxr-asset-pick">
@@ -376,7 +515,6 @@ export class BacktestDashboard {
           <input name="symbol" type="hidden" value="YAHOO:GC=F">
         </div>
         <input name="tf" type="hidden" value="15m">
-
         <fieldset class="fxr-session-period">
           <legend>Session period</legend>
           <div class="fxr-period-mode" role="radiogroup" aria-label="Session end">
@@ -389,11 +527,7 @@ export class BacktestDashboard {
           </div>
           <p class="fxr-period-note"></p>
         </fieldset>
-
-        <label class="dash-field">Description
-          <input name="description" maxlength="200" placeholder="Optional session rules or notes" autocomplete="off">
-        </label>
-
+        <label class="dash-field">Description<input name="description" maxlength="200" placeholder="Optional session rules or notes" autocomplete="off"></label>
         <p class="fxr-form-error" role="alert" hidden></p>
         <div class="fxr-form-actions">
           <button type="button" class="fxr-pill-dark" id="fxr-modal-cancel">Cancel</button>
@@ -420,13 +554,16 @@ export class BacktestDashboard {
       const fd = new FormData(form);
       const strategy = String(fd.get('strategyNew') || '').trim() || String(fd.get('strategy') || '').trim();
       const endMode = String(fd.get('endMode') || 'automatic');
+      const mode = String(fd.get('mode') || 'backtest');
       const s = {
         id: `sess-${Date.now()}`,
         name: String(fd.get('name')).trim(),
         symbol: String(fd.get('symbol')).trim().toUpperCase(),
         tf: String(fd.get('tf') || ''),
         balance: Math.max(100, Number(fd.get('balance')) || 50000),
-        mode: String(fd.get('mode') || 'backtest'),
+        mode,
+        targetPct: mode === 'prop' ? Math.max(1, Number(fd.get('targetPct')) || 8) : undefined,
+        maxDrawdownPct: mode === 'prop' ? Math.max(1, Number(fd.get('maxDrawdownPct')) || 10) : undefined,
         strategy,
         description: String(fd.get('description')).trim(),
         startDate: String(fd.get('startDate') || ''),
@@ -438,7 +575,6 @@ export class BacktestDashboard {
       this.activeSessionId = s.id;
       saveList(SESSIONS_KEY, this.sessions);
       m.hidden = true;
-      // Create and start in one step: the replay opens at the initial date the user chose.
       this.running = s;
       this.hide();
       this.onLaunchSession?.(s);
@@ -447,7 +583,174 @@ export class BacktestDashboard {
     return m;
   }
 
-  /** The Create session button only appears when every required field is valid. */
+  _buildEditModal() {
+    const m = document.createElement('div');
+    m.className = 'dash-modal-backdrop';
+    m.hidden = true;
+    m.innerHTML = `
+      <form class="dash-modal session-modal" id="fxr-edit-form">
+        <h2>Session Settings</h2>
+        <input type="hidden" name="id">
+        <label class="dash-field">Session name<input name="name" required maxlength="80"></label>
+        <div class="dash-field-row">
+          <label class="dash-field">Starting balance ($)<input name="balance" type="number" min="100" step="100" required></label>
+          <label class="dash-field">Strategy<input name="strategy" maxlength="60"></label>
+        </div>
+        <div class="dash-field-row">
+          <label class="dash-field">Mode
+            <select name="mode">
+              <option value="backtest">Backtesting</option>
+              <option value="prop">Prop Firm Challenge</option>
+            </select>
+          </label>
+          <label class="dash-field">End Mode
+            <select name="endMode">
+              <option value="automatic">Automatic</option>
+              <option value="custom">Custom</option>
+            </select>
+          </label>
+        </div>
+        <div class="dash-field-row" id="fxr-edit-prop-row">
+          <label class="dash-field">Prop Profit Target (%)<input name="targetPct" type="number" min="1" max="100" step="0.5"></label>
+          <label class="dash-field">Prop Max Drawdown (%)<input name="maxDrawdownPct" type="number" min="1" max="100" step="0.5"></label>
+        </div>
+        <div class="dash-field-row">
+          <label class="dash-field">Start date<input name="startDate" type="datetime-local"></label>
+          <label class="dash-field">End date<input name="endDate" type="datetime-local"></label>
+        </div>
+        <label class="dash-field">Description<textarea name="description" rows="3" maxlength="300"></textarea></label>
+        <div class="fxr-form-actions">
+          <button type="button" class="fxr-pill-dark" data-edit-cancel>Cancel</button>
+          <button type="submit" class="fxr-pill-blue">Save settings</button>
+        </div>
+      </form>
+    `;
+    const form = m.querySelector('#fxr-edit-form');
+    m.addEventListener('click', (e) => { if (e.target === m) m.hidden = true; });
+    m.querySelector('[data-edit-cancel]').addEventListener('click', () => { m.hidden = true; });
+    form.elements.mode.addEventListener('change', () => {
+      m.querySelector('#fxr-edit-prop-row').hidden = form.elements.mode.value !== 'prop';
+    });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const id = String(fd.get('id'));
+      const s = this.sessions.find((x) => x.id === id);
+      if (!s) { m.hidden = true; return; }
+      s.name = String(fd.get('name')).trim() || s.name;
+      s.balance = Math.max(100, Number(fd.get('balance')) || s.balance);
+      s.strategy = String(fd.get('strategy')).trim();
+      s.mode = String(fd.get('mode') || 'backtest');
+      s.endMode = String(fd.get('endMode') || 'automatic');
+      if (s.mode === 'prop') {
+        s.targetPct = Math.max(1, Number(fd.get('targetPct')) || 8);
+        s.maxDrawdownPct = Math.max(1, Number(fd.get('maxDrawdownPct')) || 10);
+      }
+      s.startDate = String(fd.get('startDate') || s.startDate || '');
+      s.endDate = s.endMode === 'custom' ? String(fd.get('endDate') || s.endDate || '') : '';
+      s.description = String(fd.get('description')).trim();
+      s.updatedAt = Date.now();
+      saveList(SESSIONS_KEY, this.sessions);
+      m.hidden = true;
+      this.render();
+    });
+    return m;
+  }
+
+  openEditModal(id) {
+    const s = this.sessions.find((x) => x.id === id);
+    if (!s) return;
+    const f = this.editModal.querySelector('#fxr-edit-form');
+    f.elements.id.value = s.id;
+    f.elements.name.value = s.name || '';
+    f.elements.balance.value = s.balance || 50000;
+    f.elements.strategy.value = s.strategy || '';
+    f.elements.mode.value = s.mode || 'backtest';
+    f.elements.endMode.value = s.endMode || 'automatic';
+    f.elements.targetPct.value = s.targetPct || 8;
+    f.elements.maxDrawdownPct.value = s.maxDrawdownPct || 10;
+    f.elements.startDate.value = s.startDate ? String(s.startDate).slice(0, 16) : '';
+    f.elements.endDate.value = s.endDate ? String(s.endDate).slice(0, 16) : '';
+    f.elements.description.value = s.description || '';
+    this.editModal.querySelector('#fxr-edit-prop-row').hidden = (s.mode || 'backtest') !== 'prop';
+    this.editModal.hidden = false;
+  }
+
+  _duplicateSession(id) {
+    const orig = this.sessions.find((x) => x.id === id);
+    if (!orig) return;
+    const copy = {
+      ...orig,
+      id: `sess-${Date.now()}`,
+      name: `${orig.name} (Copy)`,
+      trades: [],
+      days: {},
+      months: {},
+      chartMs: 0,
+      replaySeconds: 0,
+      cursor: undefined,
+      replayStep: undefined,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    this.sessions.unshift(copy);
+    this.activeSessionId = copy.id;
+    saveList(SESSIONS_KEY, this.sessions);
+    this.render();
+  }
+
+  _buildPromptModal() {
+    const m = document.createElement('div');
+    m.className = 'dash-modal-backdrop';
+    m.hidden = true;
+    m.innerHTML = `
+      <form class="dash-modal" id="fxr-prompt-form">
+        <h2 id="fxr-prompt-title">Input</h2>
+        <p class="fxr-muted" id="fxr-prompt-desc" style="margin:0;"></p>
+        <input id="fxr-prompt-input" autocomplete="off" style="background:var(--bg);border:1px solid var(--border);color:var(--text-strong);border-radius:8px;padding:9px 11px;font-size:13px;">
+        <textarea id="fxr-prompt-area" rows="6" readonly hidden style="background:var(--bg);border:1px solid var(--border);color:var(--text-strong);border-radius:8px;padding:9px 11px;font-size:12px;font-family:var(--num,monospace);"></textarea>
+        <div class="fxr-form-actions">
+          <button type="button" class="fxr-pill-dark" data-prompt-cancel>Close</button>
+          <button type="submit" class="fxr-pill-blue" id="fxr-prompt-ok">Save</button>
+        </div>
+      </form>
+    `;
+    m.addEventListener('click', (e) => { if (e.target === m) m.hidden = true; });
+    m.querySelector('[data-prompt-cancel]').addEventListener('click', () => { m.hidden = true; });
+    m.querySelector('#fxr-prompt-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const cb = this._promptOnSubmit;
+      const val = m.querySelector('#fxr-prompt-input').value;
+      m.hidden = true;
+      this._promptOnSubmit = null;
+      if (cb) cb(val);
+    });
+    return m;
+  }
+
+  _openPrompt({ title, desc = '', defaultValue = '', readOnlyText = null, okText = 'Confirm', onConfirm }) {
+    const m = this.promptModal;
+    m.querySelector('#fxr-prompt-title').textContent = title;
+    m.querySelector('#fxr-prompt-desc').textContent = desc;
+    const inp = m.querySelector('#fxr-prompt-input');
+    const area = m.querySelector('#fxr-prompt-area');
+    const okBtn = m.querySelector('#fxr-prompt-ok');
+    if (readOnlyText != null) {
+      inp.hidden = true;
+      area.hidden = false;
+      area.value = readOnlyText;
+      okBtn.textContent = okText;
+    } else {
+      inp.hidden = false;
+      area.hidden = true;
+      inp.value = defaultValue;
+      okBtn.textContent = okText;
+    }
+    this._promptOnSubmit = onConfirm || null;
+    m.hidden = false;
+    requestAnimationFrame(() => (readOnlyText != null ? area : inp).focus());
+  }
+
   updateSessionForm() {
     const form = this.modal.querySelector('#fxr-session-form');
     if (!form) return false;
@@ -467,8 +770,6 @@ export class BacktestDashboard {
     form.elements.symbol.setCustomValidity(form.elements.symbol.value.trim() ? '' : 'Choose an asset or pair.');
     const hasStrategy = !!(form.elements.strategy.value || form.elements.strategyNew.value.trim());
     form.elements.strategy.setCustomValidity(hasStrategy ? '' : 'Select or create a strategy.');
-    // The dates are read-only text fields (js/picker.js), so their required state is
-    // checked here: a read-only control is skipped by the browser's own validation.
     const datesOk = !!start.value && (!custom || (!!end.value && end.value >= start.value));
     const valid = form.checkValidity() && datesOk;
     const create = form.querySelector('#fxr-session-create');
@@ -480,7 +781,6 @@ export class BacktestDashboard {
     form.querySelector('.fxr-period-note').textContent = custom
       ? 'The replay starts at the initial date and stops at the end date you choose.'
       : `Automatic: the session keeps extending as you replay. Earliest ${form.elements.startDate.min.slice(0, 10)}, latest ${form.elements.startDate.max.slice(0, 10)}.`;
-    // Highlight the preset that matches the amount.
     const value = Number(form.elements.balance.value);
     for (const b of form.querySelectorAll('[data-balance]')) {
       const v = b.dataset.balance;
@@ -489,7 +789,6 @@ export class BacktestDashboard {
     return valid;
   }
 
-  /** The asset picked in the global symbol search lands in the session form. */
   setSessionSymbol(full) {
     const f = this.modal.querySelector('#fxr-session-form');
     if (!f || !full) return;
@@ -584,7 +883,6 @@ export class BacktestDashboard {
       });
       if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || `HTTP ${r.status}`);
     } catch (e2) {
-      // Static page: keep the details here, but the connector needs the local server.
       err.hidden = false;
       err.textContent = `Account saved on this device, but live sync needs TradeReplay Pro's local server and a connector: ${e2.message}`;
       submit.disabled = false;
@@ -594,8 +892,6 @@ export class BacktestDashboard {
     this._waitForSync(form, rec, status, err, submit);
   }
 
-  // The dialog stays open and reports the real outcome, so a failed
-  // broker login is visible instead of looking like a successful sync.
   _waitForSync(form, rec, status, err, submit) {
     clearTimeout(this._syncPoll);
     const started = Date.now();
@@ -608,7 +904,7 @@ export class BacktestDashboard {
       try {
         const r = await fetch(this.apiUrl('api/mt5/status'), { headers: { 'X-TradeReplay': '1' }, cache: 'no-store' });
         if (r.ok) { st = await r.json(); this.mt5 = st; }
-      } catch { /* server restarting */ }
+      } catch {}
       if (st?.connected && String(st.account?.login || '') === rec.login) {
         this.accountModal.hidden = true;
         submit.disabled = false;
@@ -652,7 +948,7 @@ export class BacktestDashboard {
         localStorage.removeItem('tradereplay.mt5Active');
         notifySync('tradereplay.mt5Active', null);
       }
-      try { await fetch(this.apiUrl('api/mt5/account'), { method: 'DELETE', headers: { 'X-TradeReplay': '1' } }); } catch { /* static page */ }
+      try { await fetch(this.apiUrl('api/mt5/account'), { method: 'DELETE', headers: { 'X-TradeReplay': '1' } }); } catch {}
     }
     this.render();
   }
@@ -664,13 +960,11 @@ export class BacktestDashboard {
     f.elements.balance.value = mode === 'prop' ? '100000' : '50000';
     f.elements.symbol.value = 'YAHOO:GC=F';
     f.querySelector('#fxr-asset-name').textContent = displayTicker('YAHOO:GC=F');
-    // The session keeps the chart's timeframe; there is no timeframe field to fill in.
     f.elements.tf.value = this.getTf?.() || '15m';
-    // Strategies: the built-ins plus anything the user created.
+    this.modal.querySelector('#fxr-prop-fields').hidden = mode !== 'prop';
     const sel = f.elements.strategy;
     sel.replaceChildren(new Option('Select a strategy or create a new one', ''));
     for (const s of this.strategies) sel.append(new Option(s.name, s.name));
-    // A sensible period: the last year up to today. Both ends stay editable.
     const now = new Date();
     const pad = (n) => String(n).padStart(2, '0');
     const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -687,7 +981,6 @@ export class BacktestDashboard {
     requestAnimationFrame(() => f.elements.name.focus());
   }
 
-  /** A closed trade from the chart/replay account joins the session it was opened from. */
   recordTrade(trade) {
     if (this.mode !== 'backtest') return;
     const s = this.running;
@@ -701,11 +994,14 @@ export class BacktestDashboard {
       entry: trade.entry,
       exit: trade.exit,
       pnl,
+      pnlPct: trade.pnlPct ?? null,
       entryTime: trade.entryTime,
       exitTime: trade.exitTime,
       risk: trade.risk ?? null,
       maeR: trade.maeR ?? null,
       mfeR: trade.mfeR ?? null,
+      tags: Array.isArray(trade.tags) ? [...trade.tags] : [],
+      strategy: s.strategy || '',
       reason: trade.reason,
     });
     s.updatedAt = Date.now();
@@ -720,12 +1016,10 @@ export class BacktestDashboard {
     if (this.since != null) {
       const ms = Math.round(now - this.since);
       s.chartMs = (s.chartMs || 0) + ms;
-      const month = new Date().toISOString().slice(0,7);
+      const month = new Date().toISOString().slice(0, 7);
       (s.months ??= {})[month] = (s.months[month] || 0) + ms;
     }
     this.since = document.hidden ? null : now;
-    // Where the replay stopped (candle, clock, price) and its step, so opening the
-    // session again continues from the very same second.
     const view = this.getView?.();
     if (view?.replay && view.session?.id === s.id) {
       s.cursor = view.replayCursor();
@@ -736,11 +1030,18 @@ export class BacktestDashboard {
   }
 
   show() {
-    this.checkpoint(); this.running = null; this.since = null;
-    this.mode = chartModeNow(); // the chart's switch may have changed it while this was hidden
-    this.render(); this.el.hidden = false;
+    this.checkpoint();
+    this.running = null;
+    this.since = null;
+    this.mode = chartModeNow();
+    if (this.mode === 'live' && this.rail === 'testing') this.rail = 'live';
+    else if (this.mode === 'backtest' && this.rail === 'live') this.rail = 'testing';
+    this._syncRailAria();
+    this.render();
+    this.el.hidden = false;
     if (this.mode === 'live') this.startMt5Poll();
   }
+
   hide() { this.el.hidden = true; if (this.mode !== 'live') this.stopMt5Poll(); }
 
   startMt5Poll() {
@@ -750,13 +1051,11 @@ export class BacktestDashboard {
       if (this.mode !== 'live') return;
       const before = this._mt5Key();
       try {
-        const r = await fetch(this.apiUrl('api/mt5/status'), { headers:{ 'X-TradeReplay':'1' }, cache:'no-store' });
+        const r = await fetch(this.apiUrl('api/mt5/status'), { headers: { 'X-TradeReplay': '1' }, cache: 'no-store' });
         if (r.ok) this.mt5 = await r.json();
       } catch { this.mt5 = null; }
-      // The chart may be the only thing on screen (the dashboard is hidden): keep it fed either way.
       document.dispatchEvent(new CustomEvent('tradereplay:mt5', { detail: this.mt5 }));
       if (!this.el.hidden && this.mode === 'live') {
-        // Only a structural change re-renders; tick noise would replace the DOM (and clicks) every 3s.
         if (before !== this._mt5Key()) {
           const scrollTop = this.el.querySelector('#fxr-main')?.scrollTop || 0;
           this.render();
@@ -770,7 +1069,6 @@ export class BacktestDashboard {
     poll();
   }
 
-  // Snapshot parts that need a new render. Floating prices/profit are excluded (see _patchLive).
   _mt5Key() {
     const s = this.mt5;
     if (!s) return 'none';
@@ -780,7 +1078,6 @@ export class BacktestDashboard {
       (s.deals || []).map((d) => [d.ticket, d.pnl, d.exitTime])]);
   }
 
-  // A reported failure stops being shown once the connector goes quiet (it exited, or MT5 was closed).
   _mt5Error() {
     const e = this.mt5?.lastError;
     return e && Date.now() - (this.mt5.connectorAt || 0) < 30000 ? e : '';
@@ -792,7 +1089,6 @@ export class BacktestDashboard {
     catch { return `${money(value)} ${esc(code)}`.trim(); }
   }
 
-  // Live numbers that move with every tick, updated in place instead of replacing the view.
   _patchLive() {
     const root = this.el.querySelector('#fxr-main');
     if (!root) return;
@@ -835,10 +1131,9 @@ export class BacktestDashboard {
     charts.classList.add('tr-view-enter');
     charts.addEventListener('animationend', (event) => {
       if (event.target === charts && event.animationName === 'tr-workspace-enter') charts.classList.remove('tr-view-enter');
-    }, { once:true });
+    }, { once: true });
   }
 
-  // Replay the existing page-enter treatment for every dashboard view, not only tab clicks.
   animatePage() {
     const main = this.el.querySelector('#fxr-main');
     if (!main || !matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
@@ -847,53 +1142,7 @@ export class BacktestDashboard {
     main.classList.add('fxr-page-enter');
     main.addEventListener('animationend', (event) => {
       if (event.target === main && event.animationName === 'fxr-page-enter') main.classList.remove('fxr-page-enter');
-    }, { once:true });
-  }
-
-  _sessionOverview() {
-    const s = this.sessions.find(x => x.id === this.activeSessionId) || this.sessions[0];
-    const duration = seconds => {
-      const n = Math.floor(seconds);
-      if (n < 60) return `${n}s`;
-      if (n < 3600) return `${Math.floor(n / 60)}m`;
-      return `${Math.floor(n / 3600)}h ${Math.floor(n % 3600 / 60)}m`;
-    };
-    const sm = this._computeMetrics(s);
-    const days = Object.keys(s.days || {}).length;
-    const stat = (label, value, note, tone = '') => `<section class="fxr-card fxr-stat ${tone}"><h3 class="fxr-stat-lbl">${label}</h3><strong>${value}</strong><small class="fxr-muted">${note}</small></section>`;
-    const plot = (title, data, format, color, max = Math.max(1,...data.map(([,v]) => v))) => `<section class="fxr-card fxr-plot"><div class="fxr-card-head"><h3 class="fxr-card-title">${title}</h3><span class="fxr-muted">${data.length ? `${data.length} buckets` : 'Waiting for data'}</span></div>${data.length ? `<div class="${title === 'Trades by symbol' ? '' : 'fxr-columns'}">${data.map(([label,v]) => `<div class="fxr-plot-row" style="--fill:${100*v/max}%;--ink:${color}"><span>${esc(label)}</span><i></i><b>${format(v)}</b></div>`).join('')}</div>` : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>${title === 'Time invested' ? 'Open the chart to start tracking time.' : 'Close a trade to see results here.'}</span></div>`}</section>`;
-    const arrow = (n, label) => `<button class="fxr-pill-dark fxr-session-arrow" data-session-step="${n}" aria-label="${label} session" ${this.sessions.length < 2 ? 'disabled' : ''}>${svgIcon(n < 0 ? 'chevLeft' : 'chevRight', 16)}</button>`;
-    const pnlTone = sm.pnl > 0 ? 'is-up' : sm.pnl < 0 ? 'is-down' : '';
-    return `${this._subnavHtml()}
-      <div class="fxr-session-heading"><h2>Recent sessions</h2><div class="fxr-btn-row"><button class="fxr-pill-dark" data-fxr-act="new-prop">${svgIcon('trophy', 14)}<span>New prop session</span></button><button class="fxr-pill-blue" data-fxr-act="new-backtest">${svgIcon('plus', 14)}<span>New session</span></button></div></div>
-      <section class="fxr-card fxr-session-card">
-        <div class="fxr-session-card-top">
-          <div class="fxr-session-badges">
-            <span class="fxr-mode-pill ${s.mode === 'prop' ? 'prop' : ''}">${s.mode === 'prop' ? 'Prop firm' : 'Backtesting'}</span>
-            <span class="fxr-session-count">${this.sessions.indexOf(s) + 1} / ${this.sessions.length}</span>
-          </div>
-          <div class="fxr-session-nav">${arrow(-1, 'Previous')}${arrow(1, 'Next')}</div>
-        </div>
-        <div class="fxr-session-body" aria-live="polite">
-          <div>
-            <h2>${esc(s.name)}</h2>
-            <div class="fxr-session-meta">
-              <span class="fxr-meta-chip mono">${esc(displayTicker(s.symbol))}</span>
-              <span class="fxr-meta-chip mono">${esc(s.tf)}</span>
-              <span class="fxr-meta-chip mono">${money(s.balance)}</span>
-              ${s.strategy ? `<span class="fxr-meta-chip">${esc(s.strategy)}</span>` : ''}
-            </div>
-            ${s.description ? `<p class="fxr-session-desc">${esc(s.description)}</p>` : ''}
-            <p class="fxr-muted fxr-session-date">Created ${new Date(s.createdAt).toLocaleDateString()}</p>
-          </div>
-          <button class="fxr-pill-blue fxr-launch-btn" data-launch="${esc(s.id)}"><span>Open chart</span>${svgIcon('arrowRight', 15)}</button>
-        </div>
-      </section>
-      <div class="fxr-session-heading"><h2>Performance</h2><small class="fxr-muted">Selected session · Lifetime · Net ${money(sm.pnl)}</small></div>
-      <div class="fxr-session-stats">${stat('Time invested',duration((s.chartMs || 0)/1000),'Time on chart')}${stat('Historical time replayed',duration(s.replaySeconds || 0),`${days} distinct UTC ${days === 1 ? 'day' : 'days'} backtested`)}${stat('Trades taken',sm.trades.length,'Closed trades')}${stat('Overall win rate',sm.winRate == null ? '—' : `${sm.winRate.toFixed(1)}%`,`${sm.winCount} winning · ${sm.lossCount} losing · ${sm.beCount} breakeven`)}${stat('Net P&L',money(sm.pnl),`${sm.pct >= 0 ? '+' : ''}${sm.pct.toFixed(2)}% of starting balance`, `fxr-stat-featured ${pnlTone}`)}</div>
-      ${plot('Time invested',Object.entries(s.months || {}).sort(),v => duration(v/1000),'var(--accent)')}
-      ${sm.byMonth.length ? plot('Win rate',sm.byMonth.map((r) => [r.label, r.pct ?? 0]),v => `${Math.round(v)}%`,'var(--up)',100) : ''}
-      ${plot('Trades by symbol',sm.bySymbol.map((r) => [r.label, r.total]),String,'var(--accent)')}`;
+    }, { once: true });
   }
 
   _sessionPerformance(s, m) {
@@ -909,21 +1158,23 @@ export class BacktestDashboard {
     };
   }
 
-  /** The active session's closed trades, or the live MT5 deals, run through metrics.js. */
   _computeMetrics(session = null) {
     const s = session || this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0] || null;
     const mt5Live = this.mode === 'live' && this.mt5?.connected && Date.now() - this.mt5.updatedAt < 15000;
     const raw = mt5Live ? (this.mt5?.deals || []) : (s?.trades || []);
     const closedPnl = raw.reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0);
     const accountBalance = Number(this.mt5?.account?.balance) || 0;
-    // Live: balance before the imported closed deals. Backtest: the session's starting balance.
     const startBal = mt5Live
       ? Math.max(0, accountBalance - closedPnl)
       : this.mode === 'live' ? 0 : Number(s?.balance) || 0;
-    const m = computeMetrics(raw, { startBalance: startBal });
+    const m = computeMetrics(raw, {
+      startBalance: startBal,
+      breakevenThreshold: this.beThreshold,
+      timezone: this.filters.timezone || 'UTC',
+    });
     m.session = s;
     m.mt5Live = mt5Live;
-    if (mt5Live) m.balance = accountBalance; // settled account balance, not start + closed P&L
+    if (mt5Live) m.balance = accountBalance;
     return m;
   }
 
@@ -949,80 +1200,51 @@ export class BacktestDashboard {
   render() {
     const main = this.el.querySelector('#fxr-main');
     const m = this._computeMetrics();
-    // The chart's Backtest | Live switch can move this dashboard, so keep its profile menu in step.
+    this._syncRailAria();
+
     for (const b of this.el.querySelectorAll('[data-acct-mode]')) {
       if (b.dataset.acctMode === this.mode) b.setAttribute('aria-current', 'true');
       else b.removeAttribute('aria-current');
     }
 
-    if (this.mode === 'live' && this.rail === 'testing' && this.subtab === 'dashboard') {
-      const liveFresh = this.mt5?.connected && Date.now() - this.mt5.updatedAt < 15000;
-      const acct = this.mt5?.account;
-      const apiReady = !!this.mt5?.token && !!this.mt5?.pushUrl;
-      const livePerf = this._sessionPerformance(null, m);
-      const liveDays = livePerf.dateRows.slice(-14);
-      const liveBest = livePerf.best ? `${livePerf.best.label} ${this._mtMoney(livePerf.best.pnl)}` : '—';
-      const liveWorst = livePerf.worst ? `${livePerf.worst.label} ${this._mtMoney(livePerf.worst.pnl)}` : '—';
-      const mtMoney = (value) => this._mtMoney(value);
+    if (this.rail === 'education') {
+      main.innerHTML = renderEducationHtml({ svgIcon });
+      return;
+    }
+
+    if (this.rail === 'prop') {
+      const propSessions = this.sessions.filter((x) => x.mode === 'prop');
       main.innerHTML = `
-        ${this._subnavHtml()}
-        <div class="fxr-live-connection ${liveFresh ? 'connected' : ''}">
-          <span class="fxr-live-dot" aria-hidden="true"></span>
-          <div><strong>${liveFresh ? 'MT5 Connected · Read-only' : 'MT5 Not Connected'}</strong><p data-live="updated">${liveFresh ? `Account ${esc(acct?.login)} · ${esc(acct?.server)} · Updated ${new Date(this.mt5.updatedAt).toLocaleTimeString()}` : this._mt5Error() ? esc(this._mt5Error()) : 'Press + Add account and Sync broker: the read-only connector starts on this computer and sends the account here.'}</p></div>
-          ${liveFresh ? '<button class="fxr-pill-dark" data-fxr-act="add-account">Switch account</button>' : ''}
-          <button class="fxr-pill-dark" data-fxr-act="chart"><span>Open live chart</span>${svgIcon('arrowRight', 14)}</button>
+        <div class="fxr-page-head">
+          <h1 class="fxr-page-title">Prop Firm Challenges</h1>
+          <button class="fxr-pill-blue" data-fxr-act="new-prop">${svgIcon('trophy', 14)}<span>+ Start Challenge</span></button>
         </div>
-        ${liveFresh ? `
-          <div class="fxr-kpi-strip fxr-live-kpis">
-            <div class="fxr-kpi-item"><div class="lbl">Balance · ${esc(acct.currency)}</div><div class="val" data-live="balance">${mtMoney(acct.balance)}</div></div>
-            <div class="fxr-kpi-item"><div class="lbl">Equity</div><div class="val" data-live="equity">${mtMoney(acct.equity)}</div></div>
-            <div class="fxr-kpi-item"><div class="lbl">Open P&amp;L</div><div class="val" data-live="openpnl" style="color:${(this.mt5.positions.reduce((sum,p)=>sum+p.profit,0)) >= 0 ? 'var(--up)' : 'var(--down)'}">${mtMoney(this.mt5.positions.reduce((sum,p)=>sum+p.profit,0))}</div></div>
-            <div class="fxr-kpi-item"><div class="lbl">Open positions</div><div class="val" data-live="positions">${this.mt5.positions.length}</div></div>
-          </div>
-          <div class="fxr-card"><div class="fxr-card-head"><h2 class="fxr-card-title">Account performance</h2><span class="fxr-muted">Based on MT5 closed deals · read-only</span></div>
-            <div class="fxr-kpi-strip"><div class="fxr-kpi-item"><div class="lbl">Closed P&amp;L</div><div class="val">${mtMoney(m.pnl)}</div></div><div class="fxr-kpi-item"><div class="lbl">Win Rate</div><div class="val">${m.winRate == null ? '—' : `${m.winRate.toFixed(1)}%`}</div></div><div class="fxr-kpi-item"><div class="lbl">Profit Factor</div><div class="val">${m.profitFactorLabel}</div></div><div class="fxr-kpi-item"><div class="lbl">Max Drawdown</div><div class="val" style="color:var(--down)">-${m.maxDdPct.toFixed(2)}%</div></div></div>
-            ${equityAreaSvg(m.equityPts, 200)}
-          </div>
-          <div class="fxr-grid-3 fxr-performance-highlights">
-            <div class="fxr-card fxr-performance-card"><div class="fxr-card-head"><span class="fxr-card-title">Win amounts</span><span class="fxr-muted">Avg vs best</span></div><div class="fxr-amount-compare"><div><span>Average win</span><i><b style="width:${m.bestTrade > 0 ? Math.max(0, Math.min(100, (m.avgWin / m.bestTrade) * 100)) : 0}%;"></b></i><strong>${mtMoney(m.avgWin)}</strong></div><div><span>Best win</span><i><b style="width:100%;"></b></i><strong>${mtMoney(m.bestTrade)}</strong></div></div></div>
-            <div class="fxr-card fxr-performance-card"><div class="fxr-card-head"><div><div class="fxr-card-title">Expectancy</div><div class="fxr-muted">Net P&amp;L ÷ all closed trades</div></div><strong class="fxr-performance-value">${mtMoney(m.expectancy)}</strong></div><div class="fxr-expectancy-bar"><span style="flex:${Math.max(.01,m.avgWin)} 1 0;background:var(--up)"></span><span style="flex:${Math.max(.01,m.avgLoss)} 1 0;background:var(--down)"></span></div><div class="fxr-performance-legend"><span><i class="win"></i>Avg win <b>${mtMoney(m.avgWin)}</b></span><span><i class="loss"></i>Avg loss <b>-${mtMoney(m.avgLoss)}</b></span></div></div>
-            <div class="fxr-card fxr-performance-card"><div class="fxr-card-head"><div><div class="fxr-card-title">Profit Factor</div><div class="fxr-muted">Gross profit ÷ gross loss</div></div>${profitFactorRingSvg(m.profitFactor, m.profitFactorLabel)}</div><div class="fxr-drawdown-metric"><span>Max Drawdown</span><strong>-${m.maxDdPct.toFixed(2)}% · ${mtMoney(m.maxDdMoney)}</strong></div></div>
-          </div>
-          <h3 class="fxr-card-title">Winners and Losers</h3>
-          <div class="fxr-grid-2"><div class="fxr-card fxr-card-win"><h4 style="margin:0 0 10px;color:var(--up);font-size:13.5px">Winners</h4><div class="fxr-kv-row"><span>Total winners</span><strong>${m.wins.length}</strong></div><div class="fxr-kv-row"><span>Best win</span><strong>${mtMoney(m.bestTrade)}</strong></div><div class="fxr-kv-row"><span>Average win</span><strong>${mtMoney(m.avgWin)}</strong></div></div><div class="fxr-card fxr-card-loss"><h4 style="margin:0 0 10px;color:var(--down);font-size:13.5px">Losers</h4><div class="fxr-kv-row"><span>Total losers</span><strong>${m.losses.length}</strong></div><div class="fxr-kv-row"><span>Worst loss</span><strong>${mtMoney(m.worstTrade)}</strong></div><div class="fxr-kv-row"><span>Average loss</span><strong>-${mtMoney(m.avgLoss)}</strong></div></div></div>
-          <div class="fxr-grid-2"><div class="fxr-card"><div class="fxr-card-head"><h3 class="fxr-card-title">Monthly Performance</h3></div>${livePerf.monthRows.length ? divergingRowsSvg(livePerf.monthRows,150) : '<p class="fxr-muted">No closed trades in this period.</p>'}</div><div class="fxr-card"><div class="fxr-card-head"><h3 class="fxr-card-title">Daily Performance</h3><span class="fxr-muted">Best: ${liveBest} · Worst: ${liveWorst}</span></div>${liveDays.length ? divergingRowsSvg(liveDays,200,true) : '<p class="fxr-muted">No closed trades in this period.</p>'}</div></div>
-          <h3 class="fxr-card-title">Performance by side &amp; session</h3>
-          <div class="fxr-grid-2"><div class="fxr-card" style="display:flex;align-items:center;justify-content:space-around"><div><div class="fxr-card-title">Total Trades</div><div class="fxr-trade-legend" style="margin-top:8px"><span><i class="buy" aria-hidden="true"></i>Buy <b>${m.sideStats.buy.total} · ${m.sideStats.buy.pct == null ? '—' : `${m.sideStats.buy.pct.toFixed(0)}%`}</b></span><span><i class="sell" aria-hidden="true"></i>Sell <b>${m.sideStats.sell.total} · ${m.sideStats.sell.pct == null ? '—' : `${m.sideStats.sell.pct.toFixed(0)}%`}</b></span></div></div>${donutSvg(m.buyPct,m.sellPct,`${m.trades.length} T`)}</div><div class="fxr-card"><div class="fxr-card-title" style="margin-bottom:4px">Session Radar</div><small class="fxr-muted">Win rate · UTC open time</small>${radarSvg(m.bySession.map((b) => (b.pct == null ? 0 : b.pct / 100)), m.bySession.map((b) => b.label))}</div></div>
-          <div class="fxr-card"><div class="fxr-card-head"><h3 class="fxr-card-title">Performance by time</h3><span class="fxr-muted">Total Profit/Loss</span></div>${bilateralBarSvg(m.byHour)}</div>
-          <div class="fxr-card"><div class="fxr-card-head"><h3 class="fxr-card-title">Performance by day</h3><span class="fxr-muted">Net P&amp;L and win rate</span></div>${divergingRowsSvg(m.byWeekday,220,true)}</div>
-          <div class="fxr-grid-2">
-            <div class="fxr-card"><div class="fxr-card-head"><h3 class="fxr-card-title">Open Positions</h3><span class="fxr-muted">${this.mt5.positions.length}</span></div><div class="fxr-table-wrap"><table class="fxr-table"><thead><tr><th>Symbol</th><th>Side</th><th>Volume</th><th>Open</th><th>Current</th><th>Floating P&amp;L</th></tr></thead><tbody>${this.mt5.positions.length ? this.mt5.positions.map(p=>`<tr><td>${esc(p.symbol)}</td><td>${esc(p.side.toUpperCase())}</td><td>${esc(p.volume)}</td><td>${esc(p.openPrice)}</td><td data-live-price="${esc(p.symbol)}|${esc(p.side)}">${esc(p.price)}</td><td data-live-pos="${esc(p.symbol)}|${esc(p.side)}" style="color:${p.profit >= 0 ? 'var(--up)' : 'var(--down)'}">${mtMoney(p.profit)}</td></tr>`).join('') : '<tr><td colspan="6">No open positions</td></tr>'}</tbody></table></div></div>
-            <div class="fxr-card"><div class="fxr-card-head"><h3 class="fxr-card-title">Live account insights</h3></div><div class="fxr-kv-row"><span>Closed trades imported</span><strong>${m.trades.length}</strong></div><div class="fxr-kv-row"><span>Average win</span><strong>${mtMoney(m.avgWin)}</strong></div><div class="fxr-kv-row"><span>Average loss</span><strong>-${mtMoney(m.avgLoss)}</strong></div><div class="fxr-kv-row"><span>Margin used</span><strong data-live="margin">${mtMoney(acct.margin)}</strong></div><div class="fxr-kv-row"><span>Free margin</span><strong data-live="freemargin">${mtMoney(acct.freeMargin)}</strong></div></div>
-          </div>
-          <div class="fxr-card"><div class="fxr-card-head"><h3 class="fxr-card-title">Live trade history</h3><span class="fxr-muted">MT5 · ${m.trades.length} closed</span></div><div class="fxr-table-wrap"><table class="fxr-table"><thead><tr><th>Symbol</th><th>Side</th><th>Volume</th><th>Entry</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody>${m.trades.length ? m.trades.slice().reverse().map(t=>`<tr><td>${esc(t.symbol)}</td><td>${esc(t.side.toUpperCase())}</td><td>${esc(t.qty)}</td><td>${esc(t.entry)}</td><td>${esc(t.exit)}</td><td style="color:${t.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${mtMoney(t.pnl)}</td></tr>`).join('') : '<tr><td colspan="6">No closed deals reported yet.</td></tr>'}</tbody></table></div></div>
-        ` : `<div class="fxr-card fxr-accounts-card">
-          <div class="fxr-card-head"><h2 class="fxr-card-title">MetaTrader accounts</h2><span class="fxr-muted">Read-only sync</span></div>
-          ${this.accounts.length ? `<div class="fxr-account-list">${this.accounts.map((a) => {
-            const synced = this.mt5?.connected && Date.now() - (this.mt5.updatedAt || 0) < 15000 && this.mt5.account?.login === a.login;
-            const failed = !synced && a.id === this.activeAccountId && !!this._mt5Error();
-            return `<div class="fxr-account-row">
-              <span class="fxr-account-badge">${esc(a.platform)}</span>
-              <div class="fxr-account-main"><strong>${esc(a.server)}</strong><span>Login ${esc(a.login)}${a.startDate ? ` · from ${esc(a.startDate)}` : ''}</span></div>
-              <span class="fxr-account-state ${synced ? 'on' : failed ? 'err' : ''}">${synced ? 'Synced' : failed ? 'Sync failed' : a.id === this.activeAccountId ? 'Waiting for sync' : 'Saved'}</span>
-              <button class="fxr-icon-btn" data-account-sync="${esc(a.id)}" title="Sync this account" aria-label="Sync ${esc(a.server)}">${svgIcon('refresh', 15)}</button>
-              <button class="fxr-icon-btn" data-remove-account="${esc(a.id)}" title="Remove account" aria-label="Remove ${esc(a.server)}">${svgIcon('close', 15)}</button>
-            </div>`;
-          }).join('')}</div>` : '<p class="fxr-muted" style="margin:0;">No account yet. Add one with its investor password and press Sync broker.</p>'}
-          ${this._mt5Error() ? `<p class="fxr-account-error">${esc(this._mt5Error())}</p>` : ''}
-          <div class="fxr-account-actions">
-            <button class="fxr-pill-blue" data-fxr-act="add-account">+ Add account</button>
-          </div>
-          <p class="fxr-muted" style="margin:0;">Same computer only · read-only · TradeReplay Pro starts the connector itself when you press Sync broker, and deletes the investor password as soon as it logs in.</p>
-          ${apiReady ? '' : '<p class="fxr-account-error">Live sync needs TradeReplay Pro\'s local server: a hosted or static page cannot receive MT5 data.</p>'}
-          <p class="fxr-muted" style="margin:0;">Same computer only · read-only: this connector cannot place, change, or close orders.</p>
-        </div>`}
+        ${propSessions.length ? `<div class="fxr-grid-2">${propSessions.map((ps) => {
+          const pm = computeMetrics(ps.trades || [], { startBalance: ps.balance });
+          const tgt = Number(ps.targetPct) || 8;
+          const maxDd = Number(ps.maxDrawdownPct) || 10;
+          const status = pm.maxDdPct >= maxDd ? 'BREACHED' : pm.pct >= tgt ? 'PASSED' : 'ACTIVE';
+          const color = status === 'PASSED' ? 'var(--up)' : status === 'BREACHED' ? 'var(--down)' : 'var(--accent-text)';
+          const progPct = Math.max(0, Math.min(100, (pm.pct / tgt) * 100));
+          return `
+            <div class="fxr-card">
+              <div class="fxr-card-head">
+                <div><h3 class="fxr-card-title">${esc(ps.name)}</h3><div class="fxr-muted">${esc(displayTicker(ps.symbol))} · ${esc(ps.strategy || 'Challenge')}</div></div>
+                <span class="fxr-mode-pill" style="color:${color};border-color:${color};">${status}</span>
+              </div>
+              <div class="fxr-kv-row"><span>Balance</span><strong>${money(pm.balance)} (${pm.pct >= 0 ? '+' : ''}${pm.pct.toFixed(2)}%)</strong></div>
+              <div class="fxr-kv-row"><span>Profit Target (+${tgt}%)</span><strong>${progPct.toFixed(0)}% reached</strong></div>
+              <div class="fxr-split-bar" style="margin:6px 0 10px;"><span class="buy" style="width:${progPct.toFixed(1)}%"></span></div>
+              <div class="fxr-kv-row"><span>Max Drawdown (-${maxDd}%)</span><strong style="color:var(--down);">-${pm.maxDdPct.toFixed(2)}%</strong></div>
+              <div class="fxr-btn-row" style="margin-top:12px;">
+                <button class="fxr-pill-blue" data-launch="${esc(ps.id)}">${svgIcon('play', 12)}<span>Trade Challenge</span></button>
+                <button class="fxr-pill-dark" data-sess-analytics="${esc(ps.id)}">Analytics</button>
+                <button class="fxr-pill-dark" data-sess-edit="${esc(ps.id)}">Rules</button>
+              </div>
+            </div>
+          `;
+        }).join('')}</div>` : `<div class="fxr-card"><p class="fxr-muted" style="margin:0 0 12px;">No Prop Firm challenges yet. Test your strategy against realistic evaluation targets and drawdown limits.</p><button class="fxr-pill-blue" data-fxr-act="new-prop">+ Create Prop Challenge</button></div>`}
       `;
-      this._bindChartInteractivity(main);
       return;
     }
 
@@ -1059,7 +1281,7 @@ export class BacktestDashboard {
       main.innerHTML = `
         <h1 class="fxr-page-title">Trade Journal</h1>
         <form id="fxr-j-form" class="fxr-card" style="max-width:680px;">
-          <label class="dash-field">Pair / Session<input name="pair" placeholder="e.g. XAUUSD London"></label>
+          <label class="dash-field">Pair / Session<input name="pair" placeholder="e.g. XAUUSD London" value="${esc(this._journalPrefill || '')}"></label>
           <label class="dash-field" style="margin-top:8px;">Observation / Lesson<textarea name="note" rows="3" required placeholder="Document trade execution, emotions, and mistakes..."></textarea></label>
           <div style="margin-top:10px;"><button type="submit" class="fxr-pill-blue">Save Entry</button></div>
         </form>
@@ -1073,6 +1295,7 @@ export class BacktestDashboard {
           `).join('') : '<p class="fxr-muted">No journal entries yet.</p>'}
         </div>
       `;
+      this._journalPrefill = '';
       main.querySelector('#fxr-j-form')?.addEventListener('submit', (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
@@ -1088,11 +1311,12 @@ export class BacktestDashboard {
       const user = getCurrentUser();
       main.innerHTML = `
         <h1 class="fxr-page-title">Settings</h1>
-        <div class="fxr-card" style="max-width:560px;">
-          <h3 class="fxr-card-title" style="margin-bottom:10px;">Account & Preferences</h3>
+        <div class="fxr-card" style="max-width:600px;">
+          <h3 class="fxr-card-title" style="margin-bottom:10px;">Account &amp; Workspace</h3>
           ${user ? `<p class="fxr-muted" style="margin:0 0 12px;">Signed in as <b>${esc(user.displayName || user.username)}</b> (@${esc(user.username)})</p>` : ''}
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
             <button class="fxr-pill-dark" data-fxr-act="theme">Toggle Light / Dark Mode</button>
+            <button class="fxr-pill-dark" id="fxr-export-all">${svgIcon('download', 14)}<span>Export Workspace JSON</span></button>
             <button class="fxr-pill-red" id="fxr-reset-paper">Reset paper account</button>
             ${user ? `<button class="fxr-pill-dark fxr-logout-btn" data-fxr-act="logout">Log out</button>` : ''}
           </div>
@@ -1102,36 +1326,19 @@ export class BacktestDashboard {
         this.paper?.reset({ balance: Number(activeSession?.balance) || 50000 });
         this.render();
       });
+      main.querySelector('#fxr-export-all')?.addEventListener('click', () => {
+        this._downloadFile(
+          `tradereplay-backup-${new Date().toISOString().slice(0, 10)}.json`,
+          JSON.stringify({ sessions: this.sessions, strategies: this.strategies, journal: this.journal }, null, 2),
+          'application/json',
+        );
+      });
       return;
     }
 
-    // Testing Workspace
-    if (this.subtab === 'dashboard') {
-      if (this.sessions.length) { main.innerHTML = this._sessionOverview(); return; }
-      main.innerHTML = `
-        ${this._subnavHtml()}
-        <div class="fxr-hero">
-          <h2>Welcome to Testing</h2>
-          <p>Choose how you want to test your strategy — by building data, or testing under prop firm rules</p>
-          <div class="fxr-hero-cards">
-            <button class="fxr-hero-opt" data-fxr-act="new-backtest">
-              <div class="fxr-hero-ico">${svgIcon('plus', 17)}</div>
-              <div>
-                <strong>Backtesting session</strong>
-                <span>Build data to refine your strategy</span>
-              </div>
-            </button>
-            <button class="fxr-hero-opt" data-fxr-act="new-prop">
-              <div class="fxr-hero-ico">${svgIcon('trophy', 17)}</div>
-              <div>
-                <strong>Prop firm session</strong>
-                <span>Test your strategy against prop firm rules</span>
-              </div>
-            </button>
-          </div>
-        </div>
-
-      `;
+    // LIVE TRADE OVERVIEW
+    if (this.mode === 'live' && this.subtab === 'dashboard') {
+      this._renderLiveOverview(main, m);
       this._bindChartInteractivity(main);
       return;
     }
@@ -1142,264 +1349,460 @@ export class BacktestDashboard {
       return;
     }
 
+    // TESTING -> DASHBOARD OVERVIEW
+    if (this.subtab === 'dashboard') {
+      if (this.sessions.length) {
+        const s = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0];
+        const ovData = collectOverviewData(this.sessions, this.overviewScope, this.overviewRange, s?.id);
+        const ovMetrics = computeMetrics(ovData.trades, {
+          startBalance: ovData.startBalance,
+          breakevenThreshold: this.beThreshold,
+          timezone: this.filters.timezone || 'UTC',
+        });
+        const streak = computeActivityStreak(this.sessions, this.journal);
+        main.innerHTML = renderOverviewHtml({
+          d: ovData,
+          m: ovMetrics,
+          s,
+          sessions: this.sessions,
+          overviewScope: this.overviewScope,
+          overviewRange: this.overviewRange,
+          sessionSearch: this.sessionSearch,
+          sessionFilterType: this.sessionFilterType,
+          sessionSort: this.sessionSort,
+          expandedSessions: this.expandedSessions,
+          streak,
+          subnavHtml: this._subnavHtml(),
+          svgIcon,
+          esc,
+          money,
+          displayTicker,
+        });
+        this._bindOverviewEvents(main);
+        this._bindChartInteractivity(main);
+        return;
+      }
+      main.innerHTML = `
+        ${this._subnavHtml()}
+        <div class="fxr-hero">
+          <h2>Welcome to Testing</h2>
+          <p>Choose how you want to test your strategy — by building data, or testing under prop firm rules</p>
+          <div class="fxr-hero-cards">
+            <button class="fxr-hero-opt" data-fxr-act="new-backtest">
+              <div class="fxr-hero-ico">${svgIcon('plus', 17)}</div>
+              <div><strong>Backtesting session</strong><span>Build data to refine your strategy</span></div>
+            </button>
+            <button class="fxr-hero-opt" data-fxr-act="new-prop">
+              <div class="fxr-hero-ico">${svgIcon('trophy', 17)}</div>
+              <div><strong>Prop firm session</strong><span>Test your strategy against prop firm rules</span></div>
+            </button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    // TESTING -> SESSIONS DETAIL
     if (this.subtab === 'sessions') {
       const s = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0];
       const perf = this._sessionPerformance(s, m);
-      const recentDays = perf.dateRows.slice(-14);
-      const bestTxt = perf.best ? `${perf.best.label} ${money(perf.best.pnl)}` : '—';
-      const worstTxt = perf.worst ? `${perf.worst.label} ${money(perf.worst.pnl)}` : '—';
-      main.innerHTML = `
-        ${this._subnavHtml()}
-        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
-          <select id="fxr-session-select" class="fxr-pill-dark" style="min-width:260px;padding:10px 14px;font-weight:600;">
-            ${this.sessions.map((x) => `<option value="${esc(x.id)}" ${x.id === s?.id ? 'selected' : ''}>${esc(x.name)} · ${esc(x.symbol.split(':').pop())} (${money(x.balance)} start)</option>`).join('')}
-          </select>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="fxr-pill-blue" data-fxr-act="new-backtest">+ New session</button>
-            <button class="fxr-pill-dark" data-subtab="analytics">Analytics</button>
-            ${s ? `<button class="fxr-pill-red" data-del-session="${esc(s.id)}">Delete session</button>` : ''}
-          </div>
-        </div>
-
-        ${s ? `
-          <div class="fxr-grid-2">
-            <div class="fxr-card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
-              <div>
-                <h2 style="margin:0 0 4px;font-size:20px;color:var(--text-strong);">${esc(s.name)}</h2>
-                <div class="fxr-muted" style="margin-bottom:12px;">${esc(s.strategy || 'Strategy')} · ${esc(s.symbol)} · ${esc(s.tf)}</div>
-                <button class="fxr-pill-blue" data-launch="${esc(s.id)}"><span>Go to chart</span>${svgIcon('play', 12)}</button>
-              </div>
-              <div style="text-align:right;">
-                <div class="fxr-muted">Account balance</div>
-                <div style="font-size:28px;font-weight:700;color:var(--text-strong);">${money(m.balance)}</div>
-              </div>
-            </div>
-            <div class="fxr-card">
-              <div class="fxr-card-head"><h3 class="fxr-card-title">Description</h3></div>
-              <p class="fxr-muted" style="margin:0;font-size:13px;line-height:1.5;">${esc(s.description || 'No description added for this backtesting session.')}</p>
-            </div>
-          </div>
-        ` : '<div class="fxr-card">No sessions yet. Click + New session above.</div>'}
-
-        <div class="fxr-grid-2">
-          <div class="fxr-card">
-            <div class="fxr-card-head"><h3 class="fxr-card-title">Equity</h3></div>
-            ${equityAreaSvg(m.equityPts, 150)}
-          </div>
-          <div class="fxr-card">
-            <div class="fxr-card-head"><h3 class="fxr-card-title">Monthly Performance</h3><span class="fxr-muted">Net P&amp;L · closed trades</span></div>
-            ${perf.monthRows.length ? divergingRowsSvg(perf.monthRows, 150) : '<p class="fxr-muted">No closed trades in this session yet.</p>'}
-          </div>
-        </div>
-        <div class="fxr-card">
-          <div class="fxr-card-head"><h3 class="fxr-card-title">Daily Performance</h3><span class="fxr-muted">Best: ${bestTxt} · Worst: ${worstTxt}${perf.dateRows.length > 14 ? ' · last 14 sessions' : ''}</span></div>
-          ${recentDays.length ? divergingRowsSvg(recentDays, Math.max(170, recentDays.length * 26 + 50), true) : '<p class="fxr-muted">No closed trades in this session yet.</p>'}
-        </div>
-      `;
+      main.innerHTML = renderSessionDetailHtml({
+        s, m, perf,
+        sessions: this.sessions,
+        subnavHtml: this._subnavHtml(),
+        sessionPage: this.sessionPage,
+        sessionRowsPerPage: this.sessionRowsPerPage,
+        editingDesc: this.editingDesc,
+        svgIcon, esc, money,
+      });
+      this._bindSessionDetailEvents(main, s);
       this._bindChartInteractivity(main);
       return;
     }
 
+    // TESTING -> TRADES LEDGER
     if (this.subtab === 'trades') {
+      const s = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0];
+      const q = this.tradesSearch.trim().toLowerCase();
+      const rows = m.trades.filter((t) => {
+        if (this.tradesSide !== 'all' && t.side !== this.tradesSide) return false;
+        if (this.tradesOutcome === 'win' && t.pnl <= 0) return false;
+        if (this.tradesOutcome === 'loss' && t.pnl >= 0) return false;
+        if (!q) return true;
+        return [t.symbol, t.side, ...(t.tags || [])].some((x) => String(x || '').toLowerCase().includes(q));
+      }).slice().reverse();
+
       main.innerHTML = `
         ${this._subnavHtml()}
+        <div class="fxr-session-toolbar">
+          <div class="fxr-btn-row">
+            <input type="search" class="fxr-search-input" id="fxr-tr-search" value="${esc(this.tradesSearch)}" placeholder="Filter symbol or #tag…">
+            <select class="fxr-filter-select" id="fxr-tr-side">
+              <option value="all" ${this.tradesSide === 'all' ? 'selected' : ''}>All Sides</option>
+              <option value="buy" ${this.tradesSide === 'buy' ? 'selected' : ''}>Long / Buy</option>
+              <option value="sell" ${this.tradesSide === 'sell' ? 'selected' : ''}>Short / Sell</option>
+            </select>
+            <select class="fxr-filter-select" id="fxr-tr-outcome">
+              <option value="all" ${this.tradesOutcome === 'all' ? 'selected' : ''}>All Outcomes</option>
+              <option value="win" ${this.tradesOutcome === 'win' ? 'selected' : ''}>Wins</option>
+              <option value="loss" ${this.tradesOutcome === 'loss' ? 'selected' : ''}>Losses</option>
+            </select>
+          </div>
+          <div class="fxr-btn-row">
+            <button class="fxr-pill-dark" id="fxr-tr-csv">${svgIcon('download', 14)}<span>Export CSV</span></button>
+            <button class="fxr-pill-blue" data-fxr-act="chart">${svgIcon('play', 12)}<span>Go to chart</span></button>
+          </div>
+        </div>
         <div class="fxr-card">
           <div class="fxr-card-head">
-            <h3 class="fxr-card-title">Executed Trades (${m.trades.length})</h3>
-            <button class="fxr-pill-blue" data-fxr-act="chart"><span>Go to chart</span>${svgIcon('play', 12)}</button>
+            <h3 class="fxr-card-title">Executed Trades (${rows.length})</h3>
+            <span class="fxr-muted">${s && this.mode === 'backtest' ? esc(s.name) : 'Live Account'}</span>
           </div>
           <div class="fxr-table-wrap">
             <table class="fxr-table">
-              <thead><tr><th>Closed</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Exit</th><th>P&amp;L</th></tr></thead>
+              <thead><tr><th>Closed</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Duration</th><th>RR</th><th>Tags</th><th>P&amp;L</th><th></th></tr></thead>
               <tbody>
-                ${m.trades.length ? m.trades.slice().reverse().map((t) => `
-                  <tr>
-                    <td>${t.closeTime ? new Date(t.closeTime).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
-                    <td>${esc(t.symbol)}</td>
-                    <td><span class="fxr-side-pill ${String(t.side).toLowerCase() === 'buy' || String(t.side).toLowerCase() === 'long' ? 'up' : 'down'}">${esc(t.side.toUpperCase())}</span></td>
-                    <td>${esc(t.qty)}</td>
-                    <td>${t.entry == null ? '—' : esc(t.entry)}</td>
-                    <td>${t.exit == null ? '—' : esc(t.exit)}</td>
-                    <td style="color:${(t.pnl || 0) >= 0 ? 'var(--up)' : 'var(--down)'};font-weight:700">${money(t.pnl)}</td>
-                  </tr>
-                `).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">No closed trades yet. Open a chart and trade in Replay mode!</td></tr>'}
+                ${rows.length ? rows.map((t) => {
+                  const rMult = t.risk ? `${(t.pnl / t.risk) >= 0 ? '+' : ''}${(t.pnl / t.risk).toFixed(2)}R` : '—';
+                  return `
+                    <tr>
+                      <td>${t.closeTime ? new Date(t.closeTime).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
+                      <td>${esc(t.symbol)}</td>
+                      <td><span class="fxr-side-pill ${t.side === 'buy' ? 'up' : 'down'}">${esc(t.side.toUpperCase())}</span></td>
+                      <td>${esc(t.qty)}</td>
+                      <td>${t.entry == null ? '—' : esc(t.entry)}</td>
+                      <td>${t.exit == null ? '—' : esc(t.exit)}</td>
+                      <td>${formatHoldDuration(t.durationMs)}</td>
+                      <td>${rMult}</td>
+                      <td>${(t.tags || []).map((tg) => `<span class="fxr-tag-pill">#${esc(tg)}</span>`).join(' ')} ${this.mode === 'backtest' ? `<button class="fxr-icon-btn" data-add-tag="${esc(t.id)}" title="Add tag" aria-label="Tag trade">${svgIcon('plus', 12)}</button>` : ''}</td>
+                      <td style="color:${t.pnl >= 0 ? 'var(--up)' : 'var(--down)'};font-weight:700">${money(t.pnl)}</td>
+                      <td><button class="fxr-icon-btn" data-tr-journal="${esc(t.symbol)} ${new Date(t.closeTime || Date.now()).toLocaleDateString()}" title="Log in journal" aria-label="Journal">${svgIcon('book', 13)}</button></td>
+                    </tr>
+                  `;
+                }).join('') : '<tr><td colspan="11" style="text-align:center;color:var(--muted);padding:24px;">No closed trades match filter. Open a chart and trade in Replay mode!</td></tr>'}
               </tbody>
             </table>
           </div>
         </div>
       `;
-      this._bindChartInteractivity(main);
+      this._bindTradesEvents(main, rows, m.startBalance);
       return;
     }
 
     // ANALYTICS TAB
-    const calY = this.calDate.getFullYear(), calM = this.calDate.getMonth();
-    const monthName = this.calDate.toLocaleString('en-US', { month: 'long' });
-    const firstDow = (new Date(calY, calM, 1).getDay() + 6) % 7;
-    const daysInMonth = new Date(calY, calM + 1, 0).getDate();
+    const liveMode = this.mode === 'live';
+    const filterData = liveMode
+      ? { trades: m.trades, startBalance: m.startBalance, chips: [], filterCount: 0, options: { assets: [], tags: [], strategies: [] } }
+      : filterAnalyticsTrades(this.sessions, this.activeSessionId, this.filters, this.beThreshold);
+
+    const am = liveMode
+      ? m
+      : computeMetrics(filterData.trades, {
+        startBalance: filterData.startBalance,
+        breakevenThreshold: this.beThreshold,
+        timezone: this.filters.timezone || 'UTC',
+      });
 
     let analyticsBody = '';
     if (this.analyticsTab === 'performance') {
-      const bestWin = m.bestTrade;
-      analyticsBody = `
-        <div class="fxr-card">
-          <div class="fxr-card-head">
-            <div>
-              <h3 class="fxr-card-title">Profit and loss</h3>
-              <div class="fxr-muted">Closed trades only · net of commission &amp; swap</div>
-            </div>
-          </div>
-          <div class="fxr-kpi-strip">
-            <div class="fxr-kpi-item">
-              <div class="lbl">Total Pnl</div>
-              <div class="val">${money(m.pnl)}<span class="${m.pct >= 0 ? 'fxr-badge-up' : 'fxr-badge-dn'}">${m.pct >= 0 ? '+' : ''}${m.pct.toFixed(2)}%</span></div>
-            </div>
-            <div class="fxr-kpi-item">
-              <div class="lbl">Account Balance</div>
-              <div class="val">${money(m.balance)}</div>
-            </div>
-            <div class="fxr-kpi-item">
-              <div class="lbl">Win Rate</div>
-              <div class="val">${m.winRate == null ? '—' : `${m.winRate.toFixed(2)}%`}</div>
-            </div>
-            <div class="fxr-kpi-item">
-              <div class="lbl">Total Trades</div>
-              <div class="val">${m.trades.length} <span class="fxr-muted">${m.wins.length}W / ${m.losses.length}L${m.breakeven.length ? ` / ${m.breakeven.length}BE` : ''}</span></div>
-            </div>
-          </div>
-          ${m.trades.length ? '' : '<p class="fxr-muted" style="margin:0 0 8px;">No closed trades yet — every figure below is zero until a trade closes.</p>'}
-          ${equityAreaSvg(m.equityPts, 210)}
-        </div>
-
-        <div class="fxr-grid-3 fxr-performance-highlights">
-          <div class="fxr-card fxr-performance-card">
-            <div class="fxr-card-head"><span class="fxr-card-title">Win amounts</span><span class="fxr-muted">Avg vs best</span></div>
-            <div class="fxr-amount-compare" role="img" aria-label="Average win ${money(m.avgWin)}, best win ${money(bestWin)}">
-              <div><span>Average win</span><i><b style="width:${bestWin ? Math.max(0, Math.min(100, (m.avgWin / bestWin) * 100)) : 0}%;"></b></i><strong>${money(m.avgWin)}</strong></div>
-              <div><span>Best win</span><i><b style="width:100%;"></b></i><strong>${money(bestWin)}</strong></div>
-            </div>
-          </div>
-          <div class="fxr-card fxr-performance-card">
-            <div class="fxr-card-head"><div><div class="fxr-card-title">Expectancy</div><div class="fxr-muted">Net P&amp;L ÷ all closed trades${m.avgR != null ? ` · ${m.avgR.toFixed(2)}R avg` : ''}</div></div><strong class="fxr-performance-value">${money(m.expectancy)}</strong></div>
-            <div class="fxr-expectancy-bar" role="img" aria-label="Average win ${money(m.avgWin)} compared with average loss ${money(m.avgLoss)}">
-              <span style="flex:${Math.max(0.01, m.avgWin)} 1 0;background:var(--up);"></span>
-              <span style="flex:${Math.max(0.01, m.avgLoss)} 1 0;background:var(--down);"></span>
-            </div>
-            <div class="fxr-performance-legend"><span><i class="win"></i>Avg win <b>${money(m.avgWin)}</b></span><span><i class="loss"></i>Avg loss <b>-${money(m.avgLoss)}</b></span></div>
-          </div>
-          <div class="fxr-card fxr-performance-card">
-            <div class="fxr-card-head"><div><div class="fxr-card-title">Profit Factor</div><div class="fxr-muted">Gross profit ÷ gross loss</div></div>${profitFactorRingSvg(m.profitFactor, m.profitFactorLabel)}</div>
-            <div class="fxr-drawdown-metric"><span>Max Drawdown</span><strong>-${m.maxDdPct.toFixed(2)}% · ${money(m.maxDdMoney)}</strong></div>
-          </div>
-        </div>
-
-        <h3 class="fxr-card-title" style="margin-top:4px;">Winners and Losers</h3>
-        <div class="fxr-grid-2">
-          <div class="fxr-card fxr-card-win">
-            <h4 style="margin:0 0 10px;color:var(--up);font-size:13.5px;">Winners</h4>
-            <div class="fxr-kv-row"><span>Total winners</span><strong>${m.wins.length}</strong></div>
-            <div class="fxr-kv-row"><span>Best win</span><strong>${money(m.bestTrade)}</strong></div>
-            <div class="fxr-kv-row"><span>Average win</span><strong>${money(m.avgWin)}</strong></div>
-            <div class="fxr-kv-row"><span>Breakeven trades</span><strong>${m.beCount}</strong></div>
-          </div>
-          <div class="fxr-card fxr-card-loss">
-            <h4 style="margin:0 0 10px;color:var(--down);font-size:13.5px;">Losers</h4>
-            <div class="fxr-kv-row"><span>Total losers</span><strong>${m.losses.length}</strong></div>
-            <div class="fxr-kv-row"><span>Worst loss</span><strong>${money(m.worstTrade)}</strong></div>
-            <div class="fxr-kv-row"><span>Average loss</span><strong>${money(-m.avgLoss)}</strong></div>
-            <div class="fxr-kv-row"><span>Max consecutive</span><strong>${m.maxLossStreak}</strong></div>
-          </div>
-        </div>
-
-        <h3 class="fxr-card-title" style="margin-top:4px;">Performance by side &amp; session</h3>
-        <div class="fxr-grid-2">
-          <div class="fxr-card" style="display:flex;align-items:center;justify-content:space-around;">
-            <div>
-              <div class="fxr-card-title">Total Trades</div>
-              <div class="fxr-trade-legend" style="margin-top:8px;"><span><i class="buy" aria-hidden="true"></i>Buy <b>${m.sideStats.buy.total} · ${m.sideStats.buy.pct == null ? '—' : `${m.sideStats.buy.pct.toFixed(0)}%`}</b></span><span><i class="sell" aria-hidden="true"></i>Sell <b>${m.sideStats.sell.total} · ${m.sideStats.sell.pct == null ? '—' : `${m.sideStats.sell.pct.toFixed(0)}%`}</b></span></div>
-            </div>
-            ${donutSvg(m.buyPct, m.sellPct, `${m.trades.length} T`)}
-          </div>
-          <div class="fxr-card">
-            <div class="fxr-card-title" style="margin-bottom:4px;">Session Radar</div>
-            <small class="fxr-muted">Win rate · UTC open time</small>
-            ${radarSvg(m.bySession.map((b) => (b.pct == null ? 0 : b.pct / 100)), m.bySession.map((b) => b.label))}
-          </div>
-        </div>
-
-        <h3 class="fxr-card-title" style="margin-top:4px;">Performance by time</h3>
-        <div class="fxr-card">
-          <div class="fxr-card-head"><span class="fxr-muted">Total Profit/Loss · UTC open hour</span></div>
-          ${m.byHour.length ? bilateralBarSvg(m.byHour) : '<p class="fxr-muted">No closed trades yet.</p>'}
-        </div>
-
-        <h3 class="fxr-card-title" style="margin-top:4px;">Performance by day</h3>
-        <div class="fxr-card">
-          <div class="fxr-card-head"><span class="fxr-muted">Net P&amp;L and win rate · UTC open day</span></div>
-          ${divergingRowsSvg(m.byWeekday, 220, true)}
-        </div>
-
-        <div class="fxr-card">
-          <div class="fxr-card-head">
-            <h3 class="fxr-card-title">Performance calendar — ${monthName} ${calY}</h3>
-            <div class="fxr-muted">${(() => {
-              const rows = Object.entries(m.calendar).filter(([key]) => key.startsWith(`${calY}-${String(calM + 1).padStart(2, '0')}`));
-              const pnl = rows.reduce((sum, [, b]) => sum + b.pnl, 0);
-              const n = rows.reduce((sum, [, b]) => sum + b.total, 0);
-              return n ? `Net ${money(pnl)} · ${n} closed ${n === 1 ? 'trade' : 'trades'}` : 'No closed trades this month';
-            })()}</div>
-            <div style="display:flex;gap:6px;">
-              <button class="fxr-pill-dark fxr-cal-nav" data-fxr-act="cal-prev" aria-label="Previous month">${svgIcon('chevLeft', 15)}</button>
-              <button class="fxr-pill-dark fxr-cal-nav" data-fxr-act="cal-next" aria-label="Next month">${svgIcon('chevRight', 15)}</button>
-            </div>
-          </div>
-          <div class="fxr-cal-grid">
-            ${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => `<div class="fxr-cal-head">${d}</div>`).join('')}
-            ${Array.from({ length: firstDow }, () => `<div class="fxr-cal-day" style="opacity:0.25;"></div>`).join('')}
-            ${Array.from({ length: daysInMonth }, (_, i) => {
-              const day = i + 1;
-              const key = `${calY}-${String(calM + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-              const b = m.calendar[key];
-              const tone = b ? (b.pnl > 0 ? ' pos' : b.pnl < 0 ? ' neg' : '') : '';
-              const title = b ? `${b.total} trades · ${b.wins}W/${b.losses}L${b.be ? `/${b.be}BE` : ''} · win rate ${b.pct == null ? '—' : `${b.pct.toFixed(0)}%`} · P&L ${money(b.pnl)}` : 'No closed trades';
-              return `<div class="fxr-cal-day${tone}" title="${esc(title)}"><div class="top"><span>${b ? `${b.total}T` : ''}</span><span>${day}</span></div><div class="pnl" style="color:${b ? (b.pnl > 0 ? 'var(--up)' : b.pnl < 0 ? 'var(--down)' : 'var(--muted)') : 'var(--muted)'}">${b ? money(b.pnl) : ''}</div>${b ? `<div class="fxr-muted" style="font-size:10px;">${b.pct == null ? '' : `${b.pct.toFixed(0)}% win`}</div>` : ''}</div>`;
-            }).join('')}
-          </div>
-        </div>
-      `;
+      analyticsBody = renderPerformanceTabHtml({
+        m: am,
+        beThreshold: this.beThreshold,
+        pnlGranularity: this.pnlGranularity,
+        pnlZoom: this.pnlZoom,
+        timeMetric: this.timeMetric,
+        monthMetric: this.monthMetric,
+        monthBase: this.monthBase,
+        monthYear: this.monthYear,
+        calDate: this.calDate,
+        esc, money, svgIcon,
+      });
     } else if (this.analyticsTab === 'drawdown') {
-      const recovery = m.avgRecoveryDays == null ? '—' : `${m.avgRecoveryDays.toFixed(1)}d`;
-      analyticsBody = `
-        <div class="fxr-card">
-          <div class="fxr-card-head"><h3 class="fxr-card-title">Drawdown on Equity</h3><span class="fxr-muted">% from running peak · closed trades</span></div>
-          ${m.trades.length ? drawdownBarSvg(m.ddSeries, 180) : '<p class="fxr-muted">No closed trades yet — the drawdown curve starts at your first close.</p>'}
-        </div>
-        <div class="fxr-grid-3">
-          <div class="fxr-card"><div class="fxr-muted">Max Drawdown</div><div style="font-size:20px;font-weight:700;margin-top:6px;">-${m.maxDdPct.toFixed(2)}% · ${money(m.maxDdMoney)}</div></div>
-          <div class="fxr-card"><div class="fxr-muted">Avg Drawdown per Episode</div><div style="font-size:20px;font-weight:700;margin-top:6px;">-${m.avgDdPct.toFixed(2)}% · ${money(m.avgDdMoney)}</div></div>
-          <div class="fxr-card"><div class="fxr-muted">Drawdown Frequency</div><div style="font-size:20px;font-weight:700;margin-top:6px;">${m.ddFrequency}</div></div>
-          <div class="fxr-card"><div class="fxr-muted">Current Drawdown</div><div style="font-size:20px;font-weight:700;margin-top:6px;">-${Math.abs(m.currentDdPct).toFixed(2)}%</div></div>
-          <div class="fxr-card"><div class="fxr-muted">Avg Time to Recover</div><div style="font-size:20px;font-weight:700;margin-top:6px;">${recovery}</div></div>
-          <div class="fxr-card"><div class="fxr-muted">Win Rate</div><div style="font-size:20px;font-weight:700;margin-top:6px;">${m.winRate == null ? '—' : `${m.winRate.toFixed(1)}%`}</div></div>
-        </div>
-      `;
+      analyticsBody = renderDrawdownTabHtml({
+        m: am,
+        ddUnit: this.ddUnit,
+        ddHelpOpen: this.ddHelpOpen,
+        money, svgIcon,
+      });
     } else {
-      analyticsBody = this._renderSimulationTab(m);
+      am.session = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0] || null;
+      analyticsBody = this._renderSimulationTab(am);
     }
 
     main.innerHTML = `
       ${this._subnavHtml()}
+      ${liveMode ? `<div class="fxr-live-analysis-note">MT5 account analysis · Read-only · Closed trades ${am.trades.length} · Open positions ${this.mt5?.positions?.length || 0} <button class="fxr-pill-dark" data-fxr-act="chart"><span>Open live chart</span>${svgIcon('arrowRight', 14)}</button></div>`
+        : renderAnalyticsFilterBarHtml({
+          filterData,
+          draftFilters: this.draftFilters,
+          filtersOpen: this.filtersOpen,
+          sessions: this.sessions,
+          esc, svgIcon,
+        })}
       <div class="fxr-seg">
         <button class="fxr-seg-btn ${this.analyticsTab === 'performance' ? 'on' : ''}" data-seg="performance">${svgIcon('performance', 14)}<span>Performance</span></button>
         <button class="fxr-seg-btn ${this.analyticsTab === 'drawdown' ? 'on' : ''}" data-seg="drawdown">${svgIcon('drawdown', 14)}<span>Drawdown</span></button>
         ${this.mode === 'backtest' ? `<button class="fxr-seg-btn ${this.analyticsTab === 'simulation' ? 'on' : ''}" data-seg="simulation">${svgIcon('simulation', 14)}<span>Simulation</span></button>` : ''}
       </div>
-      ${this.mode === 'live' ? `<div class="fxr-live-analysis-note">MT5 account analysis · Read-only · Closed trades ${m.trades.length} · Open positions ${this.mt5?.positions?.length || 0} <button class="fxr-pill-dark" data-fxr-act="chart"><span>Open live chart</span>${svgIcon('arrowRight', 14)}</button></div>` : ''}
       ${analyticsBody}
     `;
 
-    this._bindSimulationEvents(main, m);
+    this._bindAnalyticsEvents(main, am, filterData);
+    this._bindSimulationEvents(main, am);
     this._bindChartInteractivity(main);
+  }
+
+  _renderLiveOverview(main, m) {
+    const liveFresh = this.mt5?.connected && Date.now() - this.mt5.updatedAt < 15000;
+    const acct = this.mt5?.account;
+    const apiReady = !!this.mt5?.token && !!this.mt5?.pushUrl;
+    const livePerf = this._sessionPerformance(null, m);
+    const liveDays = livePerf.dateRows.slice(-14);
+    const liveBest = livePerf.best ? `${livePerf.best.label} ${this._mtMoney(livePerf.best.pnl)}` : '—';
+    const liveWorst = livePerf.worst ? `${livePerf.worst.label} ${this._mtMoney(livePerf.worst.pnl)}` : '—';
+    const mtMoney = (value) => this._mtMoney(value);
+    main.innerHTML = `
+      ${this._subnavHtml()}
+      <div class="fxr-live-connection ${liveFresh ? 'connected' : ''}">
+        <span class="fxr-live-dot" aria-hidden="true"></span>
+        <div><strong>${liveFresh ? 'MT5 Connected · Read-only' : 'MT5 Not Connected'}</strong><p data-live="updated">${liveFresh ? `Account ${esc(acct?.login)} · ${esc(acct?.server)} · Updated ${new Date(this.mt5.updatedAt).toLocaleTimeString()}` : this._mt5Error() ? esc(this._mt5Error()) : 'Press + Add account and Sync broker: the read-only connector starts on this computer and sends the account here.'}</p></div>
+        ${liveFresh ? '<button class="fxr-pill-dark" data-fxr-act="add-account">Switch account</button>' : ''}
+        <button class="fxr-pill-dark" data-fxr-act="chart"><span>Open live chart</span>${svgIcon('arrowRight', 14)}</button>
+      </div>
+      ${liveFresh ? `
+        <div class="fxr-kpi-strip fxr-live-kpis">
+          <div class="fxr-kpi-item"><div class="lbl">Balance · ${esc(acct.currency)}</div><div class="val" data-live="balance">${mtMoney(acct.balance)}</div></div>
+          <div class="fxr-kpi-item"><div class="lbl">Equity</div><div class="val" data-live="equity">${mtMoney(acct.equity)}</div></div>
+          <div class="fxr-kpi-item"><div class="lbl">Open P&amp;L</div><div class="val" data-live="openpnl" style="color:${(this.mt5.positions.reduce((sum, p) => sum + p.profit, 0)) >= 0 ? 'var(--up)' : 'var(--down)'}">${mtMoney(this.mt5.positions.reduce((sum, p) => sum + p.profit, 0))}</div></div>
+          <div class="fxr-kpi-item"><div class="lbl">Open positions</div><div class="val" data-live="positions">${this.mt5.positions.length}</div></div>
+        </div>
+        <div class="fxr-card"><div class="fxr-card-head"><h2 class="fxr-card-title">Account performance</h2><span class="fxr-muted">Based on MT5 closed deals · read-only</span></div>
+          <div class="fxr-kpi-strip"><div class="fxr-kpi-item"><div class="lbl">Closed P&amp;L</div><div class="val">${mtMoney(m.pnl)}</div></div><div class="fxr-kpi-item"><div class="lbl">Win Rate</div><div class="val">${m.winRate == null ? '—' : `${m.winRate.toFixed(1)}%`}</div></div><div class="fxr-kpi-item"><div class="lbl">Profit Factor</div><div class="val">${m.profitFactorLabel}</div></div><div class="fxr-kpi-item"><div class="lbl">Max Drawdown</div><div class="val" style="color:var(--down)">-${m.maxDdPct.toFixed(2)}%</div></div></div>
+          ${equityAreaSvg(m.equityPts, 200)}
+        </div>
+        <div class="fxr-grid-2">
+          <div class="fxr-card"><div class="fxr-card-head"><h3 class="fxr-card-title">Open Positions</h3><span class="fxr-muted">${this.mt5.positions.length}</span></div><div class="fxr-table-wrap"><table class="fxr-table"><thead><tr><th>Symbol</th><th>Side</th><th>Volume</th><th>Open</th><th>Current</th><th>Floating P&amp;L</th></tr></thead><tbody>${this.mt5.positions.length ? this.mt5.positions.map((p) => `<tr><td>${esc(p.symbol)}</td><td>${esc(p.side.toUpperCase())}</td><td>${esc(p.volume)}</td><td>${esc(p.openPrice)}</td><td data-live-price="${esc(p.symbol)}|${esc(p.side)}">${esc(p.price)}</td><td data-live-pos="${esc(p.symbol)}|${esc(p.side)}" style="color:${p.profit >= 0 ? 'var(--up)' : 'var(--down)'}">${mtMoney(p.profit)}</td></tr>`).join('') : '<tr><td colspan="6">No open positions</td></tr>'}</tbody></table></div></div>
+          <div class="fxr-card"><div class="fxr-card-head"><h3 class="fxr-card-title">Live account insights</h3></div><div class="fxr-kv-row"><span>Closed trades imported</span><strong>${m.trades.length}</strong></div><div class="fxr-kv-row"><span>Average win</span><strong>${mtMoney(m.avgWin)}</strong></div><div class="fxr-kv-row"><span>Average loss</span><strong>-${mtMoney(m.avgLoss)}</strong></div><div class="fxr-kv-row"><span>Best Day / Worst Day</span><strong>${liveBest} / ${liveWorst}</strong></div><div class="fxr-kv-row"><span>Free margin</span><strong data-live="freemargin">${mtMoney(acct.freeMargin)}</strong></div></div>
+        </div>
+        <div class="fxr-card"><div class="fxr-card-head"><h3 class="fxr-card-title">Live trade history</h3><span class="fxr-muted">MT5 · ${m.trades.length} closed</span></div><div class="fxr-table-wrap"><table class="fxr-table"><thead><tr><th>Symbol</th><th>Side</th><th>Volume</th><th>Entry</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody>${m.trades.length ? m.trades.slice().reverse().map((t) => `<tr><td>${esc(t.symbol)}</td><td>${esc(t.side.toUpperCase())}</td><td>${esc(t.qty)}</td><td>${esc(t.entry)}</td><td>${esc(t.exit)}</td><td style="color:${t.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${mtMoney(t.pnl)}</td></tr>`).join('') : '<tr><td colspan="6">No closed deals reported yet.</td></tr>'}</tbody></table></div></div>
+      ` : `<div class="fxr-card fxr-accounts-card">
+        <div class="fxr-card-head"><h2 class="fxr-card-title">MetaTrader accounts</h2><span class="fxr-muted">Read-only sync</span></div>
+        ${this.accounts.length ? `<div class="fxr-account-list">${this.accounts.map((a) => {
+          const synced = this.mt5?.connected && Date.now() - (this.mt5.updatedAt || 0) < 15000 && this.mt5.account?.login === a.login;
+          const failed = !synced && a.id === this.activeAccountId && !!this._mt5Error();
+          return `<div class="fxr-account-row">
+            <span class="fxr-account-badge">${esc(a.platform)}</span>
+            <div class="fxr-account-main"><strong>${esc(a.server)}</strong><span>Login ${esc(a.login)}${a.startDate ? ` · from ${esc(a.startDate)}` : ''}</span></div>
+            <span class="fxr-account-state ${synced ? 'on' : failed ? 'err' : ''}">${synced ? 'Synced' : failed ? 'Sync failed' : a.id === this.activeAccountId ? 'Waiting for sync' : 'Saved'}</span>
+            <button class="fxr-icon-btn" data-account-sync="${esc(a.id)}" title="Sync this account">${svgIcon('refresh', 15)}</button>
+            <button class="fxr-icon-btn" data-remove-account="${esc(a.id)}" title="Remove account">${svgIcon('close', 15)}</button>
+          </div>`;
+        }).join('')}</div>` : '<p class="fxr-muted" style="margin:0;">No account yet. Add one with its investor password and press Sync broker.</p>'}
+        ${this._mt5Error() ? `<p class="fxr-account-error">${esc(this._mt5Error())}</p>` : ''}
+        <div class="fxr-account-actions"><button class="fxr-pill-blue" data-fxr-act="add-account">+ Add account</button></div>
+        <p class="fxr-muted" style="margin:0;">Same computer only · read-only · TradeReplay Pro starts the connector when you press Sync broker and deletes the investor password as soon as it logs in.</p>
+        ${apiReady ? '' : '<p class="fxr-account-error">Live sync needs TradeReplay Pro\'s local server.</p>'}
+      </div>`}
+    `;
+  }
+
+  _bindOverviewEvents(main) {
+    main.querySelector('#fxr-ov-scope')?.addEventListener('change', (e) => { this.overviewScope = e.target.value; this.render(); });
+    main.querySelector('#fxr-ov-range')?.addEventListener('change', (e) => { this.overviewRange = e.target.value; this.render(); });
+    main.querySelector('#fxr-sess-type')?.addEventListener('change', (e) => { this.sessionFilterType = e.target.value; this.render(); });
+    main.querySelector('#fxr-sess-sort')?.addEventListener('change', (e) => { this.sessionSort = e.target.value; this.render(); });
+    main.querySelector('#fxr-sess-search')?.addEventListener('input', (e) => {
+      this.sessionSearch = e.target.value;
+      const pos = e.target.selectionStart;
+      this.render();
+      const inp = this.el.querySelector('#fxr-sess-search');
+      if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+    });
+  }
+
+  _bindSessionDetailEvents(main, s) {
+    main.querySelector('#fxr-desc-edit-btn')?.addEventListener('click', () => { this.editingDesc = !this.editingDesc; this.render(); });
+    main.querySelector('#fxr-desc-cancel')?.addEventListener('click', () => { this.editingDesc = false; this.render(); });
+    main.querySelector('#fxr-desc-save')?.addEventListener('click', () => {
+      if (s) {
+        s.description = String(main.querySelector('#fxr-desc-input')?.value || '').trim();
+        s.updatedAt = Date.now();
+        saveList(SESSIONS_KEY, this.sessions);
+      }
+      this.editingDesc = false;
+      this.render();
+    });
+    main.querySelector('#fxr-sess-rpp')?.addEventListener('change', (e) => {
+      this.sessionRowsPerPage = Number(e.target.value) || 5;
+      this.sessionPage = 1;
+      this.render();
+    });
+    main.querySelector('#fxr-sess-prev')?.addEventListener('click', () => { this.sessionPage = Math.max(1, this.sessionPage - 1); this.render(); });
+    main.querySelector('#fxr-sess-next')?.addEventListener('click', () => { this.sessionPage += 1; this.render(); });
+  }
+
+  _bindTradesEvents(main, rows, startBalance) {
+    main.querySelector('#fxr-tr-side')?.addEventListener('change', (e) => { this.tradesSide = e.target.value; this.render(); });
+    main.querySelector('#fxr-tr-outcome')?.addEventListener('change', (e) => { this.tradesOutcome = e.target.value; this.render(); });
+    main.querySelector('#fxr-tr-search')?.addEventListener('input', (e) => {
+      this.tradesSearch = e.target.value;
+      const pos = e.target.selectionStart;
+      this.render();
+      const inp = this.el.querySelector('#fxr-tr-search');
+      if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+    });
+    main.querySelector('#fxr-tr-csv')?.addEventListener('click', () => {
+      this._downloadFile(`tradereplay-trades-${new Date().toISOString().slice(0, 10)}.csv`, buildTradesCsv(rows, startBalance), 'text/csv');
+    });
+    main.querySelectorAll('[data-add-tag]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tid = btn.dataset.addTag;
+        const s = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0];
+        const tr = s?.trades?.find((x) => String(x.id) === String(tid));
+        if (!tr) return;
+        this._openPrompt({
+          title: 'Add Trade Tag',
+          desc: `Enter tag(s) for ${tr.symbol} (comma-separated, e.g. A+ Setup, FVG, London):`,
+          defaultValue: (tr.tags || []).join(', '),
+          okText: 'Save Tags',
+          onConfirm: (val) => {
+            tr.tags = String(val || '').split(',').map((x) => x.trim()).filter(Boolean);
+            s.updatedAt = Date.now();
+            saveList(SESSIONS_KEY, this.sessions);
+            this.render();
+          },
+        });
+      });
+    });
+    main.querySelectorAll('[data-tr-journal]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this._journalPrefill = btn.dataset.trJournal;
+        this.rail = 'journal';
+        this.render();
+      });
+    });
+  }
+
+  _bindAnalyticsEvents(main, am, filterData) {
+    main.querySelector('#fxr-filter-toggle')?.addEventListener('click', () => { this.filtersOpen = !this.filtersOpen; this.render(); });
+    main.querySelector('#fxr-fast-scope')?.addEventListener('change', (e) => {
+      const v = e.target.value;
+      if (v === 'all') { this.filters.scopeMode = 'all'; this.filters.sessionIds = []; }
+      else if (v.startsWith('sess:')) { this.filters.scopeMode = 'custom'; this.filters.sessionIds = [v.slice(5)]; }
+      else { this.filters.scopeMode = 'selected'; this.filters.sessionIds = []; }
+      this.draftFilters = { ...this.filters };
+      this.render();
+    });
+
+    main.querySelectorAll('[data-ff-day]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const d = Number(btn.dataset.ffDay);
+        const days = new Set(this.draftFilters.days || []);
+        if (days.has(d)) days.delete(d); else days.add(d);
+        this.draftFilters.days = [...days].sort((a, b) => a - b);
+        btn.classList.toggle('on', days.has(d));
+      });
+    });
+
+    main.querySelector('#fxr-filter-apply')?.addEventListener('click', () => {
+      const g = (id) => main.querySelector(id)?.value ?? '';
+      this.draftFilters = {
+        ...this.draftFilters,
+        types: g('#ff-type') ? [g('#ff-type')] : [],
+        assets: g('#ff-asset') ? [g('#ff-asset')] : [],
+        side: g('#ff-side'),
+        outcome: g('#ff-outcome'),
+        tags: g('#ff-tag') ? [g('#ff-tag')] : [],
+        sessionWindow: g('#ff-session'),
+        strategies: g('#ff-strategy') ? [g('#ff-strategy')] : [],
+        timezone: g('#ff-tz') || 'UTC',
+        timeFrom: g('#ff-time-from') || '00:00',
+        timeTo: g('#ff-time-to') || '23:59',
+        dateFrom: g('#ff-date-from') || '',
+        dateTo: g('#ff-date-to') || '',
+      };
+      this.filters = { ...this.draftFilters };
+      this.filtersOpen = false;
+      this.render();
+    });
+
+    main.querySelectorAll('[data-drop-chip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [key, val] = btn.dataset.dropChip.split(':');
+        if (key === 'scopeMode') this.filters.scopeMode = 'selected';
+        else if (['sessionIds', 'types', 'assets', 'tags', 'strategies'].includes(key)) {
+          this.filters[key] = (this.filters[key] || []).filter((x) => x !== val);
+          if (key === 'sessionIds' && !this.filters.sessionIds.length) this.filters.scopeMode = 'selected';
+        } else if (key === 'days') this.filters.days = [];
+        else if (key === 'time') { this.filters.timeFrom = '00:00'; this.filters.timeTo = '23:59'; }
+        else if (key === 'date') { this.filters.dateFrom = ''; this.filters.dateTo = ''; }
+        else if (key === 'timezone') this.filters.timezone = 'UTC';
+        else this.filters[key] = '';
+        this.draftFilters = { ...this.filters };
+        this.render();
+      });
+    });
+
+    main.querySelector('#fxr-clear-filters')?.addEventListener('click', () => {
+      this.filters = defaultFilters();
+      this.draftFilters = defaultFilters();
+      this.render();
+    });
+
+    main.querySelector('#fxr-export-csv')?.addEventListener('click', () => {
+      this._downloadFile(
+        `tradereplay-analytics-${new Date().toISOString().slice(0, 10)}.csv`,
+        buildTradesCsv(filterData.trades, filterData.startBalance),
+        'text/csv',
+      );
+    });
+
+    main.querySelector('#fxr-share-report')?.addEventListener('click', () => {
+      const txt = buildSummaryShareText(am, 'TradeReplay Pro · Analytics Snapshot');
+      navigator.clipboard?.writeText(txt).catch(() => {});
+      this._openPrompt({
+        title: 'Share Performance Report',
+        desc: 'Summary report (also copied to clipboard when supported):',
+        readOnlyText: txt,
+        okText: 'Copy & Close',
+        onConfirm: () => { navigator.clipboard?.writeText(txt).catch(() => {}); },
+      });
+    });
+
+    main.querySelectorAll('[data-pnl-gran]').forEach((btn) => {
+      btn.addEventListener('click', () => { this.pnlGranularity = btn.dataset.pnlGran; this.pnlZoom = 0; this.render(); });
+    });
+    main.querySelector('#fxr-zoom-in')?.addEventListener('click', () => { this.pnlZoom = Math.min(75, this.pnlZoom + 25); this.render(); });
+    main.querySelector('#fxr-zoom-out')?.addEventListener('click', () => { this.pnlZoom = Math.max(0, this.pnlZoom - 25); this.render(); });
+    main.querySelector('#fxr-zoom-home')?.addEventListener('click', () => { this.pnlZoom = 0; this.render(); });
+    main.querySelector('#fxr-be-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.beThreshold = Math.max(0, Number(main.querySelector('#fxr-be-input')?.value) || 0);
+      this.render();
+    });
+
+    main.querySelector('#fxr-time-metric')?.addEventListener('change', (e) => { this.timeMetric = e.target.value; this.render(); });
+    main.querySelector('#fxr-month-year')?.addEventListener('change', (e) => { this.monthYear = Number(e.target.value); this.render(); });
+    main.querySelectorAll('[data-month-metric]').forEach((btn) => {
+      btn.addEventListener('click', () => { this.monthMetric = btn.dataset.monthMetric; this.render(); });
+    });
+    main.querySelectorAll('[data-month-base]').forEach((btn) => {
+      btn.addEventListener('click', () => { this.monthBase = btn.dataset.monthBase; this.render(); });
+    });
+
+    main.querySelectorAll('[data-dd-unit]').forEach((btn) => {
+      btn.addEventListener('click', () => { this.ddUnit = btn.dataset.ddUnit; this.render(); });
+    });
+    main.querySelector('#fxr-dd-help')?.addEventListener('click', () => { this.ddHelpOpen = !this.ddHelpOpen; this.render(); });
+  }
+
+  _downloadFile(filename, content, mime) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([content], { type: mime }));
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 100);
   }
 
   // Only real excursion data can drive these simulators. Never invent MAE/MFE.
@@ -1408,10 +1811,7 @@ export class BacktestDashboard {
       const risk = t.risk;
       const rReal = risk ? t.pnl / risk : null;
       const simulatable = !!(risk && t.maeR != null && t.mfeR != null);
-      return {
-        pnl: t.pnl, risk, rReal, maeR: t.maeR, mfeR: t.mfeR, simulatable,
-        label: `${t.symbol || 'Trade'} #${idx + 1}`,
-      };
+      return { pnl: t.pnl, risk, rReal, maeR: t.maeR, mfeR: t.mfeR, simulatable, label: `${t.symbol || 'Trade'} #${idx + 1}` };
     });
   }
 
@@ -1436,16 +1836,12 @@ export class BacktestDashboard {
     const decided = wins + losses;
     const profit = dollarList.reduce((a, b) => a + b, 0);
     const pf = grossLoss > 0 ? grossWin / grossLoss : null;
-    const avgDdR = episodes.length
-      ? episodes.reduce((a, e) => a + Math.abs(e.trough), 0) / episodes.length : 0;
+    const avgDdR = episodes.length ? episodes.reduce((a, e) => a + Math.abs(e.trough), 0) / episodes.length : 0;
     return {
       winRate: decided ? (wins / decided) * 100 : null,
-      totalR: cumR,
-      profit,
-      profitFactor: pf,
+      totalR: cumR, profit, profitFactor: pf,
       profitFactorLabel: pf == null ? '—' : pf.toFixed(2),
-      avgDdR,
-      curve,
+      avgDdR, curve,
     };
   }
 
@@ -1458,25 +1854,16 @@ export class BacktestDashboard {
       const rList = [];
       const dList = [];
       for (const tr of usable) {
-        if (pct === 0) {
-          rList.push(tr.rReal);
-          dList.push(tr.pnl);
-        } else if (tr.maeR <= scale) {
-          // The tighter stop was never touched, so the trade keeps its result at the smaller risk.
-          rList.push(tr.rReal / scale);
-          dList.push(tr.pnl / scale);
-        } else {
-          rList.push(-1);
-          dList.push(-tr.risk);
-        }
+        if (pct === 0) { rList.push(tr.rReal); dList.push(tr.pnl); }
+        else if (tr.maeR <= scale) { rList.push(tr.rReal / scale); dList.push(tr.pnl / scale); }
+        else { rList.push(-1); dList.push(-tr.risk); }
       }
-      const stats = this._evalCurveStats(rList, dList);
       return {
         idx, pct,
         label: pct === 0 ? '0% (Current SL)' : `${pct}%`,
         shortLabel: `${pct}%`,
         color: SIM_PALETTE[idx % SIM_PALETTE.length],
-        ...stats,
+        ...this._evalCurveStats(rList, dList),
       };
     });
     const bestOverall = rows.slice().sort((a, b) => b.profit - a.profit)[0] || null;
@@ -1489,29 +1876,20 @@ export class BacktestDashboard {
     if (!usable.length) return { rows: [], bestOverall: null, count: 0, total: profile.length, xLabels: [], empty: true };
     const curRr = m.avgLoss > 0 ? Number((m.avgWin / m.avgLoss).toFixed(2)) : 1;
     const targets = [{ rr: curRr, isCurrent: true }, ...this.rrScenarios.map((rr) => ({ rr, isCurrent: false }))];
-
     const rows = targets.map((t, idx) => {
       const rList = [];
       const dList = [];
       for (const tr of usable) {
-        if (t.isCurrent) {
-          rList.push(tr.rReal);
-          dList.push(tr.pnl);
-        } else if (tr.mfeR >= t.rr && tr.maeR < 1) {
-          rList.push(t.rr);
-          dList.push(t.rr * tr.risk);
-        } else {
-          rList.push(-1);
-          dList.push(-tr.risk);
-        }
+        if (t.isCurrent) { rList.push(tr.rReal); dList.push(tr.pnl); }
+        else if (tr.mfeR >= t.rr && tr.maeR < 1) { rList.push(t.rr); dList.push(t.rr * tr.risk); }
+        else { rList.push(-1); dList.push(-tr.risk); }
       }
-      const stats = this._evalCurveStats(rList, dList);
       return {
         idx, rr: t.rr, isCurrent: t.isCurrent,
         label: t.isCurrent ? `${curRr} (Current RR)` : String(t.rr),
         shortLabel: String(t.rr),
         color: SIM_PALETTE[idx % SIM_PALETTE.length],
-        ...stats,
+        ...this._evalCurveStats(rList, dList),
       };
     });
     const bestOverall = rows.slice().sort((a, b) => (b.profitFactor ?? Infinity) - (a.profitFactor ?? Infinity))[0] || null;
@@ -1523,15 +1901,7 @@ export class BacktestDashboard {
       <div class="fxr-table-wrap">
         <table class="fxr-sim-table">
           <thead>
-            <tr>
-              <th style="width:28px;"></th>
-              <th>${col1Label}</th>
-              <th>Win rate</th>
-              <th>Total R</th>
-              <th>Profit</th>
-              <th>Profit factor</th>
-              <th>Avg drawdown</th>
-            </tr>
+            <tr><th style="width:28px;"></th><th>${col1Label}</th><th>Win rate</th><th>Total R</th><th>Profit</th><th>Profit factor</th><th>Avg drawdown</th></tr>
           </thead>
           <tbody>
             ${rows.map((r) => `
@@ -1567,8 +1937,7 @@ export class BacktestDashboard {
     const sid = m.session?.id || (m.mt5Live ? 'live' : 'none');
     if (this._mcSessionId !== sid) { this._mcSessionId = sid; this.mcParams = null; this.mcPaths = null; }
     const mc = this.mcParams || {
-      n: 15,
-      t: 30,
+      n: 15, t: 30,
       startBal: Math.round(m.balance || m.startBalance || 0),
       avgGain: Number((m.avgWin || 0).toFixed(2)),
       avgLoss: Number((m.avgLoss || 0).toFixed(2)),
@@ -1581,90 +1950,42 @@ export class BacktestDashboard {
     const mcWorst = mcFinals.length ? Math.min(...mcFinals) : null;
     const mcSorted = mcFinals.slice().sort((a, b) => a - b);
     const mcMed = mcSorted.length ? mcSorted[Math.floor(mcSorted.length / 2)] : null;
-    const emptySim = (what) => `<div class="fxr-muted" style="padding:18px;text-align:center;border:1px dashed var(--border);border-radius:10px;">No trade in this session has both an initial stop loss and recorded MAE/MFE excursion data, so ${what} cannot be simulated. Nothing is shown instead of inventing excursion values.</div>`;
+    const emptySim = (what) => `<div class="fxr-muted" style="padding:18px;text-align:center;border:1px dashed var(--border);border-radius:10px;">No trade in this session has both an initial stop loss and recorded MAE/MFE excursion data, so ${what} cannot be simulated.</div>`;
 
     return `
       <div style="text-align:center;font-size:12px;color:var(--muted);margin-bottom:2px;">
         Simulations use real closed trades. More trades give more reliable results; missing data is never replaced with an estimate.
       </div>
-
-      <!-- 1. STOP LOSS SIMULATOR -->
       <div class="fxr-card">
-        <div class="fxr-card-head">
-          <h3 class="fxr-card-title" style="font-size:17px;">Stop Loss Simulator</h3>
-          ${sl.empty ? '' : '<button class="fxr-pill-blue" id="fxr-add-sl">+ Add scenario</button>'}
-        </div>
+        <div class="fxr-card-head"><h3 class="fxr-card-title" style="font-size:17px;">Stop Loss Simulator</h3>${sl.empty ? '' : '<button class="fxr-pill-blue" id="fxr-add-sl">+ Add scenario</button>'}</div>
         ${sl.empty ? emptySim('tighter-stop scenarios') : `
-          <div class="fxr-sim-pills">
-            ${sl.rows.map((r) => `
-              <button class="fxr-sim-pill ${this.slHidden.has(r.idx) ? 'off' : ''} ${this.slFocus === r.idx ? 'focused' : ''}"
-                style="border-color:${r.color};" data-sl-pill="${r.idx}">${esc(r.label)}</button>
-            `).join('')}
-          </div>
-          ${multiLineSimSvg(sl.rows.map((r) => r.curve), {
-            height: 250,
-            yLabel: 'Cumulative R',
-            xLabels: sl.xLabels,
-            highlightIdx: this.slFocus ?? -1,
-            meta: sl.rows.map((r) => ({ label: r.shortLabel, color: r.color, hidden: this.slHidden.has(r.idx) })),
-            unit: 'R',
-          })}
+          <div class="fxr-sim-pills">${sl.rows.map((r) => `<button class="fxr-sim-pill ${this.slHidden.has(r.idx) ? 'off' : ''} ${this.slFocus === r.idx ? 'focused' : ''}" style="border-color:${r.color};" data-sl-pill="${r.idx}">${esc(r.label)}</button>`).join('')}</div>
+          ${multiLineSimSvg(sl.rows.map((r) => r.curve), { height: 250, yLabel: 'Cumulative R', xLabels: sl.xLabels, highlightIdx: this.slFocus ?? -1, meta: sl.rows.map((r) => ({ label: r.shortLabel, color: r.color, hidden: this.slHidden.has(r.idx) })), unit: 'R' })}
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:14px;">
             <h3 class="fxr-card-title" style="font-size:16px;">Results</h3>
-            <div class="fxr-muted" style="font-size:12.5px;">
-              Based on ${sl.count} of ${sl.total} trades with real excursion data, reducing your stop loss by <strong style="color:var(--accent);">${sl.bestOverall ? `${sl.bestOverall.pct}%` : '—'}</strong> gave the best result overall
-            </div>
+            <div class="fxr-muted" style="font-size:12.5px;">Based on ${sl.count} of ${sl.total} trades, reducing stop loss by <strong style="color:var(--accent);">${sl.bestOverall ? `${sl.bestOverall.pct}%` : '—'}</strong> gave the best result</div>
           </div>
-          <div class="fxr-sim-banner">
-            ${svgIcon('info', 15)}
-            <span>Each scenario keeps the same risk per trade: if price stayed inside the tighter stop the result is scaled to the new risk, otherwise the trade loses 1R at the initial stop size.</span>
-          </div>
+          <div class="fxr-sim-banner">${svgIcon('info', 15)}<span>Each scenario keeps the same risk per trade: if price stayed inside the tighter stop the result is scaled to the new risk, otherwise the trade loses 1R.</span></div>
           ${this._renderSimTable(sl.rows, 'SL Reduction', slBests, this.slFocus, 'sl')}
         `}
       </div>
-
-      <!-- 2. RR SIMULATOR -->
       <div class="fxr-card">
-        <div class="fxr-card-head">
-          <h3 class="fxr-card-title" style="font-size:17px;">RR Simulator</h3>
-          ${rr.empty ? '' : '<button class="fxr-pill-blue" id="fxr-add-rr">+ Add New</button>'}
-        </div>
+        <div class="fxr-card-head"><h3 class="fxr-card-title" style="font-size:17px;">RR Simulator</h3>${rr.empty ? '' : '<button class="fxr-pill-blue" id="fxr-add-rr">+ Add New</button>'}</div>
         ${rr.empty ? emptySim('risk-reward targets') : `
-          <div class="fxr-sim-pills">
-            ${rr.rows.map((r) => `
-              <button class="fxr-sim-pill ${this.rrHidden.has(r.idx) ? 'off' : ''} ${this.rrFocus === r.idx ? 'focused' : ''}"
-                style="border-color:${r.color};" data-rr-pill="${r.idx}">${esc(r.label)}</button>
-            `).join('')}
-          </div>
-          ${multiLineSimSvg(rr.rows.map((r) => r.curve), {
-            height: 240,
-            yLabel: 'Cumulative R',
-            xLabels: rr.xLabels,
-            highlightIdx: this.rrFocus ?? -1,
-            meta: rr.rows.map((r) => ({ label: `RR ${r.shortLabel}`, color: r.color, hidden: this.rrHidden.has(r.idx) })),
-            unit: 'R',
-          })}
+          <div class="fxr-sim-pills">${rr.rows.map((r) => `<button class="fxr-sim-pill ${this.rrHidden.has(r.idx) ? 'off' : ''} ${this.rrFocus === r.idx ? 'focused' : ''}" style="border-color:${r.color};" data-rr-pill="${r.idx}">${esc(r.label)}</button>`).join('')}</div>
+          ${multiLineSimSvg(rr.rows.map((r) => r.curve), { height: 240, yLabel: 'Cumulative R', xLabels: rr.xLabels, highlightIdx: this.rrFocus ?? -1, meta: rr.rows.map((r) => ({ label: `RR ${r.shortLabel}`, color: r.color, hidden: this.rrHidden.has(r.idx) })), unit: 'R' })}
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:14px;">
             <h3 class="fxr-card-title" style="font-size:16px;">Results</h3>
-            <div class="fxr-muted" style="font-size:12.5px;">
-              Based on ${rr.count} of ${rr.total} trades with real excursion data, an RR of <strong style="color:var(--accent);">${rr.bestOverall ? esc(rr.bestOverall.shortLabel) : '—'}</strong> gives the best result overall
-            </div>
+            <div class="fxr-muted" style="font-size:12.5px;">Based on ${rr.count} of ${rr.total} trades, an RR of <strong style="color:var(--accent);">${rr.bestOverall ? esc(rr.bestOverall.shortLabel) : '—'}</strong> gives the best result</div>
           </div>
-          <div class="fxr-sim-banner">
-            ${svgIcon('info', 15)}
-            <span>A target counts only when the trade reached that multiple before touching its initial stop.</span>
-          </div>
+          <div class="fxr-sim-banner">${svgIcon('info', 15)}<span>A target counts only when price reached that multiple before touching the initial stop.</span></div>
           ${this._renderSimTable(rr.rows, 'Avg R', rrBests, this.rrFocus, 'rr')}
         `}
       </div>
-
-      <!-- 3. MONTECARLO SIMULATION -->
       <div class="fxr-card">
-        <div class="fxr-card-head">
-          <h3 class="fxr-card-title" style="font-size:17px;">Montecarlo Simulation</h3>
-        </div>
-        ${!m.trades.length ? '<p class="fxr-muted">Close at least one trade to seed the simulation with your real win rate, average win and average loss.</p>' : `
-          <p class="fxr-muted" style="margin:0 0 10px;font-size:12.5px;">Seeded with your real win rate (${m.winRate == null ? '—' : `${m.winRate.toFixed(2)}%`}), average win and average loss. Each draw uses the win/loss size spread.</p>
+        <div class="fxr-card-head"><h3 class="fxr-card-title" style="font-size:17px;">Montecarlo Simulation</h3></div>
+        ${!m.trades.length ? '<p class="fxr-muted">Close at least one trade to seed the simulation.</p>' : `
+          <p class="fxr-muted" style="margin:0 0 10px;font-size:12.5px;">Seeded with your real win rate (${m.winRate == null ? '—' : `${m.winRate.toFixed(2)}%`}), average win and average loss.</p>
           <div class="fxr-mc-grid">
             <label class="dash-field">N. Simulations<input id="mc-n" type="number" value="${mc.n}" min="1" max="100"></label>
             <label class="dash-field">Trades per sim<input id="mc-t" type="number" value="${mc.t}" min="5" max="3000"></label>
@@ -1692,73 +2013,64 @@ export class BacktestDashboard {
 
   _bindSimulationEvents(main, m) {
     if (this.analyticsTab !== 'simulation') return;
-
-    main.querySelectorAll('[data-sl-pill]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.slPill);
-        if (this.slHidden.has(idx)) this.slHidden.delete(idx); else this.slHidden.add(idx);
-        this.render();
-      });
-    });
-
-    main.querySelectorAll('[data-rr-pill]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.rrPill);
-        if (this.rrHidden.has(idx)) this.rrHidden.delete(idx); else this.rrHidden.add(idx);
-        this.render();
-      });
-    });
-
-    main.querySelectorAll('[data-sim-row]').forEach((row) => {
-      row.addEventListener('click', () => {
-        const [kind, rawIdx] = row.dataset.simRow.split(':');
-        const idx = Number(rawIdx);
-        if (kind === 'sl') {
-          this.slHidden.delete(idx);
-          this.slFocus = this.slFocus === idx ? null : idx;
-        } else {
-          this.rrHidden.delete(idx);
-          this.rrFocus = this.rrFocus === idx ? null : idx;
-        }
-        this.render();
-      });
-    });
-
-    main.querySelector('#fxr-add-sl')?.addEventListener('click', () => {
-      const val = Number(window.prompt('Enter Stop Loss reduction % (1–90):', '65'));
-      if (val >= 1 && val <= 90 && !this.slScenarios.includes(val)) {
-        this.slScenarios = [...this.slScenarios, val].sort((a, b) => a - b);
-        this.render();
-      }
-    });
-
-    main.querySelector('#fxr-add-rr')?.addEventListener('click', () => {
-      const val = Number(window.prompt('Enter Target Risk-Reward multiple (e.g. 6.0):', '6.0'));
-      if (val >= 0.5 && val <= 20 && !this.rrScenarios.includes(val)) {
-        this.rrScenarios = [...this.rrScenarios, val].sort((a, b) => a - b);
-        this.render();
-      }
-    });
-
-    main.querySelector('#fxr-reset-mc')?.addEventListener('click', () => {
-      this.mcParams = null;
-      this.mcPaths = null;
+    main.querySelectorAll('[data-sl-pill]').forEach((btn) => btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.slPill);
+      if (this.slHidden.has(idx)) this.slHidden.delete(idx); else this.slHidden.add(idx);
       this.render();
+    }));
+    main.querySelectorAll('[data-rr-pill]').forEach((btn) => btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.rrPill);
+      if (this.rrHidden.has(idx)) this.rrHidden.delete(idx); else this.rrHidden.add(idx);
+      this.render();
+    }));
+    main.querySelectorAll('[data-sim-row]').forEach((row) => row.addEventListener('click', () => {
+      const [kind, rawIdx] = row.dataset.simRow.split(':');
+      const idx = Number(rawIdx);
+      if (kind === 'sl') { this.slHidden.delete(idx); this.slFocus = this.slFocus === idx ? null : idx; }
+      else { this.rrHidden.delete(idx); this.rrFocus = this.rrFocus === idx ? null : idx; }
+      this.render();
+    }));
+    main.querySelector('#fxr-add-sl')?.addEventListener('click', () => {
+      this._openPrompt({
+        title: 'Add SL Reduction Scenario',
+        desc: 'Enter Stop Loss reduction % (1–90):',
+        defaultValue: '65',
+        okText: 'Add',
+        onConfirm: (raw) => {
+          const val = Number(raw);
+          if (val >= 1 && val <= 90 && !this.slScenarios.includes(val)) {
+            this.slScenarios = [...this.slScenarios, val].sort((a, b) => a - b);
+            this.render();
+          }
+        },
+      });
     });
-
+    main.querySelector('#fxr-add-rr')?.addEventListener('click', () => {
+      this._openPrompt({
+        title: 'Add Risk-Reward Target',
+        desc: 'Enter Target Risk-Reward multiple (0.5–20):',
+        defaultValue: '6.0',
+        okText: 'Add',
+        onConfirm: (raw) => {
+          const val = Number(raw);
+          if (val >= 0.5 && val <= 20 && !this.rrScenarios.includes(val)) {
+            this.rrScenarios = [...this.rrScenarios, val].sort((a, b) => a - b);
+            this.render();
+          }
+        },
+      });
+    });
+    main.querySelector('#fxr-reset-mc')?.addEventListener('click', () => { this.mcParams = null; this.mcPaths = null; this.render(); });
     main.querySelector('#fxr-run-mc')?.addEventListener('click', () => {
-      // FX Replay limits: at most 100 simulations of at most 3000 trades each.
       const n = Math.min(100, Math.max(1, Math.round(Number(main.querySelector('#mc-n')?.value) || 15)));
       const t = Math.min(3000, Math.max(5, Math.round(Number(main.querySelector('#mc-t')?.value) || 30)));
       const startBal = Math.max(0, Number(main.querySelector('#mc-bal')?.value) || m.balance || 0);
       const avgGain = Math.max(0, Number(main.querySelector('#mc-gain')?.value) || m.avgWin || 0);
       const avgLoss = Math.max(0, Number(main.querySelector('#mc-loss')?.value) || m.avgLoss || 0);
       const winRate = Math.min(100, Math.max(0, Number(main.querySelector('#mc-wr')?.value) || m.winRate || 0));
-      const gainStdDev = Math.max(0, Number(main.querySelector('#mc-gain-sd')?.value) || m.winStdDev || 0);
-      const lossStdDev = Math.max(0, Number(main.querySelector('#mc-loss-sd')?.value) || m.lossStdDev || 0);
+      const gainStdDev = m.winStdDev || 0;
+      const lossStdDev = m.lossStdDev || 0;
       this.mcParams = { n, t, startBal, avgGain, avgLoss, winRate, gainStdDev, lossStdDev };
-
-      // Normal variates (Box–Muller) so a win is not always exactly the average win.
       const normal = () => {
         let u = 0, v = 0;
         while (!u) u = Math.random();
@@ -1772,10 +2084,7 @@ export class BacktestDashboard {
         const arr = [eq];
         for (let j = 0; j < t; j++) {
           const win = Math.random() < wr;
-          // Wins stay positive and losses stay negative, as in FX Replay's additive model.
-          eq += win
-            ? Math.max(0, avgGain + normal() * gainStdDev)
-            : -Math.max(0, avgLoss + normal() * lossStdDev);
+          eq += win ? Math.max(0, avgGain + normal() * gainStdDev) : -Math.max(0, avgLoss + normal() * lossStdDev);
           arr.push(eq);
         }
         paths.push(arr);
@@ -1809,7 +2118,6 @@ export class BacktestDashboard {
   }
 
   _bindChartInteractivity(main) {
-    // 1. Equity area crosshair + tooltip
     main.querySelectorAll('.fxr-equity-svg').forEach((svg) => {
       const line = svg.querySelector('.fxr-crosshair');
       const dot = svg.querySelector('.fxr-crosshair-dot');
@@ -1819,7 +2127,7 @@ export class BacktestDashboard {
           const cy = hit.dataset.cy;
           if (line) { line.setAttribute('x1', cx); line.setAttribute('x2', cx); line.setAttribute('opacity', '0.85'); }
           if (dot) { dot.setAttribute('cx', cx); dot.setAttribute('cy', cy); dot.setAttribute('opacity', '1'); }
-          this._showTip(e, `Trade #${hit.dataset.idx}`, `$${hit.dataset.val}`);
+          this._showTip(e, hit.dataset.xlabel || `Trade #${hit.dataset.idx}`, hit.dataset.val);
         };
         hit.addEventListener('pointerenter', show);
         hit.addEventListener('pointermove', show);
@@ -1832,7 +2140,6 @@ export class BacktestDashboard {
       });
     });
 
-    // 2. Multi-line simulator crosshair + tooltip
     main.querySelectorAll('.fxr-sim-svg').forEach((svg) => {
       const line = svg.querySelector('.fxr-sim-crosshair');
       svg.querySelectorAll('.fxr-sim-hit').forEach((hit) => {
@@ -1851,7 +2158,6 @@ export class BacktestDashboard {
       });
     });
 
-    // 3. Generic bar / radar / donut hit targets
     const bindTip = (selector, getLabel, getVal) => {
       main.querySelectorAll(selector).forEach((el) => {
         const show = (e) => this._showTip(e, getLabel(el), getVal(el));
@@ -1870,7 +2176,7 @@ export class BacktestDashboard {
     };
 
     bindTip('.fxr-bar-hit', (el) => el.dataset.label, (el) => el.dataset.val);
-    bindTip('.fxr-donut-seg', (el) => `${el.dataset.label} Side`, (el) => el.dataset.pct);
+    bindTip('.fxr-donut-seg', (el) => `${el.dataset.label}`, (el) => el.dataset.val);
     bindTip('.fxr-radar-pt', (el) => `${el.dataset.label} Session`, (el) => el.dataset.val);
   }
 }

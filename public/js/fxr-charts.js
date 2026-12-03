@@ -1,6 +1,8 @@
 // TradeReplay Pro — Interactive SVG chart engine.
 // All charts embed data attributes on hit targets; interactivity wired in dashboard.js.
 
+const escAttr = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 function smoothSpline(xy) {
   if (xy.length < 2) return '';
   if (xy.length === 2) return `M${xy[0][0].toFixed(1)},${xy[0][1].toFixed(1)} L${xy[1][0].toFixed(1)},${xy[1][1].toFixed(1)}`;
@@ -19,49 +21,73 @@ function smoothSpline(xy) {
   return d;
 }
 
-export function equityAreaSvg(points, height = 220) {
+export function equityAreaSvg(points, optsOrHeight = 220) {
+  const o = typeof optsOrHeight === 'number' ? { height: optsOrHeight } : (optsOrHeight || {});
   const w = 720;
-  const h = height;
-  const pad = { t: 18, r: 16, b: 32, l: 54 };
+  const h = o.height || 220;
+  const pad = { t: 18, r: 16, b: o.showXAxis ? 34 : 26, l: 56 };
   const pw = w - pad.l - pad.r;
   const ph = h - pad.t - pad.b;
 
-  const single = points.length < 2;
-  const vals = single
-    ? [Number(points[0]) || 0, Number(points[0]) || 0]
-    : points.map(Number).filter(Number.isFinite);
-  let min = Math.min(...vals);
-  let max = Math.max(...vals);
+  const rawList = Array.isArray(points) ? points : [];
+  const extracted = rawList.map((p, idx) => (typeof p === 'object' && p !== null
+    ? { v: Number(p[o.field || 'v'] ?? p.pnl ?? p.equity ?? 0), label: p.label || `Trade #${idx}` }
+    : { v: Number(p) || 0, label: o.xLabels?.[idx] || (idx === 0 ? 'Start' : `Trade #${idx}`) }));
+
+  const single = extracted.length < 2;
+  const items = single
+    ? [extracted[0] || { v: 0, label: 'Start' }, extracted[0] || { v: 0, label: 'Now' }]
+    : extracted.filter((x) => Number.isFinite(x.v));
+
+  let min = Math.min(...items.map((x) => x.v));
+  let max = Math.max(...items.map((x) => x.v));
+  if (o.includeZero && min > 0) min = 0;
+  if (o.includeZero && max < 0) max = 0;
   const breathing = Math.max(1, Math.abs(max - min) * 0.12, Math.abs(max) * 0.004);
   if (max - min < breathing * 2) { max += breathing; min -= breathing; }
   const span = max - min || 1;
 
-  const xy = vals.map((v, i) => [
-    pad.l + (i / Math.max(1, vals.length - 1)) * pw,
-    pad.t + ((max - v) / span) * ph,
+  const xy = items.map((x, i) => [
+    pad.l + (i / Math.max(1, items.length - 1)) * pw,
+    pad.t + ((max - x.v) / span) * ph,
   ]);
 
   const linePath = smoothSpline(xy);
   const yZero = Math.min(h - pad.b, Math.max(pad.t, pad.t + ((max - 0) / span) * ph));
   const areaPath = `${linePath} L${xy[xy.length - 1][0].toFixed(1)},${yZero.toFixed(1)} L${xy[0][0].toFixed(1)},${yZero.toFixed(1)} Z`;
 
+  const fmtTick = (v) => {
+    if (Math.abs(v) >= 1000) return `${v < 0 ? '-' : ''}$${(Math.abs(v) / 1000).toFixed(1)}k`;
+    return `${v < 0 ? '-' : ''}$${Math.round(Math.abs(v))}`;
+  };
   const nTicks = 5;
   const ticks = Array.from({ length: nTicks }, (_, i) => {
     const v = max - (i / (nTicks - 1)) * span;
-    return {
-      v: Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`,
-      y: pad.t + ((max - v) / span) * ph,
-    };
+    return { v: fmtTick(v), y: pad.t + ((max - v) / span) * ph };
   });
 
-  // Build hit-target rectangles (invisible vertical slabs) for crosshair
-  const hitW = pw / Math.max(1, vals.length - 1);
-  const hitTargets = single ? '' : vals.map((v, i) => {
+  const xTickStep = Math.max(1, Math.floor((items.length - 1) / 5));
+  const xTicks = o.showXAxis && !single
+    ? items
+      .map((x, i) => ({ x, i }))
+      .filter(({ i }) => i === 0 || i === items.length - 1 || i % xTickStep === 0)
+      .slice(0, 6)
+      .map(({ x, i }) => `<text x="${xy[i][0].toFixed(1)}" y="${h - 8}" fill="var(--muted)" font-size="9" text-anchor="middle" font-family="var(--font)">${escAttr(String(x.label).split(' · ')[0])}</text>`)
+      .join('')
+    : '';
+
+  const hitW = pw / Math.max(1, items.length - 1);
+  const hitTargets = single ? '' : items.map((x, i) => {
     const cx = xy[i][0];
     const cy = xy[i][1];
-    const label = Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(2)}k` : v.toFixed(2);
-    return `<rect class="fxr-eq-hit" x="${(cx - hitW / 2).toFixed(1)}" y="${pad.t}" width="${hitW.toFixed(1)}" height="${ph}" fill="transparent" data-idx="${i}" data-val="${label}" data-cx="${cx.toFixed(1)}" data-cy="${cy.toFixed(1)}" style="cursor:crosshair"/>`;
+    const sign = x.v < 0 ? '-' : '';
+    const label = `${sign}$${Math.abs(x.v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    return `<rect class="fxr-eq-hit" x="${(cx - hitW / 2).toFixed(1)}" y="${pad.t}" width="${hitW.toFixed(1)}" height="${ph}" fill="transparent" data-idx="${i}" data-xlabel="${escAttr(x.label)}" data-val="${escAttr(label)}" data-cx="${cx.toFixed(1)}" data-cy="${cy.toFixed(1)}" style="cursor:crosshair"/>`;
   }).join('');
+
+  const dots = !single && o.showDots !== false && items.length <= 70
+    ? xy.map((p) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.6" fill="var(--panel)" stroke="var(--accent-text)" stroke-width="1.5" pointer-events="none"/>`).join('')
+    : '';
 
   const uid = `eqg${Math.random().toString(36).slice(2, 7)}`;
 
@@ -77,19 +103,20 @@ export function equityAreaSvg(points, height = 220) {
       <line x1="${pad.l}" y1="${t.y.toFixed(1)}" x2="${w - pad.r}" y2="${t.y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="3 5"/>
       <text x="${pad.l - 8}" y="${(t.y + 3.5).toFixed(1)}" fill="var(--muted)" font-size="10" text-anchor="end" font-family="var(--font)">${t.v}</text>
     `).join('')}
-    <line x1="${pad.l}" y1="${yZero.toFixed(1)}" x2="${w - pad.r}" y2="${yZero.toFixed(1)}" stroke="var(--border)" stroke-dasharray="4 4"/>
+    <line x1="${pad.l}" y1="${yZero.toFixed(1)}" x2="${w - pad.r}" y2="${yZero.toFixed(1)}" stroke="var(--hairline-strong)" stroke-dasharray="4 4"/>
     <path class="fxr-equity-area" d="${areaPath}" fill="url(#${uid})"/>
     <path class="fxr-equity-line" pathLength="1" d="${linePath}" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="filter:drop-shadow(0 2px 8px color-mix(in srgb, var(--accent) 50%, transparent))"/>
+    ${dots}
+    ${xTicks}
     ${hitTargets}
-    <!-- crosshair line, hidden by default, moved by JS -->
     <line class="fxr-crosshair" x1="0" y1="${pad.t}" x2="0" y2="${h - pad.b}" stroke="var(--accent-text)" stroke-width="1" stroke-dasharray="3 3" opacity="0" pointer-events="none"/>
     <circle class="fxr-crosshair-dot" cx="0" cy="0" r="4.5" fill="var(--panel)" stroke="var(--accent-text)" stroke-width="2" opacity="0" pointer-events="none"/>
   </svg>`;
 }
 
-export function sparklineSvg(vals) {
+export function sparklineSvg(vals, opts = {}) {
   const w = 240, h = 44;
-  const list = vals.length >= 2 ? vals : [0, 0];
+  const list = vals.length >= 2 ? vals : vals.length === 1 ? [vals[0], vals[0]] : [0, 0];
   const min = Math.min(...list), max = Math.max(...list);
   const span = max - min || 1;
   const xy = list.map((v, i) => [
@@ -97,19 +124,22 @@ export function sparklineSvg(vals) {
     6 + ((max - v) / span) * (h - 12),
   ]);
   const d = smoothSpline(xy);
-  const isPos = list[list.length - 1] >= list[0];
-  const color = isPos ? 'var(--up)' : 'var(--down)';
-  const areaPath = `${d} L${xy[xy.length-1][0].toFixed(1)},${h} L${xy[0][0].toFixed(1)},${h} Z`;
+  const color = opts.color || (list[list.length - 1] >= list[0] ? 'var(--accent)' : 'var(--down)');
+  const areaPath = `${d} L${xy[xy.length - 1][0].toFixed(1)},${h} L${xy[0][0].toFixed(1)},${h} Z`;
   const uid = `spk${Math.random().toString(36).slice(2, 7)}`;
+  const dots = xy.length <= 24
+    ? xy.map((p) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2" fill="var(--panel)" stroke="${color}" stroke-width="1.3"/>`).join('')
+    : '';
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" class="fxr-svg">
     <defs>
       <linearGradient id="${uid}" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="${color}" stop-opacity="0.3"/>
+        <stop offset="0%" stop-color="${color}" stop-opacity="0.28"/>
         <stop offset="100%" stop-color="${color}" stop-opacity="0"/>
       </linearGradient>
     </defs>
     <path class="fxr-equity-area" d="${areaPath}" fill="url(#${uid})"/>
     <path class="fxr-equity-line" pathLength="1" d="${d}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round"/>
+    ${dots}
   </svg>`;
 }
 
@@ -120,57 +150,107 @@ export function profitFactorRingSvg(pf, label = null) {
   const pct = value == null ? 0.04 : Math.min(1, Math.max(0.04, value / 3));
   const color = value == null ? 'var(--muted)' : value >= 1.5 ? 'var(--up)' : value >= 1 ? 'var(--accent-text)' : 'var(--down)';
   const fill = label ?? (value == null ? '—' : value.toFixed(2));
-  return `<svg viewBox="0 0 58 58" width="56" height="56" class="fxr-svg" role="img" aria-label="Profit factor ${fill}">
+  return `<svg viewBox="0 0 58 58" width="56" height="56" class="fxr-svg" role="img" aria-label="Profit factor ${escAttr(fill)}">
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--border)" stroke-width="${sw}"/>
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round"
       stroke-dasharray="${(pct * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" style="filter:drop-shadow(0 0 4px ${color}88)"/>
-    <text x="${cx}" y="${cy + 4}" fill="${color}" font-size="10.5" font-weight="700" text-anchor="middle" font-family="var(--font)">${fill}</text>
+    <text x="${cx}" y="${cy + 4}" fill="${color}" font-size="10.5" font-weight="700" text-anchor="middle" font-family="var(--font)">${escAttr(fill)}</text>
   </svg>`;
 }
 
 export function donutSvg(aPct, bPct, centerText = '') {
   const r = 44, cx = 60, cy = 60, sw = 14;
   const c = 2 * Math.PI * r;
-  const aLen = (Math.max(0, Math.min(100, aPct)) / 100) * c;
-  const bLen = c - aLen;
-  // Two distinct arcs with separate hit areas
+  const a = Math.max(0, Math.min(100, Number(aPct) || 0));
+  const b = Math.max(0, Math.min(100, Number(bPct) || 0));
+  const aLen = (a / 100) * c;
+  const bLen = (b / 100) * c;
   return `<svg viewBox="0 0 120 120" width="130" height="130" class="fxr-svg fxr-donut-svg">
     <circle cx="${cx}" cy="${cy}" r="44.5" fill="none" stroke="var(--border)" stroke-width="13"/>
-    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--accent)" stroke-width="${sw}" stroke-dasharray="${bLen.toFixed(1)} ${c.toFixed(1)}" stroke-dashoffset="${(-aLen).toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" class="fxr-donut-seg" data-label="Sell" data-pct="${bPct.toFixed(1)}%"/>
-    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--up)" stroke-width="${sw}" stroke-dasharray="${aLen.toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" class="fxr-donut-seg" data-label="Buy" data-pct="${aPct.toFixed(1)}%"/>
-    <text x="${cx}" y="${cy - 4}" fill="var(--text-strong)" font-size="13" font-weight="700" text-anchor="middle" font-family="var(--font)">${centerText}</text>
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--accent)" stroke-width="${sw}" stroke-dasharray="${bLen.toFixed(1)} ${c.toFixed(1)}" stroke-dashoffset="${(-aLen).toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" class="fxr-donut-seg" data-label="Sell" data-val="${b.toFixed(1)}%"/>
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--up)" stroke-width="${sw}" stroke-dasharray="${aLen.toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" class="fxr-donut-seg" data-label="Buy" data-val="${a.toFixed(1)}%"/>
+    <text x="${cx}" y="${cy - 4}" fill="var(--text-strong)" font-size="13" font-weight="700" text-anchor="middle" font-family="var(--font)">${escAttr(centerText)}</text>
     <text x="${cx}" y="${cy + 11}" fill="var(--muted)" font-size="8.5" text-anchor="middle" font-family="var(--font)">trades</text>
   </svg>`;
 }
 
-export function radarSvg(scores = [0, 0, 0, 0], labels = ['Out of session', 'Asia', 'London', 'New York']) {
-  const cx = 82, cy = 76, R = 46;
-  const rings = [0.25, 0.5, 0.75, 1];
-  const clamp = (v) => Math.max(0, Math.min(1, Number(v) || 0));
-  const [n, e, s, w] = scores.map(clamp);
-  const pts = [
-    [cx, cy - R * n],
-    [cx + R * e, cy],
-    [cx, cy + R * s],
-    [cx - R * w, cy],
-  ];
-  const poly = pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-
-  return `<svg viewBox="0 0 164 152" width="100%" height="148" class="fxr-svg fxr-radar-svg">
-    ${rings.map((k) => `<polygon points="${cx},${cy - R * k} ${cx + R * k},${cy} ${cx},${cy + R * k} ${cx - R * k},${cy}" fill="none" stroke="var(--border)" stroke-width="1"/>`).join('')}
-    <line x1="${cx}" y1="${cy - R}" x2="${cx}" y2="${cy + R}" stroke="var(--border)" stroke-width="1"/>
-    <line x1="${cx - R}" y1="${cy}" x2="${cx + R}" y2="${cy}" stroke="var(--border)" stroke-width="1"/>
-    <polygon points="${poly}" fill="color-mix(in srgb, var(--accent) 22%, transparent)" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
-    ${pts.map((p, i) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="4" fill="var(--panel-2)" stroke="var(--accent-text)" stroke-width="1.8" class="fxr-radar-pt" data-label="${labels[i]}" data-val="${(scores[i] * 100).toFixed(0)}%" style="cursor:pointer"/>`).join('')}
-    <text x="${cx}" y="17" fill="var(--muted)" font-size="8.5" text-anchor="middle" font-family="var(--font)">${labels[0]}</text>
-    <text x="${cx + R + 8}" y="${cy + 3}" fill="var(--muted)" font-size="8.5" font-family="var(--font)">${labels[1]}</text>
-    <text x="${cx}" y="${cy + R + 16}" fill="var(--muted)" font-size="8.5" text-anchor="middle" font-family="var(--font)">${labels[2]}</text>
-    <text x="${cx - R - 8}" y="${cy + 3}" fill="var(--muted)" font-size="8.5" text-anchor="end" font-family="var(--font)">${labels[3]}</text>
+/** Concentric dual-ring donut for Side Win Rate (Outer = Buy, Inner = Sell). */
+export function dualRingDonutSvg(buyRate, sellRate) {
+  const cx = 60, cy = 60, rOut = 46, rIn = 34, sw = 9;
+  const cOut = 2 * Math.PI * rOut;
+  const cIn = 2 * Math.PI * rIn;
+  const bVal = buyRate == null ? 0 : Math.max(0, Math.min(100, buyRate));
+  const sVal = sellRate == null ? 0 : Math.max(0, Math.min(100, sellRate));
+  const bLen = (bVal / 100) * cOut;
+  const sLen = (sVal / 100) * cIn;
+  const bTxt = buyRate == null ? '—' : `${bVal.toFixed(1)}% win rate`;
+  const sTxt = sellRate == null ? '—' : `${sVal.toFixed(1)}% win rate`;
+  return `<svg viewBox="0 0 120 120" width="130" height="130" class="fxr-svg fxr-donut-svg">
+    <circle cx="${cx}" cy="${cy}" r="${rOut}" fill="none" stroke="var(--border)" stroke-width="${sw}"/>
+    <circle cx="${cx}" cy="${cy}" r="${rOut}" fill="none" stroke="var(--up)" stroke-width="${sw}" stroke-linecap="round"
+      stroke-dasharray="${bLen.toFixed(1)} ${cOut.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"
+      class="fxr-donut-seg" data-label="Buy Win Rate" data-val="${escAttr(bTxt)}"/>
+    <circle cx="${cx}" cy="${cy}" r="${rIn}" fill="none" stroke="var(--border)" stroke-width="${sw}"/>
+    <circle cx="${cx}" cy="${cy}" r="${rIn}" fill="none" stroke="var(--accent)" stroke-width="${sw}" stroke-linecap="round"
+      stroke-dasharray="${sLen.toFixed(1)} ${cIn.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"
+      class="fxr-donut-seg" data-label="Sell Win Rate" data-val="${escAttr(sTxt)}"/>
+    <text x="${cx}" y="${cy + 3}" fill="var(--text-strong)" font-size="10" font-weight="700" text-anchor="middle" font-family="var(--font)">Win %</text>
   </svg>`;
 }
 
-export function bilateralBarSvg(rows, height = 180) {
-  const w = 680, h = height, mid = h / 2;
+export function radarSvg(scoresOrItems = [0, 0, 0, 0], labels = ['Out Of Session', 'Asia', 'New York', 'London']) {
+  const cx = 90, cy = 78, R = 44;
+  const rings = [0.25, 0.5, 0.75, 1];
+  const clamp = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+  const items = scoresOrItems.map((entry, idx) => (typeof entry === 'object' && entry !== null
+    ? { score: clamp(entry.score), label: entry.label || labels[idx], display: entry.display ?? `${(clamp(entry.score) * 100).toFixed(0)}%` }
+    : { score: clamp(entry), label: labels[idx] || `Axis ${idx + 1}`, display: `${(clamp(entry) * 100).toFixed(0)}%` }));
+
+  const pts = [
+    [cx, cy - R * (items[0]?.score || 0)],
+    [cx + R * (items[1]?.score || 0), cy],
+    [cx, cy + R * (items[2]?.score || 0)],
+    [cx - R * (items[3]?.score || 0), cy],
+  ];
+  const poly = pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+
+  return `<svg viewBox="0 0 180 156" width="100%" height="148" class="fxr-svg fxr-radar-svg">
+    ${rings.map((k) => `<polygon points="${cx},${cy - R * k} ${cx + R * k},${cy} ${cx},${cy + R * k} ${cx - R * k},${cy}" fill="none" stroke="var(--border)" stroke-width="1"/>`).join('')}
+    <line x1="${cx}" y1="${cy - R}" x2="${cx}" y2="${cy + R}" stroke="var(--border)" stroke-width="1"/>
+    <line x1="${cx - R}" y1="${cy}" x2="${cx + R}" y2="${cy}" stroke="var(--border)" stroke-width="1"/>
+    <polygon points="${poly}" fill="color-mix(in srgb, var(--accent) 24%, transparent)" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
+    ${pts.map((p, i) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="4.2" fill="var(--panel-2)" stroke="var(--accent-text)" stroke-width="1.8" class="fxr-radar-pt" data-label="${escAttr(items[i]?.label)}" data-val="${escAttr(items[i]?.display)}" style="cursor:pointer"/>`).join('')}
+    <text x="${cx}" y="17" fill="var(--muted)" font-size="8.5" text-anchor="middle" font-family="var(--font)">${escAttr(items[0]?.label)}</text>
+    <text x="${cx + R + 8}" y="${cy + 3}" fill="var(--muted)" font-size="8.5" font-family="var(--font)">${escAttr(items[1]?.label)}</text>
+    <text x="${cx}" y="${cy + R + 16}" fill="var(--muted)" font-size="8.5" text-anchor="middle" font-family="var(--font)">${escAttr(items[2]?.label)}</text>
+    <text x="${cx - R - 8}" y="${cy + 3}" fill="var(--muted)" font-size="8.5" text-anchor="end" font-family="var(--font)">${escAttr(items[3]?.label)}</text>
+  </svg>`;
+}
+
+export function bilateralBarSvg(rows, optsOrHeight = 180) {
+  const o = typeof optsOrHeight === 'number' ? { height: optsOrHeight } : (optsOrHeight || {});
+  const w = 680, h = o.height || 180;
+  const mode = o.mode || 'pnl'; // 'pnl' | 'winRate' | 'trades' | 'avgRR'
+
+  if (mode !== 'pnl') {
+    const mapped = rows.map((r) => {
+      let val = 0, display = '0';
+      if (mode === 'winRate') {
+        val = r.pct ?? 0;
+        display = r.pct == null ? '—' : `${r.pct.toFixed(1)}% win rate`;
+      } else if (mode === 'trades') {
+        val = r.total || 0;
+        display = `${val} trade${val === 1 ? '' : 's'}`;
+      } else if (mode === 'avgRR') {
+        val = r.avgRR ?? 0;
+        display = r.avgRR == null ? '—' : `${r.avgRR >= 0 ? '+' : ''}${r.avgRR.toFixed(2)}R avg`;
+      }
+      return { label: r.label, val, display };
+    });
+    return verticalColumnSvg(mapped, { height: h, zeroLine: mode === 'avgRR', suffix: mode === 'winRate' ? '%' : mode === 'avgRR' ? 'R' : '' });
+  }
+
+  const mid = h / 2;
   const peak = Math.max(1, ...rows.flatMap((r) => [Math.abs(r.pos || 0), Math.abs(r.neg || 0)]));
   const maxV = Math.max(100, Math.ceil(peak / 250) * 250);
   const slot = (w - 82) / Math.max(1, rows.length);
@@ -201,16 +281,67 @@ export function bilateralBarSvg(rows, height = 180) {
       const posVal = usd(r.pos || 0);
       const negVal = usd(-Math.abs(r.neg || 0));
       return `
-        ${ph > 1 ? `<rect class="fxr-bar-hit" x="${x.toFixed(1)}" y="${(mid - ph).toFixed(1)}" width="${bw.toFixed(1)}" height="${ph.toFixed(1)}" rx="3.5" fill="url(#${uid}P)" data-label="${r.label}" data-val="${posVal}" style="cursor:pointer;--i:${i}"/>` : ''}
-        ${nh > 1 ? `<rect class="fxr-bar-hit" x="${x.toFixed(1)}" y="${mid.toFixed(1)}" width="${bw.toFixed(1)}" height="${nh.toFixed(1)}" rx="3.5" fill="url(#${uid}N)" data-label="${r.label}" data-val="${negVal}" style="cursor:pointer;--i:${i}"/>` : ''}
-        <text x="${cx.toFixed(1)}" y="${h - 6}" fill="var(--muted)" font-size="9" text-anchor="middle" font-family="var(--font)">${r.label}</text>
+        ${ph > 1 ? `<rect class="fxr-bar-hit" x="${x.toFixed(1)}" y="${(mid - ph).toFixed(1)}" width="${bw.toFixed(1)}" height="${ph.toFixed(1)}" rx="3.5" fill="url(#${uid}P)" data-label="${escAttr(r.label)} (Profit)" data-val="${posVal}" style="cursor:pointer;--i:${i}"/>` : ''}
+        ${nh > 1 ? `<rect class="fxr-bar-hit" x="${x.toFixed(1)}" y="${mid.toFixed(1)}" width="${bw.toFixed(1)}" height="${nh.toFixed(1)}" rx="3.5" fill="url(#${uid}N)" data-label="${escAttr(r.label)} (Loss)" data-val="${negVal}" style="cursor:pointer;--i:${i}"/>` : ''}
+        <text x="${cx.toFixed(1)}" y="${h - 6}" fill="var(--muted)" font-size="9" text-anchor="middle" font-family="var(--font)">${escAttr(r.label)}</text>
       `;
     }).join('')}
   </svg>`;
 }
 
+/** Vertical single/bipolar column bar chart (used for Time Invested, Win Rate, MAE Histogram, Weekday). */
+export function verticalColumnSvg(rows, opts = {}) {
+  const w = 680, h = opts.height || 180;
+  const pad = { t: 16, r: 16, b: 34, l: 48 };
+  const pw = w - pad.l - pad.r;
+  const ph = h - pad.t - pad.b;
+  const list = rows.length ? rows : [{ label: '—', val: 0 }];
+  const hasNeg = list.some((r) => (r.val || 0) < 0);
+  const rawMax = Math.max(opts.minMax || 1, ...list.map((r) => Number(r.val) || 0));
+  const rawMin = hasNeg ? Math.min(0, ...list.map((r) => Number(r.val) || 0)) : 0;
+  const span = rawMax - rawMin || 1;
+  const zeroY = pad.t + ((rawMax - 0) / span) * ph;
+  const slot = pw / list.length;
+  const bw = Math.min(34, slot * 0.58);
+  const uid = `vc${Math.random().toString(36).slice(2, 7)}`;
+
+  const yTicks = [rawMax, rawMax - span * 0.5, rawMin].map((v) => ({
+    y: pad.t + ((rawMax - v) / span) * ph,
+    txt: opts.formatTick ? opts.formatTick(v) : `${Math.round(v)}${opts.suffix || ''}`,
+  }));
+
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" class="fxr-svg fxr-vcol-svg">
+    <defs>
+      <linearGradient id="${uid}U" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${opts.color || 'var(--accent)'}" stop-opacity="0.92"/>
+        <stop offset="100%" stop-color="${opts.color || 'var(--accent)'}" stop-opacity="0.22"/>
+      </linearGradient>
+      <linearGradient id="${uid}D" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="var(--down)" stop-opacity="0.22"/>
+        <stop offset="100%" stop-color="var(--down)" stop-opacity="0.92"/>
+      </linearGradient>
+    </defs>
+    ${yTicks.map((t) => `
+      <line x1="${pad.l}" y1="${t.y.toFixed(1)}" x2="${w - pad.r}" y2="${t.y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="3 5"/>
+      <text x="${pad.l - 7}" y="${(t.y + 3.5).toFixed(1)}" fill="var(--muted)" font-size="9" text-anchor="end" font-family="var(--num, var(--font))">${escAttr(t.txt)}</text>
+    `).join('')}
+    ${hasNeg ? `<line x1="${pad.l}" y1="${zeroY.toFixed(1)}" x2="${w - pad.r}" y2="${zeroY.toFixed(1)}" stroke="var(--hairline-strong)"/>` : ''}
+    ${list.map((r, i) => {
+      const v = Number(r.val) || 0;
+      const cx = pad.l + i * slot + slot / 2;
+      const x = cx - bw / 2;
+      const vy = pad.t + ((rawMax - v) / span) * ph;
+      const bh = Math.max(v === 0 ? 1.5 : 3, Math.abs(zeroY - vy));
+      const y = v >= 0 ? zeroY - bh : zeroY;
+      const fill = v < 0 ? `url(#${uid}D)` : `url(#${uid}U)`;
+      const dval = r.display ?? `${v >= 0 && hasNeg ? '+' : ''}${Number.isInteger(v) ? v : v.toFixed(1)}${opts.suffix || ''}`;
+      return `<rect class="fxr-bar-hit" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="3.5" fill="${fill}" data-label="${escAttr(r.label)}" data-val="${escAttr(dval)}" style="cursor:pointer;--i:${i}"/>
+        <text x="${cx.toFixed(1)}" y="${h - 10}" fill="var(--muted)" font-size="9" text-anchor="middle" font-family="var(--font)">${escAttr(r.shortLabel || r.label)}</text>`;
+    }).join('')}
+  </svg>`;
+}
+
 // Horizontal diverging bars: losses left of zero, gains right, with an optional win-rate badge.
-// shortcut: a fixed 5-line grid and 7-row layout; upgrade with wrapping for 20+ rows.
 export function divergingRowsSvg(rows, height = 180, showRate = false) {
   const w = 680, h = height;
   const pad = { l: 56, r: showRate ? 74 : 20, t: 20, b: 30 };
@@ -235,51 +366,64 @@ export function divergingRowsSvg(rows, height = 180, showRate = false) {
       const pos = (Math.abs(r.pos || 0) / maxV) * half;
       const neg = (Math.abs(r.neg || 0) / maxV) * half;
       const rate = r.pct == null ? null : Number(r.pct);
-      return `<text x="${pad.l - 8}" y="${(y + 3.5).toFixed(1)}" fill="var(--muted)" font-size="10" text-anchor="end" font-family="var(--font)">${r.label}</text>
-        ${neg > 0.5 ? `<rect class="fxr-bar-hit" x="${(cx - neg).toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${neg.toFixed(1)}" height="${barH}" rx="3" fill="var(--down)" opacity="0.8" data-label="${r.label}" data-val="${usd(-Math.abs(r.neg || 0))}" style="--i:${i}"/>` : ''}
-        ${pos > 0.5 ? `<rect class="fxr-bar-hit" x="${cx.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${pos.toFixed(1)}" height="${barH}" rx="3" fill="var(--up)" opacity="0.8" data-label="${r.label}" data-val="${usd(r.pos || 0)}" style="--i:${i}"/>` : ''}
+      return `<text x="${pad.l - 8}" y="${(y + 3.5).toFixed(1)}" fill="var(--muted)" font-size="10" text-anchor="end" font-family="var(--font)">${escAttr(r.label)}</text>
+        ${neg > 0.5 ? `<rect class="fxr-bar-hit" x="${(cx - neg).toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${neg.toFixed(1)}" height="${barH}" rx="3" fill="var(--down)" opacity="0.82" data-label="${escAttr(r.label)} Losses" data-val="${usd(-Math.abs(r.neg || 0))}" style="--i:${i}"/>` : ''}
+        ${pos > 0.5 ? `<rect class="fxr-bar-hit" x="${cx.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${pos.toFixed(1)}" height="${barH}" rx="3" fill="var(--up)" opacity="0.82" data-label="${escAttr(r.label)} Wins" data-val="${usd(r.pos || 0)}" style="--i:${i}"/>` : ''}
         ${showRate && Number.isFinite(rate) ? `<g><rect x="${w - pad.r + 4}" y="${(y - 9).toFixed(1)}" width="56" height="18" rx="5" fill="color-mix(in srgb, ${rate >= 50 ? 'var(--up)' : 'var(--down)'} 20%, transparent)"/>
-          <text x="${w - pad.r + 32}" y="${(y + 4).toFixed(1)}" fill="${rate >= 50 ? 'var(--up)' : 'var(--down)'}" font-size="10" font-weight="700" text-anchor="middle" font-family="var(--num, var(--font))">${rate.toFixed(0)}%</text></g>` : ''}`;
+          <text x="${w - pad.r + 32}" y="${(y + 4).toFixed(1)}" fill="${rate >= 50 ? 'var(--up)' : 'var(--down)'}" font-size="10" font-weight="700" text-anchor="middle" font-family="var(--num, var(--font))">${rate.toFixed(rate % 1 === 0 ? 0 : 1)}%</text></g>` : ''}`;
     }).join('')}
   </svg>`;
 }
 
-export function drawdownBarSvg(vals, height = 170) {
-  const w = 680, h = height, top = 18, bottom = h - 26;
+export function drawdownBarSvg(vals, optsOrHeight = 170) {
+  const o = typeof optsOrHeight === 'number' ? { height: optsOrHeight } : (optsOrHeight || {});
+  const w = 680, h = o.height || 180, top = 18, bottom = h - 30;
+  const unit = o.unit || '%'; // '%' | '$'
   const list = vals.length ? vals : [0];
-  const maxDd = Math.max(0.1, Math.ceil(Math.max(...list.map((v) => Math.abs(v))) * 10) / 10);
+  const labels = o.labels || [];
+  const rawMax = Math.max(unit === '$' ? 10 : 0.1, ...list.map((v) => Math.abs(v)));
+  const maxDd = unit === '%' ? Math.ceil(rawMax * 10) / 10 : Math.ceil(rawMax / 50) * 50 || 100;
   const slot = (w - 72) / list.length;
-  const bw = Math.min(28, slot * 0.6);
+  const bw = Math.min(26, slot * 0.62);
   const uid = `dd${Math.random().toString(36).slice(2, 7)}`;
+
+  const tickLbl = (v) => unit === '$'
+    ? `-$${Math.abs(v) >= 1000 ? `${(Math.abs(v) / 1000).toFixed(1)}k` : Math.round(Math.abs(v))}`
+    : `-${v.toFixed(1)}%`;
+
+  const xStep = Math.max(1, Math.floor(list.length / 7));
 
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" class="fxr-svg fxr-drawdown-svg">
     <defs>
       <linearGradient id="${uid}" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="var(--down)" stop-opacity="0.55"/>
+        <stop offset="0%" stop-color="var(--down)" stop-opacity="0.5"/>
         <stop offset="100%" stop-color="var(--down)" stop-opacity="1"/>
       </linearGradient>
     </defs>
-    ${[0, 0.5, 1].map((k) => {
+    ${[0, 0.25, 0.5, 0.75, 1].map((k) => {
       const y = top + k * (bottom - top);
-      return `<line x1="50" y1="${y.toFixed(1)}" x2="${w - 10}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="3 5"/>
-        <text x="44" y="${(y + 3.5).toFixed(1)}" fill="var(--muted)" font-size="9" text-anchor="end" font-family="var(--num, var(--font))">${k ? `-${(k * maxDd).toFixed(1)}%` : '0%'}</text>`;
+      return `<line x1="54" y1="${y.toFixed(1)}" x2="${w - 10}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="3 5"/>
+        <text x="48" y="${(y + 3.5).toFixed(1)}" fill="var(--muted)" font-size="9" text-anchor="end" font-family="var(--num, var(--font))">${k === 0 ? (unit === '$' ? '$0' : '0%') : tickLbl(k * maxDd)}</text>`;
     }).join('')}
     ${list.map((v, i) => {
-      const cx = 56 + i * slot + slot / 2;
+      const cx = 60 + i * slot + slot / 2;
       const x = cx - bw / 2;
       const bh = (Math.abs(v) / maxDd) * (bottom - top);
-      const pct = `${v.toFixed(2)}%`;
-      const name = i === 0 ? 'Start' : `Trade #${i}`;
-      return `<rect class="fxr-bar-hit" x="${x.toFixed(1)}" y="${top}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="3.5" fill="url(#${uid})" data-label="${name} drawdown" data-val="${pct}" style="cursor:pointer;--i:${i}"/>
-        <text x="${cx.toFixed(1)}" y="${(top + bh + 11).toFixed(1)}" fill="var(--down)" font-size="9" text-anchor="middle" font-family="var(--num, var(--font))">${pct}</text>
-        <text x="${cx.toFixed(1)}" y="${h - 6}" fill="var(--muted)" font-size="9" text-anchor="middle" font-family="var(--font)">${i === 0 ? '0' : `#${i}`}</text>`;
+      const disp = unit === '$'
+        ? `-$${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 2 })}`
+        : `${v.toFixed(2)}%`;
+      const name = labels[i] || (i === 0 ? 'Start' : `Trade #${i}`);
+      const showX = i === 0 || i === list.length - 1 || i % xStep === 0;
+      const shortX = labels[i] ? String(labels[i]).split(' · ')[0] : (i === 0 ? '0' : `#${i}`);
+      return `<rect class="fxr-bar-hit" x="${x.toFixed(1)}" y="${top}" width="${bw.toFixed(1)}" height="${Math.max(1, bh).toFixed(1)}" rx="3.5" fill="url(#${uid})" data-label="${escAttr(name)}" data-val="${escAttr(disp)}" style="cursor:pointer;--i:${i}"/>
+        ${list.length <= 16 && Math.abs(v) > 0 ? `<text x="${cx.toFixed(1)}" y="${(top + bh + 11).toFixed(1)}" fill="var(--down)" font-size="8.5" text-anchor="middle" font-family="var(--num, var(--font))">${escAttr(disp)}</text>` : ''}
+        ${showX ? `<text x="${cx.toFixed(1)}" y="${h - 6}" fill="var(--muted)" font-size="8.5" text-anchor="middle" font-family="var(--font)">${escAttr(shortX)}</text>` : ''}`;
     }).join('')}
   </svg>`;
 }
 
-// shortcut: fixed hues, not the theme; a theme-derived series palette would need a colour-mix per series. Upgrade if series must follow the theme.
 export const SIM_PALETTE = [
-  '#3b82f6', '#8b5cf6', '#f59e0b', '#ef4444', '#10b981',
+  '#f59e0b', '#10b981', '#3b82f6', '#ef4444', '#8b5cf6',
   '#38bdf8', '#f97316', '#7c3aed', '#84cc16', '#d97706',
   '#0284c7', '#22c55e', '#14b8a6',
 ];
@@ -292,7 +436,7 @@ export function multiLineSimSvg(seriesList, opts = 210) {
   const pw = w - pad.l - pad.r;
   const ph = h - pad.t - pad.b;
   const colors = o.colors || SIM_PALETTE;
-  const meta = o.meta || []; // [{ label, color, hidden }]
+  const meta = o.meta || [];
   const highlightIdx = Number.isInteger(o.highlightIdx) ? o.highlightIdx : -1;
   const unit = o.unit ?? 'R';
 
@@ -340,7 +484,7 @@ export function multiLineSimSvg(seriesList, opts = 210) {
     .map((i) => {
       const x = xAt(i, maxLen);
       const txt = xLabels[i] || `T${i}`;
-      return `<text x="${x.toFixed(1)}" y="${h - 7}" fill="var(--muted)" font-size="9.5" text-anchor="middle" font-family="var(--font)">${txt}</text>`;
+      return `<text x="${x.toFixed(1)}" y="${h - 7}" fill="var(--muted)" font-size="9.5" text-anchor="middle" font-family="var(--font)">${escAttr(txt)}</text>`;
     }).join('');
 
   const slabW = pw / Math.max(1, maxLen - 1);
@@ -356,14 +500,14 @@ export function multiLineSimSvg(seriesList, opts = 210) {
       return `${lbl}: ${fval}`;
     }).join(' | ');
     const xLbl = xLabels[i] || `Trade #${i}`;
-    return `<rect class="fxr-sim-hit" x="${(cx - slabW / 2).toFixed(1)}" y="${pad.t}" width="${slabW.toFixed(1)}" height="${ph}" fill="transparent" data-cx="${cx.toFixed(1)}" data-xlabel="${xLbl}" data-summary="${items}" style="cursor:crosshair"/>`;
+    return `<rect class="fxr-sim-hit" x="${(cx - slabW / 2).toFixed(1)}" y="${pad.t}" width="${slabW.toFixed(1)}" height="${ph}" fill="transparent" data-cx="${cx.toFixed(1)}" data-xlabel="${escAttr(xLbl)}" data-summary="${escAttr(items)}" style="cursor:crosshair"/>`;
   }).join('');
 
   const zeroY = yAt(0);
   const showZero = zeroY >= pad.t && zeroY <= pad.t + ph;
 
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" class="fxr-svg fxr-sim-svg">
-    ${o.yLabel ? `<text x="13" y="${pad.t + ph / 2}" fill="var(--muted)" font-size="9.5" text-anchor="middle" transform="rotate(-90 13 ${pad.t + ph / 2})" font-family="var(--font)">${o.yLabel}</text>` : ''}
+    ${o.yLabel ? `<text x="13" y="${pad.t + ph / 2}" fill="var(--muted)" font-size="9.5" text-anchor="middle" transform="rotate(-90 13 ${pad.t + ph / 2})" font-family="var(--font)">${escAttr(o.yLabel)}</text>` : ''}
     ${yTicks.map((t) => `
       <line x1="${pad.l}" y1="${t.y.toFixed(1)}" x2="${w - pad.r}" y2="${t.y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="4 4"/>
       <text x="${pad.l - 7}" y="${(t.y + 3.5).toFixed(1)}" fill="var(--muted)" font-size="9.5" text-anchor="end" font-family="var(--font)">${t.v}</text>
