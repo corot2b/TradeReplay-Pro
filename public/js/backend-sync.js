@@ -5,7 +5,9 @@ import { apiUrl, dataMode } from './env.js';
 import { esc, runFlushHooks } from './util.js';
 
 const LOCAL_ONLY_KEYS = new Set(['tradereplay.apiBase', 'tradereplay.lang', 'tradereplay.activeUser', 'tradereplay.hadAccount']);
+const UNSYNCED_PREFIX = 'tradereplay.unsynced_';
 const FAST_KEYS = new Set(['paper', 'sessions', 'journal', 'strategies', 'alerts', 'scripts', 'orderTags', 'chartSettingsTemplates']);
+const isLocalOnlyKey = (k) => !k || LOCAL_ONLY_KEYS.has(k) || k.startsWith(UNSYNCED_PREFIX);
 
 let currentUser = null;
 let serverEnabled = false;
@@ -16,12 +18,64 @@ const deletedKv = new Set();
 let dirtyStructured = {}; // { sessions?, strategies?, journal?, paper?: { live?, ... } }
 let syncTimer = null;
 let inflight = null;
+let inFlushHooks = false;
+let resyncPending = false;
+let syncGen = 0;
+
+function unsyncedKey(userId = currentUser?.id) {
+  return userId ? `${UNSYNCED_PREFIX}${userId}` : null;
+}
+
+function readUnsynced(userId = currentUser?.id) {
+  const k = unsyncedKey(userId);
+  if (!k) return { kv: {}, structured: {} };
+  try {
+    const parsed = JSON.parse(localStorage.getItem(k) || 'null');
+    return {
+      kv: parsed?.kv && typeof parsed.kv === 'object' ? { ...parsed.kv } : {},
+      structured: parsed?.structured && typeof parsed.structured === 'object' ? { ...parsed.structured } : {},
+    };
+  } catch {
+    return { kv: {}, structured: {} };
+  }
+}
+
+function writeUnsynced(state, userId = currentUser?.id) {
+  const k = unsyncedKey(userId);
+  if (!k) return;
+  const hasKv = Object.keys(state.kv || {}).length > 0;
+  const hasStruct = Object.keys(state.structured || {}).length > 0;
+  try {
+    if (hasKv || hasStruct) localStorage.setItem(k, JSON.stringify(state));
+    else localStorage.removeItem(k);
+  } catch {}
+}
+
+function markUnsynced(kind, key, gen) {
+  if (!currentUser?.id) return;
+  const state = readUnsynced(currentUser.id);
+  if (kind === 'kv') state.kv[key] = gen;
+  else state.structured[key] = gen;
+  writeUnsynced(state, currentUser.id);
+}
+
+function clearConfirmedUnsynced(sentKvGens, sentStructGens, userId = currentUser?.id) {
+  if (!userId) return;
+  const state = readUnsynced(userId);
+  for (const [k, gen] of Object.entries(sentKvGens || {})) {
+    if ((state.kv[k] || 0) <= gen) delete state.kv[k];
+  }
+  for (const [k, gen] of Object.entries(sentStructGens || {})) {
+    if ((state.structured[k] || 0) <= gen) delete state.structured[k];
+  }
+  writeUnsynced(state, userId);
+}
 
 function hasGuestData() {
   if (localStorage.getItem('tradereplay.activeUser') || localStorage.getItem('tradereplay.hadAccount')) return false;
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (!k?.startsWith('tradereplay.') || LOCAL_ONLY_KEYS.has(k)) continue;
+    if (!k?.startsWith('tradereplay.') || isLocalOnlyKey(k)) continue;
     if (k === 'tradereplay.sessions' || k === 'tradereplay.journal' || k === 'tradereplay.paper' || k.startsWith('tradereplay.drawings.')) {
       return true;
     }
@@ -33,7 +87,7 @@ function collectLocalSeed() {
   const seed = { kv: {}, paper: {} };
   for (let i = 0; i < localStorage.length; i++) {
     const full = localStorage.key(i);
-    if (!full?.startsWith('tradereplay.') || LOCAL_ONLY_KEYS.has(full)) continue;
+    if (!full?.startsWith('tradereplay.') || isLocalOnlyKey(full)) continue;
     const raw = localStorage.getItem(full);
     let parsed;
     try { parsed = JSON.parse(raw); } catch { parsed = raw; }
@@ -52,14 +106,44 @@ function clearAccountStorage() {
   const toRemove = [];
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (k && k.startsWith('tradereplay.') && !LOCAL_ONLY_KEYS.has(k)) {
+    if (k && k.startsWith('tradereplay.') && !isLocalOnlyKey(k)) {
       toRemove.push(k);
     }
   }
   for (const k of toRemove) localStorage.removeItem(k);
 }
 
+function snapshotLocalUnsynced(userId) {
+  const prevId = localStorage.getItem('tradereplay.activeUser');
+  if (!userId || prevId !== userId) return null;
+  const ledger = readUnsynced(userId);
+  const kvKeys = Object.keys(ledger.kv);
+  const structKeys = Object.keys(ledger.structured);
+  if (!kvKeys.length && !structKeys.length) return null;
+  const out = { kv: {}, structured: {}, paper: {} };
+  for (const k of kvKeys) {
+    out.kv[k] = localStorage.getItem(`tradereplay.${k}`);
+  }
+  for (const s of structKeys) {
+    if (s === 'paper') {
+      const liveRaw = localStorage.getItem('tradereplay.paper');
+      if (liveRaw != null) out.paper.live = liveRaw;
+      for (let i = 0; i < localStorage.length; i++) {
+        const lk = localStorage.key(i);
+        if (lk?.startsWith('tradereplay.replayPaper_')) {
+          out.paper[`replay:${lk.slice('tradereplay.replayPaper_'.length)}`] = localStorage.getItem(lk);
+        }
+      }
+    } else {
+      const raw = localStorage.getItem(`tradereplay.${s}`);
+      if (raw != null) out.structured[s] = raw;
+    }
+  }
+  return out;
+}
+
 function hydrateLocalFromBootstrap(snap) {
+  const savedUnsynced = snapshotLocalUnsynced(snap?.user?.id);
   clearAccountStorage();
   if (snap?.user?.id) {
     localStorage.setItem('tradereplay.activeUser', snap.user.id);
@@ -89,12 +173,47 @@ function hydrateLocalFromBootstrap(snap) {
       if (scope.startsWith('replay:') && st) put(`replayPaper_${scope.slice(7)}`, st);
     }
   }
+  // Restore any local changes that had not finished syncing to SQLite before page reload/close.
+  let restoredAny = false;
+  if (savedUnsynced) {
+    for (const [k, raw] of Object.entries(savedUnsynced.kv)) {
+      restoredAny = true;
+      if (raw == null) {
+        localStorage.removeItem(`tradereplay.${k}`);
+        deletedKv.add(k);
+        dirtyKv.delete(k);
+      } else {
+        localStorage.setItem(`tradereplay.${k}`, raw);
+        try { dirtyKv.set(k, k === 'chartMode' ? raw : JSON.parse(raw)); } catch { dirtyKv.set(k, raw); }
+        deletedKv.delete(k);
+      }
+    }
+    for (const [field, raw] of Object.entries(savedUnsynced.structured)) {
+      restoredAny = true;
+      localStorage.setItem(`tradereplay.${field}`, raw);
+      try {
+        const val = JSON.parse(raw);
+        dirtyStructured[field] = Array.isArray(val) ? val : [];
+      } catch {}
+    }
+    for (const [scope, raw] of Object.entries(savedUnsynced.paper)) {
+      if (raw == null) continue;
+      restoredAny = true;
+      const lk = scope === 'live' ? 'tradereplay.paper' : `tradereplay.replayPaper_${scope.slice(7)}`;
+      localStorage.setItem(lk, raw);
+      try {
+        const val = JSON.parse(raw);
+        if (val && typeof val === 'object') (dirtyStructured.paper ??= {})[scope] = val;
+      } catch {}
+    }
+  }
   // Apply hydrated theme immediately before app modules build DOM.
   try {
     const theme = JSON.parse(localStorage.getItem('tradereplay.theme') || 'null');
     if (theme === 'light') document.documentElement.dataset.theme = 'light';
     else document.documentElement.removeAttribute('data-theme');
   } catch {}
+  return restoredAny;
 }
 
 async function jsonReq(path, { method = 'GET', body, keepalive = false } = {}) {
@@ -143,23 +262,57 @@ function clearPendingState() {
   dirtyStructured = {};
 }
 
+function restoreFailedSync(payload) {
+  if (!payload) return;
+  if (payload.kv) {
+    for (const [k, v] of Object.entries(payload.kv)) {
+      if (!dirtyKv.has(k) && !deletedKv.has(k)) dirtyKv.set(k, v);
+    }
+  }
+  if (Array.isArray(payload.deletedKeys)) {
+    for (const k of payload.deletedKeys) {
+      if (!dirtyKv.has(k)) deletedKv.add(k);
+    }
+  }
+  for (const field of ['sessions', 'strategies', 'journal']) {
+    if (field in payload && !(field in dirtyStructured)) dirtyStructured[field] = payload[field];
+  }
+  if (payload.paper) {
+    for (const [scope, st] of Object.entries(payload.paper)) {
+      if (!dirtyStructured.paper?.[scope]) (dirtyStructured.paper ??= {})[scope] = st;
+    }
+  }
+}
+
 export function queueKeyChange(fullKey, value) {
   if (!serverEnabled || !currentUser) return;
-  if (!fullKey?.startsWith('tradereplay.') || LOCAL_ONLY_KEYS.has(fullKey)) return;
+  if (!fullKey?.startsWith('tradereplay.') || isLocalOnlyKey(fullKey)) return;
   const key = fullKey.slice('tradereplay.'.length);
+  const gen = ++syncGen;
 
-  if (key === 'sessions') dirtyStructured.sessions = Array.isArray(value) ? value : [];
-  else if (key === 'strategies') dirtyStructured.strategies = Array.isArray(value) ? value : [];
-  else if (key === 'journal') dirtyStructured.journal = Array.isArray(value) ? value : [];
-  else if (key === 'paper' && value && typeof value === 'object') (dirtyStructured.paper ??= {}).live = value;
-  else if (key.startsWith('replayPaper_') && value && typeof value === 'object') {
+  if (key === 'sessions') {
+    dirtyStructured.sessions = Array.isArray(value) ? value : [];
+    markUnsynced('structured', 'sessions', gen);
+  } else if (key === 'strategies') {
+    dirtyStructured.strategies = Array.isArray(value) ? value : [];
+    markUnsynced('structured', 'strategies', gen);
+  } else if (key === 'journal') {
+    dirtyStructured.journal = Array.isArray(value) ? value : [];
+    markUnsynced('structured', 'journal', gen);
+  } else if (key === 'paper' && value && typeof value === 'object') {
+    (dirtyStructured.paper ??= {}).live = value;
+    markUnsynced('structured', 'paper', gen);
+  } else if (key.startsWith('replayPaper_') && value && typeof value === 'object') {
     (dirtyStructured.paper ??= {})[`replay:${key.slice(12)}`] = value;
+    markUnsynced('structured', 'paper', gen);
   } else {
     deletedKv.delete(key);
     dirtyKv.set(key, value);
+    markUnsynced('kv', key, gen);
   }
 
-  const delay = FAST_KEYS.has(key) ? 35 : 150;
+  if (inFlushHooks) return;
+  const delay = key.startsWith('drawings.') ? 15 : FAST_KEYS.has(key) ? 35 : 150;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => { flushBackendSync(); }, delay);
 }
@@ -168,36 +321,70 @@ export async function flushBackendSync({ beacon = false, quit = beacon } = {}) {
   clearTimeout(syncTimer);
   syncTimer = null;
   if (!serverEnabled || !currentUser) return true;
+  if (inflight && !beacon) {
+    resyncPending = true;
+    return inflight;
+  }
 
-  // Flush all client-side debounced writers (and active drags when quitting/hiding).
-  runFlushHooks({ quit });
+  // Flush all client-side debounced writers without triggering recursive sync timers.
+  inFlushHooks = true;
+  try {
+    runFlushHooks({ quit });
+  } finally {
+    inFlushHooks = false;
+  }
 
   const payload = buildPendingPayload();
   if (!payload) return true;
+
+  const sentKvGens = {};
+  const sentStructGens = {};
+  const ledger = readUnsynced(currentUser.id);
+  for (const k of Object.keys(payload.kv || {})) sentKvGens[k] = ledger.kv[k] ?? syncGen;
+  for (const k of payload.deletedKeys || []) sentKvGens[k] = ledger.kv[k] ?? syncGen;
+  for (const k of ['sessions', 'strategies', 'journal', 'paper']) {
+    if (k in payload) sentStructGens[k] = ledger.structured[k] ?? syncGen;
+  }
 
   const json = JSON.stringify(payload);
   clearPendingState();
 
   if (beacon && typeof navigator?.sendBeacon === 'function') {
+    // Keep unsynced ledger intact for beacon writes in case reload's bootstrap races ahead of beacon delivery.
     const ok = navigator.sendBeacon(apiUrl('api/state/sync'), new Blob([json], { type: 'application/json' }));
     if (ok) return true;
   }
 
-  try {
-    inflight = fetch(apiUrl('api/state/sync'), {
-      method: 'POST',
-      credentials: 'same-origin',
-      keepalive: true,
-      headers: { 'Content-Type': 'application/json', 'X-TradeReplay': '1' },
-      body: json,
-    });
-    await inflight;
-    return true;
-  } catch {
-    return false;
-  } finally {
-    inflight = null;
-  }
+  const reqUserId = currentUser.id;
+  const run = (async () => {
+    try {
+      const res = await fetch(apiUrl('api/state/sync'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json', 'X-TradeReplay': '1' },
+        body: json,
+      });
+      if (res.ok) {
+        clearConfirmedUnsynced(sentKvGens, sentStructGens, reqUserId);
+        return true;
+      }
+      restoreFailedSync(payload);
+      return false;
+    } catch {
+      restoreFailedSync(payload);
+      return false;
+    } finally {
+      inflight = null;
+      if (resyncPending || dirtyKv.size || deletedKv.size || Object.keys(dirtyStructured).length) {
+        resyncPending = false;
+        clearTimeout(syncTimer);
+        syncTimer = setTimeout(() => { flushBackendSync(); }, 35);
+      }
+    }
+  })();
+  inflight = run;
+  return run;
 }
 
 function showAuthGate() {
@@ -330,13 +517,15 @@ export async function bootstrapBackend() {
   }
 
   const boot = await jsonReq('api/state/bootstrap');
+  let restoredUnsynced = false;
   if (boot.ok && boot.data?.user) {
     currentUser = boot.data.user;
-    hydrateLocalFromBootstrap(boot.data);
+    restoredUnsynced = hydrateLocalFromBootstrap(boot.data);
   }
 
   globalThis.__trSyncWrite = (fullKey, val) => queueKeyChange(fullKey, val);
   attachQuitFlushListeners();
+  if (restoredUnsynced) flushBackendSync();
   return currentUser;
 }
 
@@ -344,6 +533,7 @@ export const getCurrentUser = () => currentUser;
 export const isBackendActive = () => serverEnabled && !!currentUser;
 
 export async function logoutAccount() {
+  const uid = currentUser?.id;
   await flushBackendSync({ beacon: false, quit: true });
   globalThis.__trLoggingOut = true;
   clearTimeout(syncTimer);
@@ -353,6 +543,7 @@ export async function logoutAccount() {
   }
   currentUser = null;
   clearAccountStorage();
+  if (uid) localStorage.removeItem(unsyncedKey(uid));
   localStorage.removeItem('tradereplay.activeUser');
   try { history.replaceState(null, '', location.pathname + location.search); } catch {}
   location.reload();
