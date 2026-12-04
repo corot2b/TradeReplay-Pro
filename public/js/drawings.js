@@ -1456,6 +1456,9 @@ export class DrawingLayer {
         const rr = Math.abs(stop - entry) ? Math.abs(target - entry) / Math.abs(stop - entry) : 0;
         const cx = left + w / 2;
         if (d.labels === false) break; // labels turned off from the drawing's toolbar
+        // Details stay out of the way unless the position is selected, being drawn, or the
+        // Long/Short tool is active; the toolbar's labels button pins them on or off.
+        if (!active && d.labels !== true && this.tool !== 'long' && this.tool !== 'short') break;
         this._label(ctx, t('draw.target', { price: this.formatPrice(target), pct: pct(target) }), cx, y2 + (y2 < y1 ? -14 : 14), '#34B886');
         this._label(ctx, t('draw.stop', { price: this.formatPrice(stop), pct: pct(stop) }), cx, y3 + (y3 < y1 ? -14 : 14), '#EC5246');
         this._label(ctx, t(d.type === 'long' ? 'draw.longRR' : 'draw.shortRR', { rr: fixed(rr, 2) }), cx, y1, '#34373C');

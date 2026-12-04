@@ -291,11 +291,12 @@ button { letter-spacing: inherit; }
   -webkit-backdrop-filter: blur(20px) saturate(165%);
 }
 .replay-dock, .favorite-tools, .draw-bar { border-radius: 16px; padding: 6px 8px; }
-.replay-dock { border-radius: 18px; padding: 7px 9px; }
+.replay-dock { border-radius: 11px; padding: 4px 6px; }
 .replay-dock button[data-dp], .replay-dock select, .favorite-list button, .draw-bar > button {
   border-radius: 10px;
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 160ms ease, transform 110ms ease;
 }
+.replay-dock button[data-dp], .replay-dock select { border-radius: 8px; }
 .replay-dock .dp-play-btn {
   background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent-hover) 86%, #fff));
   color: var(--on-accent);
@@ -319,15 +320,21 @@ button { letter-spacing: inherit; }
   color: var(--up);
   background: color-mix(in srgb, var(--up) 25%, var(--panel-2));
 }
-.replay-dock .dp-step-btn, .replay-dock select[data-dp-step] {
+.replay-dock .dp-step-btn, .replay-dock select[data-dp-step], .replay-dock .dp-jump-btn {
   background: color-mix(in srgb, var(--panel-2) 68%, transparent);
   border: 1px solid var(--hairline);
 }
 .replay-dock .dock-sep { background: var(--hairline-strong); }
-.replay-dock .dock-time {
-  background: color-mix(in srgb, var(--bg) 52%, transparent);
-  border: 1px solid var(--hairline);
-  font-family: var(--mono);
+.replay-dock .dp-jump-btn.on {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.replay-dock .dock-jump-pop {
+  background: linear-gradient(155deg, var(--glass-sheen), transparent 45%), var(--glass-bg-deep);
+  border-color: var(--hairline-strong);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-rim);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
 }
 .replay-dock .dp-exit-btn:hover {
   color: var(--down);
@@ -342,11 +349,12 @@ button { letter-spacing: inherit; }
   box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-rim), 0 0 28px -8px color-mix(in srgb, var(--up) 42%, transparent);
 }
 @media (hover: none), (max-width: 760px) {
-  .replay-dock { padding: 7px 8px; border-radius: 18px; }
-  .replay-dock .dock-grip { height: 42px; width: 24px; }
-  .replay-dock button[data-dp], .replay-dock select { height: 42px; }
-  .replay-dock button.dp-play-btn[data-dp="play"] { min-width: 116px; padding: 0 16px; font-size: 13.5px; }
-  .replay-dock .dp-step-btn { min-width: 76px; padding: 0 13px; }
+  .replay-dock { padding: 4px 6px; border-radius: 11px; }
+  .replay-dock .dock-grip { height: 28px; width: 18px; }
+  .replay-dock button[data-dp], .replay-dock select { height: 28px; }
+  .replay-dock button[data-dp] svg { width: 13px; height: 13px; }
+  .replay-dock button.dp-play-btn[data-dp="play"] { height: 32px; min-width: 72px; padding: 0 10px; font-size: 12px; }
+  .replay-dock .dp-step-btn { min-width: 52px; padding: 0 8px; font-size: 11.5px; }
   .replay-dock .dock-sep { display: none; }
 }
 .to-latest { border-radius: 999px; width: 34px; height: 34px; }

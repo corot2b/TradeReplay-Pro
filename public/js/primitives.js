@@ -228,8 +228,7 @@ function hexToRgb(hex) {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-export function computeSessionBoxes(bars, params = {}, tzOffsetSec = 0, tfSec = 900) {
-  if (!Array.isArray(bars) || !bars.length || tfSec >= DAY) return [];
+export function sessionConfig(params = {}, tzOffsetSec = 0) {
   const offMin = params.timezone === 'Chart'
     ? Math.round((tzOffsetSec || 0) / 60)
     : (SESSION_TZ_MINUTES[params.timezone] ?? 0);
@@ -240,6 +239,12 @@ export function computeSessionBoxes(bars, params = {}, tzOffsetSec = 0, tfSec = 
     params.nyOn !== false && { id: 'ny', label: params.nyLabel || 'New York', hours: parseSessionHours(params.nyHours || '13:00-22:00'), color: params.nyColor || '#f59e0b' },
     params.sydneyOn === true && { id: 'sydney', label: params.sydneyLabel || 'Sydney', hours: parseSessionHours(params.sydneyHours || '21:00-06:00'), color: params.sydneyColor || '#a855f7' },
   ].filter((d) => d && d.hours);
+  return { offMin, defs };
+}
+
+export function computeSessionBoxes(bars, params = {}, tzOffsetSec = 0, tfSec = 900) {
+  if (!Array.isArray(bars) || !bars.length || tfSec >= DAY) return [];
+  const { offMin, defs } = sessionConfig(params, tzOffsetSec);
 
   const boxes = [];
   for (const d of defs) {

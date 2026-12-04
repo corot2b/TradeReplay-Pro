@@ -262,7 +262,7 @@ function datePartsInZone(ms, timeZone) {
   };
 }
 
-function dateParts(chartTimeSec, tzOffsetSec, tzSetting) {
+export function dateParts(chartTimeSec, tzOffsetSec, tzSetting) {
   if (!tzSetting || tzSetting === 'exchange') {
     const dt = new Date(chartTimeSec * 1000);
     return {

@@ -14,7 +14,7 @@ import { applyEntryVisibility, isHidden, setHiddenFlag, syncMarkers } from './en
 import { closeFibPanel, fibPanelId, openFibPanel } from './fib-panel.js';
 import { closePointEditor, editablePoints, openPointEditor, pointEditorId, refreshPointEditor } from './point-editor.js';
 import { STROKE_STYLES, STROKE_TOOLS, STROKE_WIDTH, clampWidth, strokeOf } from './stroke.js';
-import { BandFill, Countdown, SessionZones, TradeLines } from './primitives.js';
+import { BandFill, Countdown, SessionZones, TradeLines, sessionConfig } from './primitives.js';
 import { engine, scriptStore } from './scripts.js';
 import { canRunCommunity } from './community.js';
 import { LIMITS, coerceParam, coerceParams, safeColor } from './script-sanitize.js';
@@ -26,7 +26,7 @@ import { askConfirm } from './confirm-dialog.js';
 import { toExnessSymbol } from './exness-instruments.js';
 import { startDownload, whenDownloaded, formatBytes, historyReady } from './history.js';
 import {
-  getChartSettings, resolvedSettingColors, chartCrosshairTimeLabel, chartTickLabel,
+  getChartSettings, resolvedSettingColors, chartCrosshairTimeLabel, chartTickLabel, dateParts,
 } from './chart-settings.js';
 import { planFromPositionDrawing } from './order-drawer.js';
 
@@ -527,6 +527,7 @@ export class ChartView {
     this.pendingSession = null;  // a session to start once this chart finishes loading
     this.sessionPool = null;     // the session's loaded candles, before the replay takes its slice
     this.sessionTailTime = null; // oldest loaded bar before `end` filtering (for loadOlder when pool is empty)
+    this.replayCache = new Map(); // symbol|tf|session -> the candles a replay already loaded (see _cacheReplayData)
     this.replayStepSec = DEFAULT_REPLAY_STEP; // market time added per real second
     this.loading = false;
     this.paperLines = new Map(); // id -> { spec, line } (paper-trading positions, stops, orders)
@@ -2245,6 +2246,7 @@ export class ChartView {
   }
 
   async load() {
+    this._cacheReplayData();
     this.hoveredAlertId = null;
     this.priceAxisActions?.close();
     this.shiftMeasure?.cancel();
@@ -2268,20 +2270,34 @@ export class ChartView {
 
     const tf = this.tf;
     const f = createFeed(this.state.symbol, tf);
+    const cacheKey = this._replayCacheKey();
+    const cached = this.replay ? this._cachedReplayData(cacheKey, this.replay.clock) : null;
     try {
-      const res = await f.loadInitial();
+      let res;
+      if (cached) {
+        // This timeframe's replay candles are already in memory: paint them, no data request at all.
+        res = { bars: cached.bars.slice(), meta: cached.meta };
+        const restore = (name, value) => { try { f[name] = value; } catch { /* a getter-only feed */ } };
+        restore('canLoadMore', cached.canLoadMore);
+        restore('history', cached.history);
+        restore('server', cached.server);
+        restore('tzOffset', cached.tzOffset);
+        restore('sessionOpen', cached.sessionOpen);
+      } else {
+        res = await f.loadInitial();
+      }
       if (gen !== this.loadGen) { f.close(); return; }
       if (!res.bars?.length) throw new Error(t('chart.err.noData'));
       this.meta = { tzOffset: 0, ...res.meta };
       let bars = res.bars;
-      let windowMore = null;
-      if (this.replay && f.loadWindow && bars[0].time - (this.meta.tzOffset || 0) > this.replay.clock) {
+      let windowMore = cached ? !!cached.more : null;
+      if (!cached && this.replay && f.loadWindow && bars[0].time - (this.meta.tzOffset || 0) > this.replay.clock) {
         // Replaying far back (another timeframe): a window of downloaded history around that moment.
         const w = await f.loadWindow(this.replay.clock + (this.meta.tzOffset || 0) - 300 * tf.sec).catch(() => null);
         if (gen !== this.loadGen) { f.close(); return; }
         if (w?.bars.length) { bars = w.bars; windowMore = w.more; }
       }
-      if (this.replay && windowMore == null) {
+      if (!cached && this.replay && windowMore == null) {
         // Replaying: fetch older candles until the replay's date is covered (a lower timeframe
         // starts with less history), then continue at that moment.
         const tz = this.meta.tzOffset || 0;
@@ -2698,6 +2714,39 @@ export class ChartView {
   }
 
   // --- bar replay ---------------------------------------------------------------
+  /** Cache key for a replay's candles: another timeframe keeps its own, a session keeps its own. */
+  _replayCacheKey() {
+    return `${this.state.symbol}|${this.state.tf}|${this.sessionStart ?? ''}|${this.sessionEnd ?? ''}`;
+  }
+
+  /** Keeps the replay's candles before a load replaces them, so coming back to this timeframe is instant. */
+  _cacheReplayData() {
+    const r = this.replay;
+    if (!r?.key || !r.all?.length) return;
+    this.replayCache.delete(r.key);
+    this.replayCache.set(r.key, {
+      bars: r.all.slice(),
+      more: !!r.more,
+      meta: { ...this.meta },
+      canLoadMore: !!this.feed?.canLoadMore,
+      history: !!this.feed?.history,
+      server: !!this.feed?.server,
+      tzOffset: this.feed?.tzOffset,
+      sessionOpen: this.feed?.sessionOpen,
+    });
+    while (this.replayCache.size > 6) this.replayCache.delete(this.replayCache.keys().next().value);
+  }
+
+  /** The cached candles for `key` when they reach `clock` (UTC); null when that timeframe must load again. */
+  _cachedReplayData(key, clock) {
+    const c = this.replayCache.get(key);
+    if (!c?.bars?.length || clock == null) return null;
+    const tz = c.meta.tzOffset || 0;
+    const first = c.bars[0].time - tz;
+    const last = c.bars[c.bars.length - 1].time - tz + this.tf.sec;
+    return clock >= first && clock <= last ? c : null;
+  }
+
   /** UTC time at which the replay's current candle closes (the replay's "now"). */
   replayClock() { return this.utcAt(this.lastBar.time) + this.tf.sec; }
 
@@ -2769,34 +2818,43 @@ export class ChartView {
     const tz = this.meta.tzOffset || 0;
     const needFrom = Math.min(start, anchor) - 500 * this.tf.sec;
     const gen = this.loadGen;
-    this.q('.overlay.loading').hidden = false;
+    // Same session and timeframe loaded before: its candles are still in memory, so start at once.
+    const cached = this._cachedReplayData(this._replayCacheKey(), anchor);
+    const cachedSource = cached && cached.meta.tzOffset === (this.meta.tzOffset || 0)
+      && cached.bars[0].time - (cached.meta.tzOffset || 0) <= needFrom ? cached.bars.slice() : null;
     let w = null;
     let contiguous = true;
     let source;
-    try {
-      w = this.feed.loadWindow
-        ? await this.feed.loadWindow(needFrom + tz).catch(() => null)
-        : null;
-      if (gen !== this.loadGen || this.session !== session) return;
-      if (this.feed.pendingAsk && !this.histDeclined && (!w?.bars?.length || this.utcAt(w.bars[0].time) > start)) {
-        this.askHistory(this.feed.pendingAsk, { resume: () => this.startSessionReplay(session) });
-      }
-      contiguous = !w?.bars?.length || (pool.length && pool[0].time <= w.bars[w.bars.length - 1].time);
-      source = w?.bars?.length ? (contiguous ? mergeReplayBars(w.bars, pool) : w.bars.slice()) : pool.slice();
-      // Fallback for feeds without loadWindow: page backwards until pre-start context is covered.
-      if (!w && this.feed.canLoadMore && (!source.length || this.utcAt(source[0].time) > needFrom)) {
-        let cursorTime = source[0]?.time ?? (this.sessionTailTime ?? ((end ?? Date.now() / 1000) + tz + this.tf.sec));
-        for (let k = 0; k < 25 && this.feed.canLoadMore && this.utcAt(cursorTime) > needFrom; k++) {
-          const older = await this.feed.loadOlder(cursorTime, { from: needFrom + tz }).catch(() => []);
-          if (gen !== this.loadGen || this.session !== session) return;
-          if (!older.length) break;
-          source = mergeReplayBars(older, source);
-          if (source[0].time >= cursorTime) break;
-          cursorTime = source[0].time;
+    if (cachedSource) {
+      source = cachedSource;
+      w = { bars: [], more: !!cached.more };
+    } else {
+      this.q('.overlay.loading').hidden = false;
+      try {
+        w = this.feed.loadWindow
+          ? await this.feed.loadWindow(needFrom + tz).catch(() => null)
+          : null;
+        if (gen !== this.loadGen || this.session !== session) return;
+        if (this.feed.pendingAsk && !this.histDeclined && (!w?.bars?.length || this.utcAt(w.bars[0].time) > start)) {
+          this.askHistory(this.feed.pendingAsk, { resume: () => this.startSessionReplay(session) });
         }
+        contiguous = !w?.bars?.length || (pool.length && pool[0].time <= w.bars[w.bars.length - 1].time);
+        source = w?.bars?.length ? (contiguous ? mergeReplayBars(w.bars, pool) : w.bars.slice()) : pool.slice();
+        // Fallback for feeds without loadWindow: page backwards until pre-start context is covered.
+        if (!w && this.feed.canLoadMore && (!source.length || this.utcAt(source[0].time) > needFrom)) {
+          let cursorTime = source[0]?.time ?? (this.sessionTailTime ?? ((end ?? Date.now() / 1000) + tz + this.tf.sec));
+          for (let k = 0; k < 25 && this.feed.canLoadMore && this.utcAt(cursorTime) > needFrom; k++) {
+            const older = await this.feed.loadOlder(cursorTime, { from: needFrom + tz }).catch(() => []);
+            if (gen !== this.loadGen || this.session !== session) return;
+            if (!older.length) break;
+            source = mergeReplayBars(older, source);
+            if (source[0].time >= cursorTime) break;
+            cursorTime = source[0].time;
+          }
+        }
+      } finally {
+        if (gen === this.loadGen && !this.loading) this.q('.overlay.loading').hidden = true;
       }
-    } finally {
-      if (gen === this.loadGen && !this.loading) this.q('.overlay.loading').hidden = true;
     }
     const all = source.filter((b) => end == null || this.utcAt(b.time) < end);
     const firstSession = all.findIndex((b) => this.utcAt(b.time) >= start);
@@ -2821,7 +2879,9 @@ export class ChartView {
     this.bars = all.slice(0, i + 1);
     this.renderAll(true);
     this.startReplay(i, all, { clock: resume ? cursor.clock : null, step: session.replayStep });
-    this.replay.more = !!w?.more && (!contiguous || source[source.length - 1].time <= w.bars[w.bars.length - 1].time);
+    this.replay.more = cachedSource
+      ? !!cached.more
+      : !!w?.more && (!contiguous || source[source.length - 1].time <= w.bars[w.bars.length - 1].time);
     this.sessionPool = null;
     this.sessionTailTime = null;
     this.syncReplayBar();
@@ -2861,6 +2921,7 @@ export class ChartView {
     this.replay = {
       all, idx: i, playing: false, step, timer: null, clock: 0,
       end: utcSeconds(this.replayEnd, true), micro: null, fetching: false,
+      key: this._replayCacheKey(),
     };
     this.bars = all.slice(0, i + 1);
     const range = this.chart.timeScale().getVisibleLogicalRange();
@@ -2937,6 +2998,130 @@ export class ChartView {
       return false;
     }
     return true;
+  }
+
+  async _topUpReplayNow() {
+    const r = this.replay, f = this.feed;
+    if (!r?.more || !f?.loadWindow) return false;
+    if (r.fetching) {
+      await new Promise((res) => setTimeout(res, 120));
+      return r.all.length > 0;
+    }
+    r.fetching = true;
+    const last = r.all[r.all.length - 1].time;
+    try {
+      const w = await f.loadWindow(last + this.tf.sec);
+      if (this.replay !== r || this.feed !== f || !w) return false;
+      const end = this.sessionEnd;
+      const nextBars = w.bars.filter((b) => b.time > last && (end == null || this.utcAt(b.time) < end));
+      r.all = r.all.concat(nextBars);
+      r.more = w.more && nextBars.length > 0 && (end == null || this.utcAt(nextBars[nextBars.length - 1].time) + this.tf.sec < end);
+      return nextBars.length > 0;
+    } catch {
+      r.more = false;
+      return false;
+    } finally {
+      r.fetching = false;
+    }
+  }
+
+  async _ensureReplayHorizon(targetUtc, maxWindows = 8) {
+    const r = this.replay;
+    let tries = 0;
+    while (r && this.replay === r && r.more && tries < maxWindows) {
+      const lastUtc = this.utcAt(r.all[r.all.length - 1].time) + this.tf.sec;
+      if (lastUtc >= targetUtc) break;
+      tries++;
+      if (!(await this._topUpReplayNow())) break;
+    }
+  }
+
+  _scrollReplayIntoView() {
+    const r = this.replay;
+    if (!r || !this.chart) return;
+    const ts = this.chart.timeScale();
+    const range = ts.getVisibleLogicalRange();
+    if (!range) return;
+    if (r.idx > range.to - 3 || r.idx < range.from) {
+      const width = Math.max(30, range.to - range.from);
+      ts.setVisibleLogicalRange({ from: r.idx - width * 0.8, to: r.idx + width * 0.2 });
+    }
+  }
+
+  /** Jumps replay forward to 'next-day', 'next-session', or a 'custom' { hour24, minute } time. */
+  async replayJump(mode, opts = {}) {
+    const r = this.replay;
+    if (!r || this.replayPick || !this.feed) return false;
+    this.pauseReplay();
+    const tz = this.meta.tzOffset || 0;
+    const tzSetting = getChartSettings().symbol.timezone;
+    let target = null;
+
+    if (mode === 'next-day') {
+      const curP = dateParts(r.clock + tz, tz, tzSetting);
+      let i = r.idx + 1;
+      for (let w = 0; w <= 8; w++) {
+        while (i < r.all.length) {
+          const b = r.all[i++];
+          const p = dateParts(b.time, tz, tzSetting);
+          if (p.y !== curP.y || p.m !== curP.m || p.d !== curP.d) {
+            target = this.utcAt(b.time) + this.tf.sec;
+            break;
+          }
+        }
+        if (target != null || !r.more || !(await this._topUpReplayNow())) break;
+      }
+    } else if (mode === 'next-session') {
+      const inst = this.state.indicators.find((x) => x.type === 'sessions');
+      let { offMin, defs } = sessionConfig(inst?.params || defaultParams('sessions'), tz);
+      if (!defs.length) ({ offMin, defs } = sessionConfig(defaultParams('sessions'), tz));
+      const curDay = Math.floor((r.clock + offMin * 60) / DAY);
+      const starts = [];
+      for (let dOff = 0; dOff <= 14; dOff++) {
+        for (const d of defs) {
+          const sUtc = ((curDay + dOff) * DAY + d.startMin * 60) - offMin * 60;
+          if (sUtc > r.clock + 1) starts.push(sUtc);
+        }
+      }
+      starts.sort((a, b) => a - b);
+      for (const sUtc of starts) {
+        if (r.end != null && sUtc > r.end) break;
+        await this._ensureReplayHorizon(sUtc + this.tf.sec);
+        const bar = r.all.find((b, idx) => idx > r.idx && this.utcAt(b.time) + this.tf.sec > sUtc);
+        if (bar && this.utcAt(bar.time) - sUtc < 4 * 3600) {
+          target = Math.max(sUtc, this.utcAt(bar.time) + this.tf.sec);
+          break;
+        }
+      }
+    } else if (mode === 'custom') {
+      const hour24 = Math.max(0, Math.min(23, Math.round(Number(opts.hour24) || 0)));
+      const minute = Math.max(0, Math.min(59, Math.round(Number(opts.minute) || 0)));
+      const curP = dateParts(r.clock + tz, tz, tzSetting);
+      for (let dOff = 0; dOff <= 21; dOff++) {
+        let cand = r.clock + dOff * DAY + ((hour24 * 60 + minute) - (curP.hh * 60 + curP.mm)) * 60 - curP.ss;
+        const p1 = dateParts(cand + tz, tz, tzSetting);
+        cand += ((hour24 - p1.hh) * 60 + (minute - p1.mm)) * 60 - p1.ss;
+        if (cand <= r.clock + 1) continue;
+        if (r.end != null && cand > r.end) break;
+        await this._ensureReplayHorizon(cand + this.tf.sec);
+        const bar = r.all.find((b, idx) => idx >= r.idx && this.utcAt(b.time) + this.tf.sec > cand);
+        if (bar && this.utcAt(bar.time) - cand <= Math.max(this.tf.sec, 2 * 3600)) {
+          target = cand;
+          break;
+        }
+      }
+    }
+
+    if (target == null) {
+      const lastBar = r.all[r.all.length - 1];
+      target = this.utcAt(lastBar.time) + this.tf.sec;
+    }
+    if (r.end != null && target > r.end) target = r.end;
+    const delta = target - r.clock;
+    if (delta <= 0) return false;
+    const ok = this.replayAdvance(delta);
+    this._scrollReplayIntoView();
+    return ok;
   }
 
   toggleReplayPlay() { if (this.replay?.playing) this.pauseReplay(); else this.playReplay(); }
@@ -3137,6 +3322,7 @@ export class ChartView {
     this.closeReplayMicro(this.replay);
     this.replay.all = bars;
     this.replay.idx = i;
+    this.replay.key = this._replayCacheKey();
     this.bars = bars.slice(0, i + 1);
     queueMicrotask(() => {
       if (!this.replay) return;

@@ -1310,37 +1310,80 @@ input.cs-color, input.cs-color.pk-color {
 /* ---------------- Bar replay ---------------- */
 /* Movable replay controls (js/replay-dock.js): drag the grip to put them anywhere on the chart. */
 .replay-dock {
-  position: absolute; z-index: 7; display: flex; align-items: center; gap: 6px; padding: 6px 8px;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 15px; box-shadow: var(--shadow);
+  position: absolute; z-index: 7; display: flex; align-items: center; gap: 4px; padding: 4px 6px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 11px; box-shadow: var(--shadow);
   touch-action: none; max-width: calc(100% - 16px);
 }
 .replay-dock[hidden] { display: none; }
 .replay-dock .dock-grip {
-  width: 24px; height: 38px; display: grid; place-items: center; flex: none;
-  color: var(--muted); cursor: grab; border-radius: 9px;
+  width: 17px; height: 26px; display: grid; place-items: center; flex: none;
+  color: var(--muted); cursor: grab; border-radius: 7px;
 }
 .replay-dock .dock-grip:hover { color: var(--text-strong); background: var(--panel-2); }
 .replay-dock.dragging .dock-grip { cursor: grabbing; }
-.replay-dock .dock-body { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.replay-dock .dock-body { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .replay-dock button[data-dp] {
-  height: 38px; min-width: 38px; display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 10px; color: var(--text); cursor: pointer;
+  height: 26px; min-width: 26px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 8px; color: var(--text); cursor: pointer;
 }
+.replay-dock button[data-dp] svg { width: 12px; height: 12px; }
 .replay-dock button[data-dp]:hover { color: var(--text-strong); background: var(--panel-2); }
 .replay-dock button.dp-play-btn[data-dp="play"] {
-  min-width: 108px; padding: 0 16px; gap: 7px; font-weight: 700; font-size: 13px; letter-spacing: 0.01em;
+  height: 30px; min-width: 66px; padding: 0 10px; gap: 5px; font-weight: 700; font-size: 11.5px; letter-spacing: 0.01em;
 }
+.replay-dock button.dp-play-btn[data-dp="play"] svg { width: 13px; height: 13px; }
 .replay-dock .dp-ico { display: inline-flex; align-items: center; justify-content: center; }
-.replay-dock .dp-step-btn { padding: 0 12px; gap: 6px; font-weight: 600; font-size: 12.5px; }
-.replay-dock .dock-sep { width: 1px; height: 22px; background: var(--border); flex: none; margin: 0 1px; }
-.replay-dock .dock-start { display: flex; align-items: center; gap: 7px; padding: 0 14px 0 11px; font-weight: 600; font-size: 13px; color: var(--accent-text); }
-.replay-dock .dock-time {
-  padding: 0 10px; height: 32px; display: inline-flex; align-items: center; border-radius: 8px;
-  color: var(--text-strong); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
+.replay-dock .dp-step-btn { padding: 0 7px; gap: 4px; font-weight: 600; font-size: 11px; }
+.replay-dock .dock-sep { width: 1px; height: 16px; background: var(--border); flex: none; margin: 0 1px; }
+.replay-dock .dock-start { display: flex; align-items: center; gap: 5px; padding: 0 10px 0 8px; font-weight: 600; font-size: 11.5px; color: var(--accent-text); }
+.replay-dock .dock-jump-wrap { position: relative; display: inline-flex; align-items: center; }
+.replay-dock .dp-jump-btn { padding: 0 7px; gap: 4px; font-weight: 600; font-size: 11px; }
+.replay-dock .dp-jump-btn.on { color: var(--text-strong); background: var(--accent-soft); }
+.replay-dock .dock-jump-pop {
+  position: absolute; bottom: calc(100% + 8px); right: 0; z-index: 12;
+  min-width: 224px; padding: 8px; display: flex; flex-direction: column; gap: 5px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow);
 }
+.replay-dock .dock-jump-pop.below { bottom: auto; top: calc(100% + 8px); }
+.replay-dock .dock-jump-item {
+  width: 100%; min-height: 36px; padding: 6px 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  border-radius: 8px; color: var(--text); font-size: 12.5px; font-weight: 600; text-align: left; cursor: pointer;
+}
+.replay-dock .dock-jump-item:hover { color: var(--text-strong); background: var(--panel-2); }
+.replay-dock .dj-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.replay-dock .dj-hint, .replay-dock .dj-time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.replay-dock .dj-custom-row { display: flex; align-items: center; gap: 4px; }
+.replay-dock .dj-custom-btn { flex: 1; min-width: 0; }
+.replay-dock .dj-gear {
+  width: 34px; height: 36px; flex: none; display: grid; place-items: center;
+  border-radius: 8px; color: var(--muted); cursor: pointer;
+}
+.replay-dock .dj-gear:hover { color: var(--text-strong); background: var(--panel-2); }
+.replay-dock .dj-head {
+  display: flex; align-items: center; gap: 6px; padding-bottom: 4px;
+  border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 700; color: var(--text-strong);
+}
+.replay-dock .dj-back { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); cursor: pointer; }
+.replay-dock .dj-back:hover { color: var(--text-strong); background: var(--panel-2); }
+.replay-dock .dj-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); }
+.replay-dock .dj-field input {
+  height: 32px; padding: 0 8px; background: var(--bg); color: var(--text-strong);
+  border: 1px solid var(--panel-2); border-radius: 7px; font: inherit; font-size: 12.5px;
+}
+.replay-dock .dj-time-row { display: flex; align-items: center; gap: 5px; }
+.replay-dock .dj-time-row input { width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
+.replay-dock .dj-colon { color: var(--muted); font-weight: 700; }
+.replay-dock .dj-ampm { display: inline-flex; border: 1px solid var(--panel-2); border-radius: 7px; overflow: hidden; margin-left: auto; }
+.replay-dock .dj-ampm button { padding: 0 9px; height: 30px; font-size: 11.5px; font-weight: 700; color: var(--muted); cursor: pointer; }
+.replay-dock .dj-ampm button.on { background: var(--accent); color: var(--on-accent); }
+.replay-dock .dj-save {
+  height: 32px; border-radius: 8px; background: var(--accent); color: var(--on-accent);
+  font-size: 12.5px; font-weight: 700; cursor: pointer; margin-top: 2px;
+}
+.replay-dock .dj-save:hover { background: var(--accent-hover); }
 .replay-dock select {
-  height: 38px; padding: 0 10px; background: transparent; color: var(--text); border: 0;
-  border-radius: 10px; font: inherit; font-weight: 600; font-size: 12.5px; cursor: pointer;
+  height: 26px; padding: 0 6px; background: transparent; color: var(--text); border: 0;
+  border-radius: 8px; font: inherit; font-weight: 600; font-size: 11px; cursor: pointer;
 }
 .replay-dock select:hover { background: var(--panel-2); }
 .replay-dock select option { background: var(--panel); }
