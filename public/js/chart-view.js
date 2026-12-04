@@ -6,7 +6,7 @@ import * as LWC from '../vendor/lightweight-charts.mjs';
 import { createFeed, tfById, parseSymbol, displayTicker, isCryptoSymbol, sourceName } from './datafeed.js';
 import { tfIdOf } from './timeframes.js';
 import { INDICATORS, PALETTE, UP, DOWN, defaultParams, indicatorLabel, optionLabel, heikinAshi, heikinAshiAt } from './indicators.js';
-import { DrawingLayer, DRAW_COLORS, SYMBOL_SIZE, TOOLS, isSymbol } from './drawings.js';
+import { DrawingLayer, DRAW_COLORS, SIZE_TOOLS, SYMBOL_SIZE, TEXT_EDIT_TOOLS, TOOLS, isSymbol } from './drawings.js';
 import { ShiftDragMeasure } from './shift-measure.js';
 import { PriceAxisActions } from './price-axis-actions.js';
 import { alertLineStyle, alertAtCoordinate, ALERT_LINE_ID_PREFIX } from './alert-line-style.js';
@@ -1011,12 +1011,23 @@ export class ChartView {
     });
     bar.querySelector('.db-text').addEventListener('input', (e) => this.drawings.updateSelected({ text: e.target.value }));
     bar.querySelector('.db-text').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
-    bar.querySelector('.db-size input').addEventListener('input', (e) => {
-      this.drawings.updateSelected({ size: Number(e.target.value) });
+    const sizeEl = bar.querySelector('.db-size input');
+    const commitSize = (v) => {
+      if (v !== '' && Number.isFinite(Number(v))) this.drawings.updateSelected({ size: Number(v) });
+    };
+    sizeEl.addEventListener('input', (e) => commitSize(e.target.value));
+    sizeEl.addEventListener('change', (e) => commitSize(e.target.value));
+    const widthEl = bar.querySelector('.db-width input');
+    const commitWidth = (v) => {
+      if (v !== '' && Number.isFinite(Number(v))) this.drawings.updateSelected({ width: clampWidth(v) });
+    };
+    widthEl.addEventListener('input', (e) => commitWidth(e.target.value));
+    widthEl.addEventListener('change', (e) => {
+      commitWidth(e.target.value);
+      const d = this.drawings.selected;
+      if (d) widthEl.value = strokeOf(d).width;
     });
-    bar.querySelector('.db-width input').addEventListener('input', (e) => {
-      if (e.target.value !== '' && Number.isFinite(Number(e.target.value))) this.drawings.updateSelected({ width: clampWidth(e.target.value) });
-    });
+    widthEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
     bar.addEventListener('keydown', (e) => e.stopPropagation());
   }
 
@@ -1066,14 +1077,19 @@ export class ChartView {
     bar.querySelectorAll('[data-color]').forEach((b) => b.classList.toggle('on', b.dataset.color === d.color));
     const text = bar.querySelector('.db-text');
     const symbol = isSymbol(d.type);
-    text.hidden = d.type !== 'text' && !symbol;
-    if ((d.type === 'text' || symbol) && document.activeElement !== text) text.value = d.text || '';
+    const hasSize = SIZE_TOOLS.has(d.type);
+    const hasText = TEXT_EDIT_TOOLS.has(d.type);
+    text.hidden = !hasText;
+    if (hasText && document.activeElement !== text) text.value = d.text || '';
     const size = bar.querySelector('.db-size');
-    size.hidden = !symbol;
-    if (symbol) {
+    size.hidden = !hasSize;
+    if (hasSize) {
+      const defSize = d.type === 'text' ? 14 : (symbol ? SYMBOL_SIZE.default : 13);
+      const curSize = d.size ?? defSize;
       const range = size.querySelector('input');
-      if (document.activeElement !== range) range.value = d.size ?? SYMBOL_SIZE.default;
-      size.querySelector('output').textContent = `${d.size ?? SYMBOL_SIZE.default}px`;
+      if (document.activeElement !== range) range.value = curSize;
+      size.querySelector('output').textContent = `${curSize}px`;
+      size.title = symbol ? t('chart.symbolSize') : 'Size (px)';
     }
     if (symbol && this.drawings.focusText) { // just placed: type its label straight away
       this.drawings.focusText = false;

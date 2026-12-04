@@ -142,6 +142,24 @@ export const TOOLS = {
 /** Arrow symbols with an optional label; `size` is the label's font size in px and scales the arrow. */
 export const SYMBOL_SIZE = { min: 8, max: 64, default: 14 };
 export const isSymbol = (type) => !!TOOLS[type]?.symbol;
+export const SIZE_TOOLS = new Set([
+  'arrowUp', 'arrowDown', 'text',
+  'note', 'anchoredText', 'anchoredNote', 'label', 'priceLabel',
+  'callout', 'comment', 'stickyNote', 'emojiMarker',
+]);
+export const TEXT_EDIT_TOOLS = SIZE_TOOLS;
+const EXTRA_TEXT_TOOLS = new Set([
+  'note', 'anchoredText', 'anchoredNote', 'label', 'priceLabel',
+  'callout', 'comment', 'stickyNote', 'emojiMarker',
+]);
+const ZONE_TOOLS = new Set(['srZone', 'sdZone', 'orderBlock', 'fvgZone', 'liquidityZone']);
+const BOX_TOOLS = new Set([
+  'rect', 'measure', 'priceRange', 'datePriceRange',
+  'gannBox', 'gannSquare', 'gannSquareFixed', 'gannSquare9', 'gannWheel',
+  'forecast', 'forecastRange', 'barsPattern', 'ghostFeed', 'riskReward',
+  'frvp', 'fvpr', 'anchoredVp',
+  'srZone', 'sdZone', 'orderBlock', 'fvgZone', 'liquidityZone',
+]);
 
 /**
  * Anchored VWAP: from the bar at index `from` on, the running average of each bar's typical price
@@ -172,8 +190,8 @@ const LINE_TOOLS = new Set(['trend', 'ray', 'extended', 'arrow', 'channel']);
 
 export const DRAW_COLORS = ['#4FA3F7', '#00BCD4', '#34B886', '#FFEB3B', '#FF9800', '#EC5246', '#E040FB', '#D9D5CD'];
 
-const HIT_PX = 6;
-const HANDLE_PX = 8;
+const HIT_PX = 8;
+const HANDLE_PX = 12;
 
 function rgba(hex, a) {
   if (!hex?.startsWith('#')) return hex;
@@ -317,6 +335,7 @@ export class DrawingLayer {
     this.key = symbolKey;
     this.tfSec = tfSec;
     this.items = store.load(symbolKey).filter((d) => TOOLS[d.type]);
+    for (const d of this.items) this._normalizePosition(d, { healSwapped: true });
     this.pending = null;
     // Back on a symbol: its history still applies unless its drawings changed meanwhile (another chart).
     const h = this._history(), now = snapshot(this.items);
@@ -370,12 +389,15 @@ export class DrawingLayer {
   updateSelected(patch) {
     const d = this.selected;
     if (!d) return;
-    if ('size' in patch && isSymbol(d.type)) {
+    if ('size' in patch && SIZE_TOOLS.has(d.type)) {
       patch = { ...patch, size: clampSize(patch.size) };
-      this.symbolSize = patch.size;
-      sizeStore.save(patch.size);
+      if (isSymbol(d.type)) {
+        this.symbolSize = patch.size;
+        sizeStore.save(patch.size);
+      }
     }
     Object.assign(d, patch);
+    this._normalizePosition(d);
     this._changed(true, `${d.id}:${Object.keys(patch).sort()}`);
     this.onSelect?.(d);
   }
@@ -521,6 +543,7 @@ export class DrawingLayer {
     const h = this._history(), stored = snapshot(store.load(this.key).filter((d) => TOOLS[d.type]));
     if (h.last === stored) return false;
     this.items = JSON.parse(stored); // a drawing being placed here (pending) isn't in items: it stays
+    for (const d of this.items) this._normalizePosition(d, { healSwapped: true });
     Object.assign(h, { undo: [], redo: [], last: stored, mark: null });
     const keep = this.items.some((d) => d.id === this.selectedId) ? this.selectedId : null;
     this.selectedId = undefined;
@@ -538,6 +561,7 @@ export class DrawingLayer {
     h.last = h[from].pop();
     h.mark = null;
     this.items = JSON.parse(h.last).filter((d) => TOOLS[d.type]);
+    for (const d of this.items) this._normalizePosition(d, { healSwapped: true });
     store.save(this.key, h.last);
     // Keep the selection if that drawing is still there, and refresh its toolbar (its look may be back to before).
     const keep = this.items.some((d) => d.id === this.selectedId) ? this.selectedId : null;
@@ -596,21 +620,87 @@ export class DrawingLayer {
    * (or no height): only its labels showing, and nothing to grab. Give it a ready-made size instead:
    * about a sixth of the visible bars wide, the target a little above (long) or below (short) the entry.
    */
+  _posMinGap(entryPrice, yEntry = null) {
+    if (this.series && yEntry != null) {
+      const pOff = this.series.coordinateToPrice(yEntry - 4);
+      if (pOff != null && Number.isFinite(pOff) && pOff !== entryPrice) {
+        return Math.max(1e-8, Math.abs(pOff - entryPrice));
+      }
+    }
+    return Math.max(1e-8, Math.abs(entryPrice) * 1e-4);
+  }
+
+  _minPosRightTime(leftTime, candidateTime) {
+    if (this.bars.length) {
+      const l1 = this.logicalFromTime(leftTime);
+      const l2 = this.logicalFromTime(candidateTime);
+      return l2 >= l1 + 1 ? candidateTime : this.timeFromLogical(Math.round(l1) + 1);
+    }
+    const step = this.tfSec || 60;
+    return candidateTime > leftTime ? candidateTime : leftTime + step;
+  }
+
+  _maxPosLeftTime(rightTime, candidateTime) {
+    if (this.bars.length) {
+      const l1 = this.logicalFromTime(candidateTime);
+      const l2 = this.logicalFromTime(rightTime);
+      return l1 <= l2 - 1 ? candidateTime : this.timeFromLogical(Math.round(l2) - 1);
+    }
+    const step = this.tfSec || 60;
+    return candidateTime < rightTime ? candidateTime : rightTime - step;
+  }
+
+  _clampPosPrice(type, role, entryPrice, price, minGap) {
+    const above = type === 'long' ? role === 'tp' : role === 'sl';
+    return above ? Math.max(price, entryPrice + minGap) : Math.min(price, entryPrice - minGap);
+  }
+
+  _normalizePosition(d, { healSwapped = false } = {}) {
+    if (!d || (d.type !== 'long' && d.type !== 'short') || !d.p1) return;
+    if (healSwapped && d.p2 && d.p3) {
+      const inverted = d.type === 'long'
+        ? d.p2.price < d.p1.price && d.p3.price > d.p1.price
+        : d.p2.price > d.p1.price && d.p3.price < d.p1.price;
+      if (inverted) [d.p2.price, d.p3.price] = [d.p3.price, d.p2.price];
+    }
+    const gap = this._posMinGap(d.p1.price, this.series ? this._y(d.p1.price) : null);
+    if (d.p2) d.p2 = { ...d.p2, price: this._clampPosPrice(d.type, 'tp', d.p1.price, d.p2.price, gap) };
+    if (d.p3) d.p3 = { time: d.p1.time, price: this._clampPosPrice(d.type, 'sl', d.p1.price, d.p3.price, gap) };
+  }
+
   _sizePosition(item) {
-    if (!this.chart || !this.series) return;
-    const l1 = this.logicalFromTime(item.p1.time), l2 = this.logicalFromTime(item.p2.time);
-    if (Math.abs(l2 - l1) < 1) {
-      const range = this.chart.timeScale().getVisibleLogicalRange?.();
-      const span = range ? range.to - range.from : 60;
-      item.p2.time = this.timeFromLogical(Math.round(l1) + Math.max(5, Math.round(span / 6)));
+    const isLong = item.type === 'long';
+    const gap = this._posMinGap(item.p1.price, this.series ? this._y(item.p1.price) : null);
+    if (this.chart && this.series) {
+      const l1 = this.logicalFromTime(item.p1.time), l2 = this.logicalFromTime(item.p2.time);
+      if (l2 - l1 < 1) {
+        const range = this.chart.timeScale().getVisibleLogicalRange?.();
+        const span = range ? range.to - range.from : 60;
+        item.p2.time = this.timeFromLogical(Math.round(l1) + Math.max(5, Math.round(span / 6)));
+      }
+      const y1 = this._y(item.p1.price), y2 = this._y(item.p2.price);
+      const wrongSide = isLong ? item.p2.price <= item.p1.price : item.p2.price >= item.p1.price;
+      const tooSmall = y1 != null && (y2 == null || (isLong ? y1 - y2 < 6 : y2 - y1 < 6));
+      if (wrongSide || tooSmall) {
+        const h = this.chart.panes?.()[0]?.getHeight?.() || 400;
+        const dy = Math.max(30, h * 0.08) * (isLong ? -1 : 1);
+        const price = y1 != null ? this.series.coordinateToPrice(y1 + dy) : null;
+        if (price != null && (isLong ? price > item.p1.price : price < item.p1.price)) {
+          item.p2.price = price;
+        } else {
+          const step = Math.max(gap * 10, Math.abs(item.p1.price) * 0.005);
+          item.p2.price = item.p1.price + (isLong ? step : -step);
+        }
+      }
+    } else {
+      item.p2.time = this._minPosRightTime(item.p1.time, item.p2.time);
+      const wrongSide = isLong ? item.p2.price <= item.p1.price : item.p2.price >= item.p1.price;
+      if (wrongSide) {
+        const step = Math.max(gap * 10, Math.abs(item.p1.price) * 0.005);
+        item.p2.price = item.p1.price + (isLong ? step : -step);
+      }
     }
-    const y1 = this._y(item.p1.price), y2 = this._y(item.p2.price);
-    if (y1 != null && (y2 == null || Math.abs(y2 - y1) < 6)) {
-      const h = this.chart.panes?.()[0]?.getHeight?.() || 400;
-      const dy = Math.max(30, h * 0.08) * (item.type === 'long' ? -1 : 1);
-      const price = this.series.coordinateToPrice(y1 + dy);
-      if (price != null) item.p2.price = price;
-    }
+    item.p2.price = this._clampPosPrice(item.type, 'tp', item.p1.price, item.p2.price, gap);
   }
 
   // --- time <-> logical index (works between bars and beyond the last bar) ---
@@ -772,7 +862,10 @@ export class DrawingLayer {
     if (item.type === 'long' || item.type === 'short') {
       this._sizePosition(item);
       // Stop starts at the same distance on the other side (1:1 risk/reward); drag it to adjust.
-      item.p3 = { time: item.p1.time, price: item.p1.price - (item.p2.price - item.p1.price) };
+      const gap = this._posMinGap(item.p1.price, this._y(item.p1.price));
+      let slPrice = item.p1.price - (item.p2.price - item.p1.price);
+      if (item.p1.price > 0 && slPrice <= 0) slPrice = Math.max(item.p1.price * 0.01, gap);
+      item.p3 = { time: item.p1.time, price: this._clampPosPrice(item.type, 'sl', item.p1.price, slPrice, gap) };
     }
     this.items.push(item);
     this.pending = null;
@@ -797,7 +890,14 @@ export class DrawingLayer {
     if (this.pending) {
       const spec = TOOLS[this.pending.type];
       if (spec?.points === 3 && this.pending.step === 2) this.pending.p3 = p;
-      else end = this.pending.p2 = this._flat(this.pending.type, this.pending.p1, p, shift);
+      else {
+        if (this.pending.type === 'long' || this.pending.type === 'short') {
+          const gap = this._posMinGap(this.pending.p1.price, this._y(this.pending.p1.price));
+          p.price = this._clampPosPrice(this.pending.type, 'tp', this.pending.p1.price, p.price, gap);
+          p.time = this._minPosRightTime(this.pending.p1.time, p.time);
+        }
+        end = this.pending.p2 = this._flat(this.pending.type, this.pending.p1, p, shift);
+      }
     }
     this._setHint(pt.snapped && end.price === pt.price ? { time: end.time, price: end.price } : null);
     this._request?.();
@@ -816,10 +916,15 @@ export class DrawingLayer {
         break;
       }
       case 'vline': pts.push(['p1', x1, 40]); break;
-      case 'long': case 'short':
-        pts.push(['p1', x1, y1], ['p2', this._x(d.p2.time), this._y(d.p2.price)]);
-        if (d.p3) pts.push(['p3', x1, this._y(d.p3.price)]); // not while it's being placed
+      case 'long': case 'short': {
+        const x2 = this._x(d.p2.time), y2 = this._y(d.p2.price);
+        pts.push(['p1', x1, y1], ['p2', x2, y2]);
+        if (d.p3) {
+          const y3 = this._y(d.p3.price);
+          pts.push(['p3', x1, y3], ['p23', x2, y3]); // both SL corners stay aligned
+        }
         break;
+      }
       case 'channel': {
         const off = d.p3.price - this._linePriceAt(d.p1, d.p2, d.p3.time);
         pts.push(['p1', x1, y1], ['p2', this._x(d.p2.time), this._y(d.p2.price)],
@@ -827,9 +932,14 @@ export class DrawingLayer {
         break;
       }
       default: {
-        pts.push(['p1', x1, y1]);
-        if (d.p2) pts.push(['p2', this._x(d.p2.time), this._y(d.p2.price)]);
-        if (d.p3) pts.push(['p3', this._x(d.p3.time), this._y(d.p3.price)]);
+        if (BOX_TOOLS.has(d.type) && d.p2) {
+          const x2 = this._x(d.p2.time), y2 = this._y(d.p2.price);
+          pts.push(['p1', x1, y1], ['p12', x2, y1], ['p2', x2, y2], ['p21', x1, y2]);
+        } else {
+          pts.push(['p1', x1, y1]);
+          if (d.p2) pts.push(['p2', this._x(d.p2.time), this._y(d.p2.price)]);
+          if (d.p3) pts.push(['p3', this._x(d.p3.time), this._y(d.p3.price)]);
+        }
         break;
       }
     }
@@ -839,8 +949,8 @@ export class DrawingLayer {
   /** Starts dragging when (x, y) is on the selected drawing's handle or on any drawing (a locked one is only selected). */
   beginDrag(x, y, isTouch = false) {
     if (this.measuring || (this.tool !== 'cursor' && this.tool !== 'pointer' && this.tool !== 'dot') || !this.series) return false;
-    const handleR = isTouch ? 24 : HANDLE_PX;
-    const hitR = isTouch ? 18 : HIT_PX;
+    const handleR = isTouch ? 28 : HANDLE_PX;
+    const hitR = isTouch ? 20 : HIT_PX;
     const sel = this.selected;
     if (sel && !sel.locked) {
       const h = this._handles(sel).find(([, hx, hy]) => Math.hypot(hx - x, hy - y) <= handleR);
@@ -882,6 +992,7 @@ export class DrawingLayer {
     const pt = this._point(x, y, false, d.handle !== 'body');
     if (!pt) return;
     const { item, orig } = d;
+    const isPos = item.type === 'long' || item.type === 'short';
     if (d.handle === 'body') {
       const dl = pt.logical - d.start.logical;
       const dp = pt.price - d.start.price;
@@ -889,8 +1000,42 @@ export class DrawingLayer {
         if (!orig[k]) continue;
         item[k] = { time: this.timeFromLogical(this.logicalFromTime(orig[k].time) + dl), price: orig[k].price + dp };
       }
-    } else if (d.handle === 'p3' && (item.type === 'long' || item.type === 'short')) {
-      item.p3 = { time: item.p1.time, price: pt.price };
+    } else if (isPos) {
+      const gap = this._posMinGap(item.p1.price, this._y(item.p1.price));
+      const pTime = this.timeFromLogical(pt.snapped ? Math.round(pt.logical) : pt.logical);
+      if (d.handle === 'p2') {
+        const price = this._clampPosPrice(item.type, 'tp', item.p1.price, pt.price, gap);
+        item.p2 = { time: this._minPosRightTime(item.p1.time, pTime), price };
+        this._setHint(pt.snapped && price === pt.price ? item.p2 : null);
+      } else if (d.handle === 'p3') {
+        const price = this._clampPosPrice(item.type, 'sl', item.p1.price, pt.price, gap);
+        item.p3 = { time: item.p1.time, price };
+        this._setHint(pt.snapped && price === pt.price ? item.p3 : null);
+      } else if (d.handle === 'p23') {
+        const price = this._clampPosPrice(item.type, 'sl', item.p1.price, pt.price, gap);
+        item.p2 = { ...item.p2, time: this._minPosRightTime(item.p1.time, pTime) };
+        item.p3 = { time: item.p1.time, price };
+        this._setHint(pt.snapped && price === pt.price ? { time: item.p2.time, price } : null);
+      } else if (d.handle === 'p1') {
+        const sl = item.p3?.price ?? (item.p1.price - (item.p2.price - item.p1.price));
+        const lo = item.type === 'long' ? sl + gap : item.p2.price + gap;
+        const hi = item.type === 'long' ? item.p2.price - gap : sl - gap;
+        const price = lo <= hi ? Math.max(lo, Math.min(hi, pt.price)) : (lo + hi) / 2;
+        const time = this._maxPosLeftTime(item.p2.time, pTime);
+        item.p1 = { time, price };
+        if (item.p3) item.p3 = { ...item.p3, time };
+        this._setHint(pt.snapped && price === pt.price ? item.p1 : null);
+      }
+    } else if (d.handle === 'p12') {
+      const time = this.timeFromLogical(pt.snapped ? Math.round(pt.logical) : pt.logical);
+      item.p2 = { ...item.p2, time };
+      item.p1 = { ...item.p1, price: pt.price };
+      this._setHint(pt.snapped ? { time, price: pt.price } : null);
+    } else if (d.handle === 'p21') {
+      const time = this.timeFromLogical(pt.snapped ? Math.round(pt.logical) : pt.logical);
+      item.p1 = { ...item.p1, time };
+      item.p2 = { ...item.p2, price: pt.price };
+      this._setHint(pt.snapped ? { time, price: pt.price } : null);
     } else {
       const p = { time: this.timeFromLogical(pt.snapped ? Math.round(pt.logical) : pt.logical), price: pt.price };
       // Shift: keep the dragged end level with the other end (a 0° line).
@@ -929,7 +1074,7 @@ export class DrawingLayer {
     const x1 = this._x(d.p1.time), y1 = this._y(d.p1.price);
     const x2 = this._x(d.p2.time), y2 = this._y(d.p2.price);
     if (y1 == null) return null;
-    const inBox = (ax, ay, bx, by) => x >= Math.min(ax, bx) - boxMargin && x <= Math.max(ax, bx) + boxMargin && y >= Math.min(ay, by) - boxMargin && y <= Math.max(ay, by) + boxMargin;
+    const inBox = (ax, ay, bx, by, pad = boxMargin) => x >= Math.min(ax, bx) - pad && x <= Math.max(ax, bx) + pad && y >= Math.min(ay, by) - pad && y <= Math.max(ay, by) + pad;
     switch (d.type) {
       case 'hline': return Math.abs(y - y1);
       case 'hray': return x1 != null && x >= x1 - HIT_PX ? Math.abs(y - y1) : null;
@@ -941,11 +1086,16 @@ export class DrawingLayer {
         return vy == null ? null : Math.abs(y - vy);
       }
       case 'vline': return x1 == null ? null : Math.abs(x - x1);
-      case 'text': return x1 != null && x >= x1 - 4 && x <= x1 + (d._w || 40) + 4 && y >= y1 - 16 && y <= y1 + 4 ? 0 : null;
+      case 'text': {
+        if (x1 == null) return null;
+        const s = clampSize(d.size ?? 14);
+        return x >= x1 - HIT_PX && x <= x1 + (d._w || 40) + HIT_PX && y >= y1 - s * 1.25 - 4 && y <= y1 + HIT_PX ? 0 : null;
+      }
       case 'arrowUp': case 'arrowDown': {
         if (x1 == null) return null;
+        if (Math.hypot(x - x1, y - y1) <= HIT_PX) return 0;
         const b = this._symbolBox(d, x1, y1);
-        return x >= b.left - 3 && x <= b.right + 3 && y >= b.top - 3 && y <= b.bottom + 3 ? 0 : null;
+        return x >= b.left - HIT_PX && x <= b.right + HIT_PX && y >= b.top - HIT_PX && y <= b.bottom + HIT_PX ? 0 : null;
       }
       case 'trend': case 'arrow':
         return x1 == null || x2 == null || y2 == null ? null : distToSegment(x, y, x1, y1, x2, y2);
@@ -954,8 +1104,30 @@ export class DrawingLayer {
         const [a, b, c, e] = extend(x1, y1, x2, y2, d.type === 'extended');
         return distToSegment(x, y, a, b, c, e);
       }
+      case 'circle': {
+        if (x1 == null || x2 == null || y2 == null) return null;
+        const r = Math.hypot(x2 - x1, y2 - y1);
+        return Math.hypot(x - x1, y - y1) <= r + HIT_PX + boxMargin ? 0 : null;
+      }
+      case 'ellipse': {
+        if (x1 == null || x2 == null || y2 == null) return null;
+        const rx = (Math.abs(x2 - x1) || 10) + HIT_PX + boxMargin;
+        const ry = (Math.abs(y2 - y1) || 10) + HIT_PX + boxMargin;
+        return (((x - x1) / rx) ** 2 + ((y - y1) / ry) ** 2) <= 1 ? 0 : null;
+      }
+      case 'triangle': {
+        if (x1 == null || x2 == null || y2 == null) return null;
+        const tx = d.p3 ? this._x(d.p3.time) : (x1 + x2) / 2;
+        const ty = d.p3 ? this._y(d.p3.price) : Math.min(y1, y2) - 40;
+        if (tx == null || ty == null) return null;
+        const edge = Math.min(distToSegment(x, y, x1, y1, x2, y2), distToSegment(x, y, x2, y2, tx, ty), distToSegment(x, y, tx, ty, x1, y1));
+        const s1 = (x - x2) * (y1 - y2) - (x1 - x2) * (y - y2);
+        const s2 = (x - tx) * (y2 - ty) - (x2 - tx) * (y - ty);
+        const s3 = (x - x1) * (ty - y1) - (tx - x1) * (y - y1);
+        return !((s1 < 0 || s2 < 0 || s3 < 0) && (s1 > 0 || s2 > 0 || s3 > 0)) ? 0 : edge;
+      }
       case 'rect': case 'measure':
-        return x1 == null || x2 == null || y2 == null ? null : inBox(x1, y1, x2, y2) ? 0 : null;
+        return x1 == null || x2 == null || y2 == null ? null : inBox(x1, y1, x2, y2, Math.max(HIT_PX, boxMargin)) ? 0 : null;
       case 'long': case 'short': {
         // A few pixels of margin, so even a very thin position can be picked up.
         const y3 = this._y(d.p3.price);
@@ -983,11 +1155,20 @@ export class DrawingLayer {
       }
       default: {
         if (x1 == null) return null;
+        if (EXTRA_TEXT_TOOLS.has(d.type)) {
+          const w = d._w || 70, h = d._h || (clampSize(d.size ?? 13) + 10);
+          return x >= x1 - HIT_PX && x <= x1 + w + HIT_PX && y >= y1 - h - HIT_PX && y <= y1 + HIT_PX ? 0 : null;
+        }
+        if (ZONE_TOOLS.has(d.type)) {
+          if (x2 == null || y2 == null) return null;
+          return x >= Math.min(x1, x2) - HIT_PX - boxMargin && y >= Math.min(y1, y2) - HIT_PX - boxMargin && y <= Math.max(y1, y2) + HIT_PX + boxMargin ? 0 : null;
+        }
+        if (BOX_TOOLS.has(d.type) && x2 != null && y2 != null) {
+          return inBox(x1, y1, x2, y2, Math.max(HIT_PX, boxMargin)) ? 0 : null;
+        }
         if (x2 == null || y2 == null) return Math.hypot(x - x1, y - y1);
         const seg = distToSegment(x, y, x1, y1, x2, y2);
-        const inBox = x >= Math.min(x1, x2) - HIT_PX && x <= Math.max(x1, x2) + HIT_PX
-          && y >= Math.min(y1, y2) - HIT_PX && y <= Math.max(y1, y2) + HIT_PX;
-        return inBox ? Math.min(seg, 4) : seg;
+        return inBox(x1, y1, x2, y2, Math.max(HIT_PX, boxMargin)) ? Math.min(seg, 4) : seg;
       }
     }
   }
@@ -1148,7 +1329,8 @@ export class DrawingLayer {
       case 'vline': if (x1 != null) line(x1, 0, x1, size.height); break;
       case 'text': {
         if (x1 == null) break;
-        ctx.font = '600 14px -apple-system, "Segoe UI", Roboto, sans-serif';
+        const s = clampSize(d.size ?? 14);
+        ctx.font = `600 ${s}px -apple-system, "Segoe UI", Roboto, sans-serif`;
         ctx.textBaseline = 'alphabetic';
         ctx.shadowColor = this.theme.bg;
         ctx.shadowBlur = 4;
@@ -1191,7 +1373,6 @@ export class DrawingLayer {
       case 'rect':
         ctx.fillStyle = rgba(d.color, 0.15);
         ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
-        ctx.lineWidth = 1;
         ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
         break;
       case 'channel': {

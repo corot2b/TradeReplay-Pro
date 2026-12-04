@@ -315,7 +315,10 @@ function saveWorkspace() {
   saveTimer = setTimeout(flushWorkspace, 150);
 }
 registerFlushHook(flushWorkspace);
-registerFlushHook(() => { for (const v of views) if (v.drawings?.drag) v.drawings.endDrag(); });
+registerFlushHook((meta) => {
+  if (!meta?.quit) return;
+  for (const v of views) if (v.drawings?.drag) v.drawings.endDrag();
+});
 
 /** Save right away (used before swapping workspaces; a pending timer would write to the new one). */
 function persistWorkspace(mode = chartMode) {

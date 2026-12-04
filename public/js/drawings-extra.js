@@ -2,8 +2,11 @@
 // Text/Notes, Gann, Patterns, Elliott Wave, and Advanced Chart Annotations.
 // All tools use real chart time/price coordinates via xOf/yOf.
 
+import { strokeOf } from './stroke.js';
+
 export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) {
   const c = d.color || '#4FA3F7';
+  const stroke = strokeOf(d);
   const x1 = d.p1 ? xOf(d.p1.time) : null;
   const y1 = d.p1 ? yOf(d.p1.price) : null;
   const x2 = d.p2 ? xOf(d.p2.time) : null;
@@ -21,7 +24,8 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
   ctx.save();
   ctx.strokeStyle = c;
   ctx.fillStyle = c;
-  ctx.lineWidth = d.width || 2;
+  ctx.lineWidth = stroke.width;
+  ctx.setLineDash(stroke.dash);
 
   switch (d.type) {
     // --- Lines & Channels ---
@@ -30,7 +34,7 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       line(x1, y1, x2, y2);
       ctx.setLineDash([3, 3]);
       line(x1, y1, x2, y1);
-      ctx.setLineDash([]);
+      ctx.setLineDash(stroke.dash);
       const angle = (-Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI).toFixed(1);
       ctx.font = '11px system-ui, sans-serif';
       ctx.fillText(`${angle}°`, x1 + 8, y1 - 6);
@@ -89,7 +93,7 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       line(rx1, ry1d, rx2, ry2d);
       ctx.setLineDash([4, 4]);
       line(rx1, ry1, rx2, ry2);
-      ctx.setLineDash([]);
+      ctx.setLineDash(stroke.dash);
       break;
     }
     case 'flatChannel': {
@@ -133,7 +137,7 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       line(x3, y3, x3 + dx * scale, y3 + dy * scale);
       ctx.setLineDash([3, 3]);
       line(x2, y2, x3, y3);
-      ctx.setLineDash([]);
+      ctx.setLineDash(stroke.dash);
       break;
     }
 
@@ -265,7 +269,7 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       if (pts.length < 2) break;
       if (d.type === 'highlighter') {
         ctx.strokeStyle = rgba(c, 0.35);
-        ctx.lineWidth = (d.width || 2) * 5;
+        ctx.lineWidth = stroke.width * 5;
         ctx.lineCap = 'round';
       }
       ctx.beginPath();
@@ -346,11 +350,16 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
     case 'anchoredText':
     case 'emojiMarker': {
       if (x1 == null || y1 == null) break;
+      const s = Math.max(8, Math.min(64, Math.round(Number(d.size) || 13)));
       const txt = d.text || (d.type === 'priceLabel' ? fixed(d.p1.price) : d.type === 'emojiMarker' ? '★' : d.type.toUpperCase());
-      ctx.font = `${d.size || 13}px system-ui, sans-serif`;
+      ctx.font = `${s}px system-ui, sans-serif`;
       const tw = ctx.measureText(txt).width + 14;
-      const th = (d.size || 13) + 10;
+      const th = s + 10;
+      d._w = tw;
+      d._h = th;
       if (d.type !== 'anchoredText' && d.type !== 'emojiMarker') {
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1;
         ctx.fillStyle = rgba(d.type === 'stickyNote' ? '#FFEB3B' : (theme.bg || '#1e222d'), 0.9);
         ctx.fillRect(x1, y1 - th, tw, th);
         ctx.strokeRect(x1, y1 - th, tw, th);

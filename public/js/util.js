@@ -8,9 +8,9 @@ export function registerFlushHook(fn) {
   return () => flushHooks.delete(fn);
 }
 
-export function runFlushHooks() {
+export function runFlushHooks(meta = {}) {
   if (globalThis.__trLoggingOut) return;
-  for (const fn of flushHooks) { try { fn(); } catch {} }
+  for (const fn of flushHooks) { try { fn(meta); } catch {} }
 }
 
 export function notifySync(fullKey, value) {

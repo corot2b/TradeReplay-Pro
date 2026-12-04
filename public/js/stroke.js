@@ -4,11 +4,25 @@
 export const STROKE_STYLES = ['solid', 'dashed', 'dotted'];
 export const STROKE_WIDTH = { min: 1, max: 20, default: 2 };
 
-/** Drawings whose line can be restyled: the line tools and the level lines. */
-export const STROKE_TOOLS = new Set(['trend', 'ray', 'extended', 'arrow', 'channel', 'hline', 'hray', 'vline', 'avwap']);
+/** Drawings whose line or border can be styled and resized in thickness. */
+export const STROKE_TOOLS = new Set([
+  'trend', 'ray', 'extended', 'arrow', 'channel', 'hline', 'hray', 'vline', 'avwap',
+  'trendAngle', 'infoLine', 'regressionTrend', 'flatChannel', 'disjointChannel',
+  'pitchfork', 'schiffPitchfork', 'modSchiffPitchfork', 'insidePitchfork',
+  'fibExtension', 'fibTrendExt', 'fibProjection', 'fibChannel', 'fibTimeZone', 'fibFan',
+  'fibArc', 'fibCircle', 'fibSpiral', 'fibWedge', 'fibExpansion',
+  'rect', 'rotatedRect', 'circle', 'ellipse', 'triangle', 'polyline', 'polygon', 'curve', 'arc',
+  'path', 'brush', 'highlighter', 'arrowMarker', 'priceRange', 'dateRange', 'datePriceRange',
+  'gannBox', 'gannFan', 'gannSquare', 'gannSquareFixed', 'gannSquare9', 'gannWheel',
+  'xabcd', 'abcd', 'headShoulders', 'elliottImpulse', 'elliottCorrection', 'elliottTriangle',
+  'elliottDouble', 'elliottTriple', 'cyclicLines', 'timeCycles',
+  'riskReward', 'barsPattern', 'ghostFeed', 'forecast', 'forecastRange', 'priceMeasure', 'timeMeasure',
+  'vwap', 'sessionHL', 'prevDayHL', 'prevWeekHL', 'prevMonthHL', 'ohlcLevels',
+  'srZone', 'sdZone', 'orderBlock', 'fvgZone', 'liquidityZone',
+]);
 
-/** Thickness a tool draws with until the user picks one (a vertical line has always been thinner). */
-const DEFAULT_WIDTH = { vline: 1.5 };
+/** Thickness a tool draws with until the user picks one. */
+const DEFAULT_WIDTH = { vline: 1.5, rect: 1 };
 
 /** A thickness the canvas can draw: a whole number of pixels from 1 to 20. */
 export const clampWidth = (v) => {

@@ -164,13 +164,13 @@ export function queueKeyChange(fullKey, value) {
   syncTimer = setTimeout(() => { flushBackendSync(); }, delay);
 }
 
-export async function flushBackendSync({ beacon = false } = {}) {
+export async function flushBackendSync({ beacon = false, quit = beacon } = {}) {
   clearTimeout(syncTimer);
   syncTimer = null;
   if (!serverEnabled || !currentUser) return true;
 
-  // Flush all client-side debounced writers (workspace, paper trading, active drags, dashboard).
-  runFlushHooks();
+  // Flush all client-side debounced writers (and active drags when quitting/hiding).
+  runFlushHooks({ quit });
 
   const payload = buildPendingPayload();
   if (!payload) return true;
@@ -344,7 +344,7 @@ export const getCurrentUser = () => currentUser;
 export const isBackendActive = () => serverEnabled && !!currentUser;
 
 export async function logoutAccount() {
-  await flushBackendSync({ beacon: false });
+  await flushBackendSync({ beacon: false, quit: true });
   globalThis.__trLoggingOut = true;
   clearTimeout(syncTimer);
   clearPendingState();
