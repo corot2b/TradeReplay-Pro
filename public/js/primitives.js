@@ -202,3 +202,213 @@ export class Countdown {
     return c == null ? -100 : c + 17;
   }
 }
+
+const SESSION_TZ_MINUTES = {
+  UTC: 0,
+  'New York (-5)': -300,
+  'New York (-4)': -240,
+  'London (+1)': 60,
+  'IST (+5:30)': 330,
+  'Tokyo (+9)': 540,
+  'Sydney (+10)': 600,
+};
+
+export function parseSessionHours(str) {
+  const m = /^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$/.exec(String(str || ''));
+  if (!m) return null;
+  const sh = Number(m[1]), sm = Number(m[2]), eh = Number(m[3]), em = Number(m[4]);
+  if (sh > 23 || eh > 24 || sm > 59 || em > 59) return null;
+  return { startMin: sh * 60 + sm, endMin: (eh * 60 + em) % 1440 };
+}
+
+function hexToRgb(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  if (!m) return [245, 158, 11];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+export function computeSessionBoxes(bars, params = {}, tzOffsetSec = 0, tfSec = 900) {
+  if (!Array.isArray(bars) || !bars.length || tfSec >= DAY) return [];
+  const offMin = params.timezone === 'Chart'
+    ? Math.round((tzOffsetSec || 0) / 60)
+    : (SESSION_TZ_MINUTES[params.timezone] ?? 0);
+
+  const defs = [
+    params.asiaOn !== false && { id: 'asia', label: params.asiaLabel || 'Asia', hours: parseSessionHours(params.asiaHours || '00:00-09:00'), color: params.asiaColor || '#22c55e' },
+    params.londonOn !== false && { id: 'london', label: params.londonLabel || 'London', hours: parseSessionHours(params.londonHours || '08:00-17:00'), color: params.londonColor || '#3b82f6' },
+    params.nyOn !== false && { id: 'ny', label: params.nyLabel || 'New York', hours: parseSessionHours(params.nyHours || '13:00-22:00'), color: params.nyColor || '#f59e0b' },
+    params.sydneyOn === true && { id: 'sydney', label: params.sydneyLabel || 'Sydney', hours: parseSessionHours(params.sydneyHours || '21:00-06:00'), color: params.sydneyColor || '#a855f7' },
+  ].filter((d) => d && d.hours);
+
+  const boxes = [];
+  for (const d of defs) {
+    const { startMin, endMin } = d.hours;
+    const wraps = startMin > endMin;
+    let cur = null;
+    for (let i = 0; i < bars.length; i++) {
+      const b = bars[i];
+      const utcSec = Number(b.time) - (tzOffsetSec || 0);
+      const localSec = utcSec + offMin * 60;
+      const dayIdx = Math.floor(localSec / DAY);
+      const minOfDay = Math.floor(((localSec % DAY) + DAY) % DAY / 60);
+      const inside = wraps
+        ? (minOfDay >= startMin || minOfDay < endMin)
+        : (startMin === endMin ? true : (minOfDay >= startMin && minOfDay < endMin));
+      if (!inside) {
+        if (cur) { boxes.push(cur); cur = null; }
+        continue;
+      }
+      const keyDay = wraps && minOfDay < endMin ? dayIdx - 1 : dayIdx;
+      const key = `${d.id}:${keyDay}`;
+      const hi = Number(b.high ?? b.close ?? 0);
+      const lo = Number(b.low ?? b.close ?? 0);
+      if (cur && cur.key === key) {
+        cur.endIdx = i;
+        if (hi > cur.high) cur.high = hi;
+        if (lo < cur.low) cur.low = lo;
+      } else {
+        if (cur) boxes.push(cur);
+        cur = { key, id: d.id, label: d.label, color: d.color, startIdx: i, endIdx: i, high: hi, low: lo };
+      }
+    }
+    if (cur) boxes.push(cur);
+  }
+  return boxes;
+}
+
+/**
+ * Draws customizable Asia / London / New York / Sydney trading session ranges or vertical highlights.
+ * getData() returns { bars, params, tzOffset, tfSec }.
+ */
+export class SessionZones {
+  constructor(getData) {
+    this.getData = getData;
+    this.chart = null;
+    this.series = null;
+    this.hidden = false;
+    this._request = null;
+    this._cacheKey = '';
+    this._boxes = [];
+    this._views = [{ zOrder: () => 'bottom', renderer: () => ({ draw: (t) => this.draw(t) }) }];
+  }
+
+  attached({ chart, series, requestUpdate }) { this.chart = chart; this.series = series; this._request = requestUpdate; }
+  detached() { this.chart = null; this.series = null; this._request = null; }
+  updateAllViews() {}
+  paneViews() { return this._views; }
+  requestUpdate() { this._cacheKey = ''; this._request?.(); }
+  setHidden(on) { this.hidden = !!on; this._request?.(); }
+
+  _getBoxes(data) {
+    const bars = data.bars || [];
+    const last = bars[bars.length - 1];
+    const key = `${bars.length}:${last?.time ?? 0}:${last?.high ?? 0}:${last?.low ?? 0}:${data.tzOffset}:${data.tfSec}:${JSON.stringify(data.params || {})}`;
+    if (key !== this._cacheKey) {
+      this._cacheKey = key;
+      this._boxes = computeSessionBoxes(bars, data.params, data.tzOffset, data.tfSec);
+    }
+    return this._boxes;
+  }
+
+  draw(target) {
+    if (this.hidden || !this.chart || !this.series) return;
+    const data = this.getData?.();
+    if (!data?.bars?.length) return;
+    const boxes = this._getBoxes(data);
+    if (!boxes.length) return;
+
+    const p = data.params || {};
+    const ts = this.chart.timeScale();
+    const range = ts.getVisibleLogicalRange();
+    if (!range) return;
+
+    const fillAlpha = Math.max(0.02, Math.min(0.65, (Number(p.opacity) || 14) / 100));
+    const vertical = p.style === 'Vertical';
+    const showLabels = p.showLabels !== false;
+    const showRange = p.showRange !== false;
+    const showMid = !!p.showMid;
+    const showBorders = p.showBorders !== false;
+    const barSpacing = ts.options()?.barSpacing || 6;
+    const padHalf = barSpacing * 0.44;
+    const visBoxes = boxes.filter((box) => box.endIdx >= range.from - 2 && box.startIdx <= range.to + 2);
+    if (!visBoxes.length) return;
+    const densityFade = visBoxes.length > 60 ? Math.max(0.42, 60 / visBoxes.length) : 1;
+    const effAlpha = Math.max(0.05, fillAlpha * (vertical ? 0.65 : 1) * densityFade);
+    const vLaneY = { asia: 6, london: 24, ny: 42, sydney: 60 };
+
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const paneH = mediaSize.height;
+      for (const box of visBoxes) {
+        const xLeftRaw = ts.logicalToCoordinate(box.startIdx);
+        const xRightRaw = ts.logicalToCoordinate(box.endIdx);
+        if (xLeftRaw == null || xRightRaw == null) continue;
+        const x = xLeftRaw - padHalf;
+        const w = Math.max(2, xRightRaw - xLeftRaw + padHalf * 2);
+
+        const yTop = vertical ? 2 : this.series.priceToCoordinate(box.high);
+        const yBot = vertical ? paneH - 2 : this.series.priceToCoordinate(box.low);
+        if (yTop == null || yBot == null) continue;
+        const top = Math.min(yTop, yBot);
+        const h = Math.max(3, Math.abs(yBot - yTop));
+
+        const [r, g, b] = hexToRgb(box.color);
+        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${effAlpha})`;
+        ctx.fillRect(x, top, w, h);
+
+        if (showBorders && w >= 8) {
+          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${Math.min(0.85, (fillAlpha + 0.42) * densityFade)})`;
+          ctx.lineWidth = 1;
+          if (vertical) {
+            ctx.save();
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            ctx.moveTo(x + 0.5, top);
+            ctx.lineTo(x + 0.5, top + h);
+            ctx.moveTo(x + w - 0.5, top);
+            ctx.lineTo(x + w - 0.5, top + h);
+            ctx.stroke();
+            ctx.restore();
+          } else {
+            ctx.strokeRect(x + 0.5, top + 0.5, Math.max(1, w - 1), Math.max(1, h - 1));
+          }
+        }
+
+        if (showMid && !vertical && h > 16 && w >= 12) {
+          const midY = top + h / 2;
+          ctx.save();
+          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${0.55 * densityFade})`;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x, midY);
+          ctx.lineTo(x + w, midY);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (showLabels && w > 28) {
+          const diff = box.high - box.low;
+          const diffTxt = diff >= 1 ? diff.toFixed(2) : diff.toFixed(4);
+          const tag = showRange && !vertical ? `${box.label} (${diffTxt})` : box.label;
+          ctx.save();
+          ctx.font = '600 10px Inter, system-ui, sans-serif';
+          const tw = ctx.measureText(tag).width;
+          const bw = Math.min(w - 4, tw + 10);
+          if (bw > 22) {
+            const by = Math.max(4, vertical ? (vLaneY[box.id] || 6) : Math.max(4, top - 18));
+            ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.9)`;
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(x + 3, by, bw, 16, 4);
+            else ctx.rect(x + 3, by, bw, 16);
+            ctx.fill();
+            ctx.fillStyle = '#090b0f';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(tag, x + 8, by + 8.5, Math.max(10, bw - 8));
+          }
+          ctx.restore();
+        }
+      }
+    });
+  }
+}

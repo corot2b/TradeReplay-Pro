@@ -14,7 +14,7 @@ import { applyEntryVisibility, isHidden, setHiddenFlag, syncMarkers } from './en
 import { closeFibPanel, fibPanelId, openFibPanel } from './fib-panel.js';
 import { closePointEditor, editablePoints, openPointEditor, pointEditorId, refreshPointEditor } from './point-editor.js';
 import { STROKE_STYLES, STROKE_TOOLS, STROKE_WIDTH, clampWidth, strokeOf } from './stroke.js';
-import { BandFill, Countdown, TradeLines } from './primitives.js';
+import { BandFill, Countdown, SessionZones, TradeLines } from './primitives.js';
 import { engine, scriptStore } from './scripts.js';
 import { canRunCommunity } from './community.js';
 import { LIMITS, coerceParam, coerceParams, safeColor } from './script-sanitize.js';
@@ -211,6 +211,7 @@ scriptStore.onChange((id) => {
 
 export const defaultIndicators = () => [
   { id: uid(), type: 'volume', params: {} },
+  { id: uid(), type: 'sessions', params: defaultParams('sessions'), colors: {} },
   { id: uid(), type: 'ema', params: { length: 21, source: 'close' }, colors: { ma: '#F2A33A' } },
   { id: uid(), type: 'rsi', params: { length: 14, source: 'close' } },
 ];
@@ -1521,6 +1522,18 @@ export class ChartView {
       }
       entry.series.push({ plot, api });
     }
+    if (def.sessionOverlay && this.main) {
+      const prim = new SessionZones(() => ({
+        bars: this.bars,
+        params: entry.inst.params,
+        tzOffset: this.meta.tzOffset || 0,
+        tfSec: this.tf.sec,
+      }));
+      this.main.attachPrimitive(prim);
+      entry.fillPrims = [{ prim, target: this.main }];
+      if (isHidden(inst)) applyEntryVisibility(entry);
+      return;
+    }
     const first = entry.series[0]?.api;
     if (!first) return;
     if (def.scale === 'volume') c.priceScale('volume', 0).applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
@@ -1584,6 +1597,7 @@ export class ChartView {
     for (const { plot, api } of entry.series) {
       api.setData(this.bars.map((_, i) => this.seriesPoint(entry, plot, i)));
     }
+    for (const { prim } of entry.fillPrims || []) prim.requestUpdate?.();
   }
 
   // --- script indicators ---------------------------------------------------------------
@@ -2652,6 +2666,7 @@ export class ChartView {
         for (const { plot, api } of entry.series) {
           for (let i = from; i < n; i++) api.update(this.seriesPoint(entry, plot, i), i < prevLen - 1);
         }
+        for (const { prim } of entry.fillPrims || []) prim.requestUpdate?.();
       }
       for (const e of this.compareEntries.values()) this.renderCompare(e);
       this.seriesLen = n;
@@ -3756,17 +3771,24 @@ export class ChartView {
     ohlc.hidden = parts.length === 0;
 
     for (const entry of this.live.values()) {
-      if (!entry.row || !entry.out || entry.error) continue;
+      if (!entry.row || (!entry.out && !entry.def?.sessionOverlay) || entry.error) continue;
       if (isHidden(entry.inst)) { entry.row.querySelector('.lg-vals').innerHTML = ''; continue; }
-      const k = Math.min(i, (entry.outLen ?? bars.length) - 1);
-      let html = entry.series.map(({ plot }) => {
-        const v = entry.out[plot.key]?.[k];
-        if (plot.optional && !Number.isFinite(v)) return '';
-        let color = plot.colorFn && Number.isFinite(v) ? plot.colorFn(k, entry.out, bars, plot.key)
-          : plot.colorsArr?.[k] || plotColor(entry.inst, plot);
-        color = color.replace(/,\s*[\d.]+\)$/, ', 1)'); // legend text is always opaque
-        return `<b style="color:${color}">${this.formatIndicator(entry.def, v)}</b>`;
-      }).join('');
+      const k = entry.def?.sessionOverlay ? i : Math.min(i, (entry.outLen ?? bars.length) - 1);
+      let html = '';
+      if (entry.def?.sessionOverlay) {
+        const boxes = entry.fillPrims?.[0]?.prim?._boxes || [];
+        const active = boxes.filter((b) => k >= b.startIdx && k <= b.endIdx);
+        html = active.map((b) => `<b style="color:${esc(b.color)}">${esc(b.label)}</b>`).join(' ');
+      } else {
+        html = entry.series.map(({ plot }) => {
+          const v = entry.out[plot.key]?.[k];
+          if (plot.optional && !Number.isFinite(v)) return '';
+          let color = plot.colorFn && Number.isFinite(v) ? plot.colorFn(k, entry.out, bars, plot.key)
+            : plot.colorsArr?.[k] || plotColor(entry.inst, plot);
+          color = color.replace(/,\s*[\d.]+\)$/, ', 1)'); // legend text is always opaque
+          return `<b style="color:${color}">${this.formatIndicator(entry.def, v)}</b>`;
+        }).join('');
+      }
       // A strategy's numbers: on the chart's bars, or of the date-range test the tester shows (with its dates).
       const rg = entry.report ? this.rangeShown(entry) : null;
       const s = (rg ? rg.report : entry.report)?.summary;

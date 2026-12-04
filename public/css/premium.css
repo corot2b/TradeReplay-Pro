@@ -528,17 +528,142 @@ button { letter-spacing: inherit; }
   from { opacity: 0.55; transform: translate3d(0, 8px, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
+@keyframes tr-card-enter {
+  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.988); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes tr-row-slide {
+  from { opacity: 0; transform: translate3d(-10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes tr-radar-bloom {
+  from { opacity: 0; transform: scale(0.25); }
+  65% { opacity: 0.95; transform: scale(1.04); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes tr-donut-bloom {
+  from { opacity: 0; transform: scale(0.84) rotate(-22deg); }
+  to { opacity: 1; transform: scale(1) rotate(0); }
+}
+@keyframes tr-ring-sweep {
+  from { stroke-dashoffset: 100; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes tr-pt-pop {
+  from { opacity: 0; transform: scale(0.2); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes tr-bar-y {
+  from { opacity: 0; transform: scaleY(0.08); }
+  to { opacity: 1; transform: scaleY(1); }
+}
+@keyframes tr-float-glow {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 28%, transparent); }
+  50% { box-shadow: 0 0 18px 2px color-mix(in srgb, var(--accent) 22%, transparent); }
+}
+@keyframes tr-flame-flicker {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  50% { transform: scale(1.12) rotate(-4deg); }
+}
 
 @media (prefers-reduced-motion: no-preference) {
-  .menu, .popover, .fxr-profile[open] nav, .ivl-box, .dl-pop { animation: tr-pop-in 180ms cubic-bezier(0.16, 1, 0.3, 1); }
-  .toast, .alert-toast { animation: tr-rise 200ms cubic-bezier(0.16, 1, 0.3, 1); }
-  .dash-modal { animation: tr-modal-in 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+  .menu, .popover, .fxr-profile[open] nav, .ivl-box, .dl-pop, .draw-bar:not([hidden]), .favorite-tools:not([hidden]), .replay-dock:not([hidden]), .scale-modes-hud:not([hidden]), .to-latest:not([hidden]) {
+    animation: tr-pop-in 210ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .toast, .alert-toast { animation: tr-rise 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+  .dash-modal, .modal:not([hidden]) .modal-card, .auth-card { animation: tr-modal-in 240ms cubic-bezier(0.16, 1, 0.3, 1); }
   .workspace { animation: tr-workspace-enter 320ms cubic-bezier(0.16, 1, 0.3, 1) both; }
   .charts.tr-view-enter { animation: tr-workspace-enter 280ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-  .dash-overlay:not([hidden]), .editor:not([hidden]), .side-panel:not([hidden]) { animation: tr-page-enter 250ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-  .fxr-equity-line { stroke-dasharray: 1; stroke-dashoffset: 0; animation: tr-draw-line 650ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-  .fxr-equity-area { animation: tr-fade 520ms ease-out 120ms both; }
-  .fxr-amount-compare i b, .fxr-plot-row:not(.fxr-columns *) i { transform-origin: left center; animation: tr-bar-x 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  .dash-overlay:not([hidden]), .editor:not([hidden]), .side-panel:not([hidden]) { animation: tr-page-enter 260ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  .order-drawer { animation: od-slide-in 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+
+  /* Staggered card, quick-action, session row, KPI & filter chip entrances (backwards preserves hover transform) */
+  .fxr-main .fxr-card, .fxr-main .fxr-quick-card, .fxr-main .fxr-hero-opt {
+    animation: tr-card-enter 320ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+  .fxr-main :is(.fxr-session-stats, .fxr-quick-row, .fxr-rr-grid, .fxr-radar-grid, .fxr-grid-2, .fxr-grid-3, .fxr-grid-4) > *:nth-child(1) { animation-delay: 15ms; }
+  .fxr-main :is(.fxr-session-stats, .fxr-quick-row, .fxr-rr-grid, .fxr-radar-grid, .fxr-grid-2, .fxr-grid-3, .fxr-grid-4) > *:nth-child(2) { animation-delay: 50ms; }
+  .fxr-main :is(.fxr-session-stats, .fxr-quick-row, .fxr-rr-grid, .fxr-radar-grid, .fxr-grid-3, .fxr-grid-4) > *:nth-child(3) { animation-delay: 85ms; }
+  .fxr-main :is(.fxr-session-stats, .fxr-radar-grid, .fxr-grid-4) > *:nth-child(4) { animation-delay: 120ms; }
+  .fxr-main .fxr-session-stats > *:nth-child(5) { animation-delay: 155ms; }
+
+  .fxr-sess-row { animation: tr-row-slide 280ms cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  .fxr-sess-row:nth-child(2) { animation-delay: 35ms; }
+  .fxr-sess-row:nth-child(3) { animation-delay: 70ms; }
+  .fxr-sess-row:nth-child(4) { animation-delay: 105ms; }
+  .fxr-sess-row:nth-child(5) { animation-delay: 140ms; }
+  .fxr-sess-drawer { animation: tr-rise 200ms cubic-bezier(0.16, 1, 0.3, 1); }
+
+  .fxr-fchip, .fxr-sim-pill, .fxr-tag-pill { animation: tr-pop-in 200ms cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  .fxr-filter-panel:not([hidden]) { animation: tr-rise 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+  .fxr-table tbody tr { animation: tr-fade 220ms ease-out backwards; }
+  .fxr-ytd-cell.pos, .fxr-ytd-cell.neg, .fxr-cal-day.pos, .fxr-cal-day.neg { animation: tr-pop-in 280ms cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+
+  /* Animated SVG curves, sparklines, donuts, radars & bars */
+  .fxr-equity-line, .fxr-sim-line {
+    stroke-dasharray: 1; stroke-dashoffset: 0;
+    animation: tr-draw-line 720ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: calc(var(--i, 0) * 35ms);
+  }
+  .fxr-equity-area { animation: tr-fade 540ms ease-out 140ms backwards; }
+  .fxr-radar-poly {
+    transform-box: fill-box; transform-origin: center;
+    animation: tr-radar-bloom 560ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+  .fxr-pt-pop {
+    transform-box: fill-box; transform-origin: center;
+    animation: tr-pt-pop 320ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+    animation-delay: calc(180ms + var(--i, 0) * 55ms);
+  }
+  .fxr-donut-bloom {
+    transform-box: fill-box; transform-origin: center;
+    animation: tr-donut-bloom 560ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+  .fxr-ring-sweep {
+    animation: tr-ring-sweep 680ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+  .fxr-vcol-svg rect.fxr-bar-hit,
+  .fxr-bilateral-svg rect.fxr-bar-hit {
+    transform-box: fill-box; transform-origin: center bottom;
+    animation: tr-bar-y 420ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+    animation-delay: calc(var(--i, 0) * 22ms);
+  }
+  .fxr-drawdown-svg rect.fxr-bar-hit {
+    transform-box: fill-box; transform-origin: center top;
+    animation: tr-bar-y 420ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+    animation-delay: calc(var(--i, 0) * 20ms);
+  }
+  .fxr-diverging-svg rect.fxr-bar-hit {
+    transform-box: fill-box; transform-origin: center left;
+    animation: tr-bar-x 420ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+    animation-delay: calc(var(--i, 0) * 24ms);
+  }
+  .fxr-amount-compare i b,
+  .fxr-plot-row:not(.fxr-columns *) i,
+  .fxr-split-bar span,
+  .fxr-rem-bar i b,
+  .fxr-sess-counter i b,
+  .fxr-expectancy-bar span {
+    transform-origin: left center;
+    animation: tr-bar-x 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  /* Tactile glow, rail active pill & streak flicker */
+  .fxr-rail-btn { transition: color 160ms ease, background-color 160ms ease, transform 140ms cubic-bezier(0.16, 1, 0.3, 1); }
+  .fxr-rail-btn:hover { transform: translateY(-1px); }
+  .fxr-rail-ring { animation: tr-float-glow 3.2s ease-in-out infinite; }
+  .fxr-streak-pill svg { transform-origin: center bottom; animation: tr-flame-flicker 2.2s ease-in-out infinite; }
+  .fxr-pill-blue, .btn-primary, .fxr-play-circle {
+    position: relative; overflow: hidden;
+  }
+  .fxr-pill-blue:hover, .btn-primary:hover, .fxr-play-circle:hover {
+    box-shadow: 0 6px 22px -6px color-mix(in srgb, var(--accent) 55%, transparent);
+    transform: translateY(-1px);
+  }
+  .watchlist .wl-row, .side-panel .sp-row, .ind-item, .sr-item {
+    transition: background-color 140ms ease, transform 150ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms ease;
+  }
+  .ind-item:hover, .sr-item:hover { transform: translateX(3px); }
   :where(button, summary) { transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out, transform 120ms ease-out; }
   :where(button, summary):active { transform: scale(0.97); }
 }
@@ -570,10 +695,6 @@ button { letter-spacing: inherit; }
 }
 .fxr-svg .fxr-donut-seg:is(:hover, .is-active, :focus-visible) { opacity: .85; stroke-width: 18; }
 .fxr-svg .fxr-donut-seg:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
-@media (prefers-reduced-motion: no-preference) {
-  .fxr-svg rect.fxr-bar-hit { animation: fxr-bar-in 260ms cubic-bezier(.16,1,.3,1) both; animation-delay: calc(var(--i, 0) * 16ms); }
-}
-@keyframes fxr-bar-in { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
 
 /* ---------------------------------------------------------------- liquid-glass gliding pill & narrow screens */
 .fxr-subnav-btn.on, .fxr-seg-btn.on { position: relative; isolation: isolate; background: transparent; border-color: transparent; }

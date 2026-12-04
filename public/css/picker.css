@@ -270,8 +270,16 @@ input.pk-color {
 }
 input.pk-color:hover { border-color: var(--accent); }
 input.pk-color:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pop-field input.pk-color { width: 40px; height: 26px; }
-.fib-row input.pk-color { width: 34px; height: 26px; }
+.pop-field input.pk-color,
+.fib-row input.pk-color {
+  height: 26px;
+  padding: 0;
+  background: var(--pk-swatch, #4FA3F7);
+  color: transparent;
+  caret-color: transparent;
+}
+.pop-field input.pk-color { width: 40px; }
+.fib-row input.pk-color { width: 34px; }
 
 @media (max-width: 380px) {
   .pk-cal, .pk-color-card { width: calc(100vw - 32px); }

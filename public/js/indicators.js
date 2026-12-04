@@ -865,7 +865,7 @@ const maDef = (name, short, description, len, fn) => ({
 });
 
 export const CATEGORIES = [
-  'Moving averages', 'Bands & channels', 'Trend', 'Oscillators', 'Momentum', 'Trend strength', 'Volume', 'Volatility',
+  'Moving averages', 'Bands & channels', 'Trend', 'Oscillators', 'Momentum', 'Trend strength', 'Volume', 'Volatility', 'Sessions',
 ];
 
 const CATEGORY_KEYS = {
@@ -1760,6 +1760,42 @@ export const INDICATORS = {
     plots: [{ key: 'rvi', title: 'RVI', color: '#7E57C2' }],
     calc: (bars, p) => ({ rvi: rvi(source(bars, p.source), p.length, p.smooth) }),
   },
+  sessions: {
+    name: 'Trading Sessions',
+    short: 'Sessions',
+    description: 'Customizable Asia, London, New York & Sydney session ranges, hours, colors & midlines.',
+    category: 'Sessions',
+    overlay: true,
+    sessionOverlay: true,
+    hideLastValue: true,
+    params: [
+      { key: 'style', label: 'Display Style', def: 'Box', type: 'select', options: ['Box', 'Vertical'], optionLabels: { Box: 'High/Low Box', Vertical: 'Vertical Column' } },
+      { key: 'timezone', label: 'Session Timezone', def: 'UTC', type: 'select', options: ['UTC', 'New York (-5)', 'New York (-4)', 'London (+1)', 'IST (+5:30)', 'Tokyo (+9)', 'Sydney (+10)', 'Chart'] },
+      P('opacity', 'Fill Opacity (%)', 14, 2, 60, 2),
+      { key: 'showLabels', label: 'Show Session Labels', def: true, type: 'bool' },
+      { key: 'showRange', label: 'Show H/L Range', def: true, type: 'bool' },
+      { key: 'showMid', label: 'Show 50% Midline', def: false, type: 'bool' },
+      { key: 'showBorders', label: 'Show Box Borders', def: true, type: 'bool' },
+      { key: 'asiaOn', label: 'Asia Session', def: true, type: 'bool' },
+      { key: 'asiaLabel', label: 'Asia Label', def: 'Asia', type: 'text' },
+      { key: 'asiaHours', label: 'Asia Hours', def: '00:00-09:00', type: 'text' },
+      { key: 'asiaColor', label: 'Asia Color', def: '#22c55e', type: 'color' },
+      { key: 'londonOn', label: 'London Session', def: true, type: 'bool' },
+      { key: 'londonLabel', label: 'London Label', def: 'London', type: 'text' },
+      { key: 'londonHours', label: 'London Hours', def: '08:00-17:00', type: 'text' },
+      { key: 'londonColor', label: 'London Color', def: '#3b82f6', type: 'color' },
+      { key: 'nyOn', label: 'New York Session', def: true, type: 'bool' },
+      { key: 'nyLabel', label: 'New York Label', def: 'New York', type: 'text' },
+      { key: 'nyHours', label: 'New York Hours', def: '13:00-22:00', type: 'text' },
+      { key: 'nyColor', label: 'New York Color', def: '#f59e0b', type: 'color' },
+      { key: 'sydneyOn', label: 'Sydney Session', def: false, type: 'bool' },
+      { key: 'sydneyLabel', label: 'Sydney Label', def: 'Sydney', type: 'text' },
+      { key: 'sydneyHours', label: 'Sydney Hours', def: '21:00-06:00', type: 'text' },
+      { key: 'sydneyColor', label: 'Sydney Color', def: '#a855f7', type: 'color' },
+    ],
+    plots: [],
+    calc: () => ({}),
+  },
 };
 
 export function defaultParams(type, defs = INDICATORS) {
@@ -1769,6 +1805,11 @@ export function defaultParams(type, defs = INDICATORS) {
 }
 
 export function indicatorLabel(def, inst) {
+  if (def.sessionOverlay) {
+    const tz = inst.params?.timezone || 'UTC';
+    const st = inst.params?.style || 'Box';
+    return `${def.short} (${tz} · ${st})`;
+  }
   const vals = (def.params || []).map((p) => inst.params?.[p.key] ?? p.def);
   return vals.length ? `${def.short} ${vals.join(' ')}` : def.short;
 }

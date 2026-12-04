@@ -150,10 +150,10 @@ export function profitFactorRingSvg(pf, label = null) {
   const pct = value == null ? 0.04 : Math.min(1, Math.max(0.04, value / 3));
   const color = value == null ? 'var(--muted)' : value >= 1.5 ? 'var(--up)' : value >= 1 ? 'var(--accent-text)' : 'var(--down)';
   const fill = label ?? (value == null ? '—' : value.toFixed(2));
-  return `<svg viewBox="0 0 58 58" width="56" height="56" class="fxr-svg" role="img" aria-label="Profit factor ${escAttr(fill)}">
+  return `<svg viewBox="0 0 58 58" width="56" height="56" class="fxr-svg fxr-donut-wrap" role="img" aria-label="Profit factor ${escAttr(fill)}">
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--border)" stroke-width="${sw}"/>
-    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round"
-      stroke-dasharray="${(pct * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" style="filter:drop-shadow(0 0 4px ${color}88)"/>
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" pathLength="100"
+      stroke-dasharray="${(pct * 100).toFixed(1)} 100" class="fxr-ring-sweep" transform="rotate(-90 ${cx} ${cy})" style="filter:drop-shadow(0 0 4px ${color}88)"/>
     <text x="${cx}" y="${cy + 4}" fill="${color}" font-size="10.5" font-weight="700" text-anchor="middle" font-family="var(--font)">${escAttr(fill)}</text>
   </svg>`;
 }
@@ -166,9 +166,11 @@ export function donutSvg(aPct, bPct, centerText = '') {
   const aLen = (a / 100) * c;
   const bLen = (b / 100) * c;
   return `<svg viewBox="0 0 120 120" width="130" height="130" class="fxr-svg fxr-donut-svg">
-    <circle cx="${cx}" cy="${cy}" r="44.5" fill="none" stroke="var(--border)" stroke-width="13"/>
-    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--accent)" stroke-width="${sw}" stroke-dasharray="${bLen.toFixed(1)} ${c.toFixed(1)}" stroke-dashoffset="${(-aLen).toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" class="fxr-donut-seg" data-label="Sell" data-val="${b.toFixed(1)}%"/>
-    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--up)" stroke-width="${sw}" stroke-dasharray="${aLen.toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" class="fxr-donut-seg" data-label="Buy" data-val="${a.toFixed(1)}%"/>
+    <g class="fxr-donut-bloom">
+      <circle cx="${cx}" cy="${cy}" r="44.5" fill="none" stroke="var(--border)" stroke-width="13"/>
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--accent)" stroke-width="${sw}" stroke-dasharray="${bLen.toFixed(1)} ${c.toFixed(1)}" stroke-dashoffset="${(-aLen).toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" class="fxr-donut-seg" data-label="Sell" data-val="${b.toFixed(1)}%"/>
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--up)" stroke-width="${sw}" stroke-dasharray="${aLen.toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" class="fxr-donut-seg" data-label="Buy" data-val="${a.toFixed(1)}%"/>
+    </g>
     <text x="${cx}" y="${cy - 4}" fill="var(--text-strong)" font-size="13" font-weight="700" text-anchor="middle" font-family="var(--font)">${escAttr(centerText)}</text>
     <text x="${cx}" y="${cy + 11}" fill="var(--muted)" font-size="8.5" text-anchor="middle" font-family="var(--font)">trades</text>
   </svg>`;
@@ -186,14 +188,16 @@ export function dualRingDonutSvg(buyRate, sellRate) {
   const bTxt = buyRate == null ? '—' : `${bVal.toFixed(1)}% win rate`;
   const sTxt = sellRate == null ? '—' : `${sVal.toFixed(1)}% win rate`;
   return `<svg viewBox="0 0 120 120" width="130" height="130" class="fxr-svg fxr-donut-svg">
-    <circle cx="${cx}" cy="${cy}" r="${rOut}" fill="none" stroke="var(--border)" stroke-width="${sw}"/>
-    <circle cx="${cx}" cy="${cy}" r="${rOut}" fill="none" stroke="var(--up)" stroke-width="${sw}" stroke-linecap="round"
-      stroke-dasharray="${bLen.toFixed(1)} ${cOut.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"
-      class="fxr-donut-seg" data-label="Buy Win Rate" data-val="${escAttr(bTxt)}"/>
-    <circle cx="${cx}" cy="${cy}" r="${rIn}" fill="none" stroke="var(--border)" stroke-width="${sw}"/>
-    <circle cx="${cx}" cy="${cy}" r="${rIn}" fill="none" stroke="var(--accent)" stroke-width="${sw}" stroke-linecap="round"
-      stroke-dasharray="${sLen.toFixed(1)} ${cIn.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"
-      class="fxr-donut-seg" data-label="Sell Win Rate" data-val="${escAttr(sTxt)}"/>
+    <g class="fxr-donut-bloom">
+      <circle cx="${cx}" cy="${cy}" r="${rOut}" fill="none" stroke="var(--border)" stroke-width="${sw}"/>
+      <circle cx="${cx}" cy="${cy}" r="${rOut}" fill="none" stroke="var(--up)" stroke-width="${sw}" stroke-linecap="round" pathLength="100"
+        stroke-dasharray="${bVal.toFixed(1)} 100" transform="rotate(-90 ${cx} ${cy})"
+        class="fxr-donut-seg fxr-ring-sweep" data-label="Buy Win Rate" data-val="${escAttr(bTxt)}"/>
+      <circle cx="${cx}" cy="${cy}" r="${rIn}" fill="none" stroke="var(--border)" stroke-width="${sw}"/>
+      <circle cx="${cx}" cy="${cy}" r="${rIn}" fill="none" stroke="var(--accent)" stroke-width="${sw}" stroke-linecap="round" pathLength="100"
+        stroke-dasharray="${sVal.toFixed(1)} 100" transform="rotate(-90 ${cx} ${cy})"
+        class="fxr-donut-seg fxr-ring-sweep" data-label="Sell Win Rate" data-val="${escAttr(sTxt)}"/>
+    </g>
     <text x="${cx}" y="${cy + 3}" fill="var(--text-strong)" font-size="10" font-weight="700" text-anchor="middle" font-family="var(--font)">Win %</text>
   </svg>`;
 }
@@ -218,8 +222,8 @@ export function radarSvg(scoresOrItems = [0, 0, 0, 0], labels = ['Out Of Session
     ${rings.map((k) => `<polygon points="${cx},${cy - R * k} ${cx + R * k},${cy} ${cx},${cy + R * k} ${cx - R * k},${cy}" fill="none" stroke="var(--border)" stroke-width="1"/>`).join('')}
     <line x1="${cx}" y1="${cy - R}" x2="${cx}" y2="${cy + R}" stroke="var(--border)" stroke-width="1"/>
     <line x1="${cx - R}" y1="${cy}" x2="${cx + R}" y2="${cy}" stroke="var(--border)" stroke-width="1"/>
-    <polygon points="${poly}" fill="color-mix(in srgb, var(--accent) 24%, transparent)" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
-    ${pts.map((p, i) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="4.2" fill="var(--panel-2)" stroke="var(--accent-text)" stroke-width="1.8" class="fxr-radar-pt" data-label="${escAttr(items[i]?.label)}" data-val="${escAttr(items[i]?.display)}" style="cursor:pointer"/>`).join('')}
+    <polygon class="fxr-radar-poly" points="${poly}" fill="color-mix(in srgb, var(--accent) 24%, transparent)" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
+    ${pts.map((p, i) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="4.2" fill="var(--panel-2)" stroke="var(--accent-text)" stroke-width="1.8" class="fxr-radar-pt fxr-pt-pop" data-label="${escAttr(items[i]?.label)}" data-val="${escAttr(items[i]?.display)}" style="cursor:pointer;--i:${i}"/>`).join('')}
     <text x="${cx}" y="17" fill="var(--muted)" font-size="8.5" text-anchor="middle" font-family="var(--font)">${escAttr(items[0]?.label)}</text>
     <text x="${cx + R + 8}" y="${cy + 3}" fill="var(--muted)" font-size="8.5" font-family="var(--font)">${escAttr(items[1]?.label)}</text>
     <text x="${cx}" y="${cy + R + 16}" fill="var(--muted)" font-size="8.5" text-anchor="middle" font-family="var(--font)">${escAttr(items[2]?.label)}</text>
@@ -463,8 +467,8 @@ export function multiLineSimSvg(seriesList, opts = 210) {
     const op = dimmed ? '0.25' : '0.95';
     const pts = xy.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
     return o.smooth
-      ? `<path d="${smoothSpline(xy)}" fill="none" stroke="${color}" stroke-width="${sw}" opacity="${op}" stroke-linecap="round"/>`
-      : `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="${sw}" opacity="${op}" stroke-linejoin="round" stroke-linecap="round"/>`;
+      ? `<path class="fxr-sim-line" pathLength="1" d="${smoothSpline(xy)}" fill="none" stroke="${color}" stroke-width="${sw}" opacity="${op}" stroke-linecap="round" style="--i:${idx}"/>`
+      : `<polyline class="fxr-sim-line" pathLength="1" points="${pts}" fill="none" stroke="${color}" stroke-width="${sw}" opacity="${op}" stroke-linejoin="round" stroke-linecap="round" style="--i:${idx}"/>`;
   }).join('');
 
   const nTicks = 6;
