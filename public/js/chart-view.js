@@ -2921,7 +2921,7 @@ export class ChartView {
     this.replay = {
       all, idx: i, playing: false, step, timer: null, clock: 0,
       end: utcSeconds(this.replayEnd, true), micro: null, fetching: false,
-      key: this._replayCacheKey(),
+      key: this._replayCacheKey(), startTime: all[i].time,
     };
     this.bars = all.slice(0, i + 1);
     const range = this.chart.timeScale().getVisibleLogicalRange();
@@ -2968,6 +2968,39 @@ export class ChartView {
       if (r.clock < nextStart && (r.end == null || nextStart < r.end)) r.clock = nextStart;
     }
     return this.replayAdvance(r.step);
+  }
+
+  /** Goes back one candle (or drops the candle that is still forming), keeping the future loaded. */
+  replayBack() {
+    const r = this.replay;
+    if (!r || this.replayPick || !this.feed) return false;
+    this.pauseReplay();
+    const forming = this.bars.length > r.idx + 1;
+    const target = forming ? r.idx : r.idx - 1;
+    if (target < 0) return false;
+    this.closeReplayMicro(r);
+    r.idx = target;
+    this.bars = r.all.slice(0, target + 1);
+    r.clock = this.utcAt(r.all[target].time) + this.tf.sec;
+    this.renderAll(false, true);
+    if (r.step < this.tf.sec) this.loadReplayMicro(r, this.utcAt(r.all[target].time));
+    this._scrollReplayIntoView();
+    this.setStatus('replay');
+    this.hooks.onReplay?.(this, 'clock', r.clock);
+    return true;
+  }
+
+  /** Returns to the candle where this replay started. */
+  replayRewind() {
+    const r = this.replay;
+    if (!r || this.replayPick || !this.feed) return false;
+    const i = r.all.findIndex((b) => b.time === r.startTime);
+    if (i < 0) return false;
+    const more = r.more;
+    this.pauseReplay();
+    this.startReplay(i, r.all, { step: r.step });
+    if (this.replay) this.replay.more = more;
+    return true;
   }
 
   /** Moves the replay's clock forward by `seconds` (one real second). */

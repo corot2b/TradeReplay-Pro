@@ -1321,23 +1321,52 @@ input.cs-color, input.cs-color.pk-color {
 }
 .replay-dock .dock-grip:hover { color: var(--text-strong); background: var(--panel-2); }
 .replay-dock.dragging .dock-grip { cursor: grabbing; }
-.replay-dock .dock-body { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.replay-dock .dock-body { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; }
 .replay-dock button[data-dp] {
   height: 26px; min-width: 26px; display: inline-flex; align-items: center; justify-content: center;
   border-radius: 8px; color: var(--text); cursor: pointer;
 }
-.replay-dock button[data-dp] svg { width: 12px; height: 12px; }
+.replay-dock button[data-dp] svg { width: 14px; height: 14px; }
 .replay-dock button[data-dp]:hover { color: var(--text-strong); background: var(--panel-2); }
 .replay-dock button.dp-play-btn[data-dp="play"] {
-  height: 30px; min-width: 66px; padding: 0 10px; gap: 5px; font-weight: 700; font-size: 11.5px; letter-spacing: 0.01em;
+  height: 30px; min-width: 30px; padding: 0;
 }
-.replay-dock button.dp-play-btn[data-dp="play"] svg { width: 13px; height: 13px; }
+.replay-dock button.dp-play-btn[data-dp="play"] svg { width: 16px; height: 16px; }
 .replay-dock .dp-ico { display: inline-flex; align-items: center; justify-content: center; }
-.replay-dock .dp-step-btn { padding: 0 7px; gap: 4px; font-weight: 600; font-size: 11px; }
+.replay-dock .dp-step-btn { padding: 0; }
+.replay-dock .dp-rewind-btn, .replay-dock .dp-back-btn { padding: 0; }
+.replay-dock .dp-speed {
+  --dp-fill: 0%;
+  --dp-blue: #4C8DFF;
+  width: 104px; height: 26px; margin: 0 2px; flex: none; cursor: pointer;
+  -webkit-appearance: none; appearance: none; background: transparent;
+}
+.replay-dock .dp-speed::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 999px;
+  background: linear-gradient(90deg, var(--dp-blue) var(--dp-fill), color-mix(in srgb, var(--muted) 34%, transparent) var(--dp-fill));
+}
+.replay-dock .dp-speed::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 0; border-radius: 50%;
+  background: var(--dp-blue);
+  box-shadow: 0 0 0 4px rgba(76, 141, 255, 0.2), 0 0 12px rgba(76, 141, 255, 0.6);
+}
+.replay-dock .dp-speed::-moz-range-track {
+  height: 4px; border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 34%, transparent);
+}
+.replay-dock .dp-speed::-moz-range-progress {
+  height: 4px; border-radius: 999px;
+  background: var(--dp-blue);
+}
+.replay-dock .dp-speed::-moz-range-thumb {
+  width: 16px; height: 16px; border: 0; border-radius: 50%;
+  background: var(--dp-blue);
+  box-shadow: 0 0 0 4px rgba(76, 141, 255, 0.2), 0 0 12px rgba(76, 141, 255, 0.6);
+}
 .replay-dock .dock-sep { width: 1px; height: 16px; background: var(--border); flex: none; margin: 0 1px; }
 .replay-dock .dock-start { display: flex; align-items: center; gap: 5px; padding: 0 10px 0 8px; font-weight: 600; font-size: 11.5px; color: var(--accent-text); }
 .replay-dock .dock-jump-wrap { position: relative; display: inline-flex; align-items: center; }
-.replay-dock .dp-jump-btn { padding: 0 7px; gap: 4px; font-weight: 600; font-size: 11px; }
+.replay-dock .dp-jump-btn { padding: 0; }
 .replay-dock .dp-jump-btn.on { color: var(--text-strong); background: var(--accent-soft); }
 .replay-dock .dock-jump-pop {
   position: absolute; bottom: calc(100% + 8px); right: 0; z-index: 12;

@@ -15,11 +15,13 @@ const DEFAULT_CUSTOM_JUMP = { name: 'Custom', hour12: 9, minute: 30, ampm: 'AM' 
 const GRIP = '<svg viewBox="0 0 12 24" width="14" height="24" aria-hidden="true" fill="currentColor">'
   + [7, 12, 17].map((y) => `<circle cx="4" cy="${y}" r="1.2"/><circle cx="8" cy="${y}" r="1.2"/>`).join('')
   + '</svg>';
-const ICON_PLAY = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
+const ICON_PLAY = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M8 5v14l11-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
 const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z" fill="currentColor"/></svg>';
-const ICON_STEP = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5.5 5v14l9.5-7z" fill="currentColor"/><path d="M16.5 5h2.7v14h-2.7z" fill="currentColor"/></svg>';
+const ICON_STEP = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5.5 5v14l9.5-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M18 5v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+const ICON_REWIND = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 5v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M18.5 5l-9 7 9 7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+const ICON_PREV = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M14.5 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const ICON_EXIT = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
-const ICON_JUMP = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 6v12l8-6-8-6zm9 0v12l8-6-8-6z" fill="currentColor"/></svg>';
+const ICON_JUMP = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 18v-4a6 6 0 0 1 6-6h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M14 4l5 4-5 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const ICON_GEAR = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.3 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.3-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>';
 const ICON_BACK = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -47,6 +49,13 @@ const to24Hour = (c) => {
   return { hour24: c.ampm === 'PM' ? h + 12 : h, minute: c.minute };
 };
 const formatCustomTime = (c) => `${c.hour12}:${String(c.minute).padStart(2, '0')} ${c.ampm}`;
+const stepIndex = (step) => {
+  const exact = REPLAY_STEPS.findIndex(([v]) => v === Number(step));
+  if (exact >= 0) return exact;
+  let index = 0;
+  for (let i = 0; i < REPLAY_STEPS.length; i++) if (REPLAY_STEPS[i][0] <= step) index = i;
+  return index;
+};
 
 export class ReplayDock {
   constructor(host, { getView, mode = 'backtest', isEnabled }) {
@@ -124,6 +133,8 @@ export class ReplayDock {
       const act = e.target.closest('[data-dp]')?.dataset.dp;
       if (!act || !view) return;
       if (act === 'start') view.startReplayPick();
+      else if (act === 'rewind') { this.hasStarted = true; view.replayRewind(); }
+      else if (act === 'back') { this.hasStarted = true; view.replayBack(); }
       else if (act === 'step') { this.hasStarted = true; view.pauseReplay(); view.replayStep(); }
       else if (act === 'play') { this.hasStarted = true; view.toggleReplayPlay(); }
       else if (act === 'jump') {
@@ -146,6 +157,15 @@ export class ReplayDock {
       const view = this.getView();
       if (!sel || !view) return;
       view.setReplayStep(Number(sel.value));
+      this.sync();
+    });
+    this.body.addEventListener('input', (e) => {
+      const slider = e.target.closest('[data-dp-speed]');
+      const view = this.getView();
+      if (!slider || !view?.replay) return;
+      const step = REPLAY_STEPS[Number(slider.value)]?.[0];
+      if (!step) return;
+      view.setReplayStep(step);
       this.sync();
     });
 
@@ -194,22 +214,24 @@ export class ReplayDock {
     else if (r !== this.replayRef) { this.hasStarted = !!r.playing; }
     else if (r.playing) this.hasStarted = true;
     this.replayRef = r || null;
-    const key = `${view.state.symbol}|${active ? `on|${r.step}` : 'idle'}`;
+    const key = `${view.state.symbol}|${active ? 'on' : 'idle'}`;
     if (key !== this.key) {
       this.key = key;
       this.body.innerHTML = active
-        ? `<button type="button" class="dp-play-btn" data-dp="play" title="${t('chart.replay.playTitle')}" aria-label="${t('chart.replay.playAria')}" aria-pressed="false">
-             <span class="dp-ico">${ICON_PLAY}</span><span class="dp-lbl">${t('chart.replay.playBtn')}</span>
-           </button>
-           <button type="button" class="dp-step-btn" data-dp="step" title="${t('chart.replay.stepTitle')}" aria-label="${t('chart.replay.stepAria')}">
-             ${ICON_STEP}<span class="dp-step-lbl">${t('chart.replay.stepBtn')}</span>
+        ? `<button type="button" class="dp-rewind-btn" data-dp="rewind" title="Restart replay" aria-label="Restart replay">${ICON_REWIND}</button>
+           <input type="range" class="dp-speed" data-dp-speed min="0" max="${REPLAY_STEPS.length - 1}" step="1" value="${stepIndex(r.step)}" style="--dp-fill:${(stepIndex(r.step) / (REPLAY_STEPS.length - 1)) * 100}%" aria-label="Replay speed">
+           <button type="button" class="dp-back-btn" data-dp="back" title="Previous candle" aria-label="Previous candle">${ICON_PREV}</button>
+           <button type="button" class="dp-play-btn" data-dp="play" title="${t('chart.replay.playTitle')}" aria-label="${t('chart.replay.playAria')}" aria-pressed="false">
+             <span class="dp-ico">${ICON_PLAY}</span>
            </button>
            <select data-dp-step data-pk-search="off" title="${t('chart.replay.stepSizeTitle')}" aria-label="${t('chart.replay.stepSizeAria')}">
              ${REPLAY_STEPS.map(([v, l]) => `<option value="${v}"${v === r.step ? ' selected' : ''}>${l}</option>`).join('')}
            </select>
-           <span class="dock-sep" aria-hidden="true"></span>
+           <button type="button" class="dp-step-btn" data-dp="step" title="${t('chart.replay.stepTitle')}" aria-label="${t('chart.replay.stepAria')}">
+             ${ICON_STEP}
+           </button>
            <div class="dock-jump-wrap">
-             <button type="button" class="dp-jump-btn" data-dp="jump" aria-haspopup="true" aria-expanded="false" title="Jump replay forward">${ICON_JUMP}<span>Jump</span></button>
+             <button type="button" class="dp-jump-btn" data-dp="jump" aria-haspopup="true" aria-expanded="false" title="Jump replay forward" aria-label="Jump replay forward">${ICON_JUMP}</button>
              <div class="dock-jump-pop" hidden></div>
            </div>
            <button type="button" class="dp-exit-btn" data-dp="exit" title="${t('chart.replay.exitTitle')}" aria-label="${t('chart.replay.exit')}">${ICON_EXIT}</button>`
@@ -218,17 +240,27 @@ export class ReplayDock {
       this.place();
     }
     if (!active) return;
+    const idx = stepIndex(r.step);
+    const label = REPLAY_STEPS[idx]?.[1] || '';
     const play = this.body.querySelector('[data-dp="play"]');
     if (play) {
       const ico = play.querySelector('.dp-ico');
-      const lbl = play.querySelector('.dp-lbl');
       if (ico) ico.innerHTML = r.playing ? ICON_PAUSE : ICON_PLAY;
-      if (lbl) lbl.textContent = r.playing ? t('chart.replay.pauseBtn') : (this.hasStarted ? t('chart.replay.resumeBtn') : t('chart.replay.playBtn'));
+      const title = r.playing ? t('chart.replay.pauseBtn') : (this.hasStarted ? t('chart.replay.resumeBtn') : t('chart.replay.playBtn'));
+      play.title = title;
+      play.setAttribute('aria-label', title);
       play.classList.toggle('on', r.playing);
       play.setAttribute('aria-pressed', r.playing ? 'true' : 'false');
     }
     const sel = this.body.querySelector('[data-dp-step]');
     if (sel && sel.value !== String(r.step)) sel.value = String(r.step);
+    const slider = this.body.querySelector('[data-dp-speed]');
+    if (slider) {
+      if (slider.value !== String(idx)) slider.value = String(idx);
+      slider.style.setProperty('--dp-fill', `${(idx / (REPLAY_STEPS.length - 1)) * 100}%`);
+      slider.title = `Replay speed: ${label} per second`;
+      slider.setAttribute('aria-valuetext', label);
+    }
   }
 
   closeJump() {
