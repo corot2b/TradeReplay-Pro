@@ -1563,11 +1563,20 @@ export class ChartView {
       lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: false,
     }));
     if (!def.overlay) first.getPane().setStretchFactor(0.3);
-    entry.fillPrims = (def.fills || []).map((f) => {
+    entry.fillPrims = [];
+    if (def.overlayPrimitive) {
+      // Overlay primitives need a series with real data for price -> pixel conversion, so they
+      // ride on the price series rather than on their own (often empty) indicator line.
+      const target = this.main || first;
+      const prim = def.overlayPrimitive(entry);
+      target.attachPrimitive(prim);
+      entry.fillPrims.push({ prim, target });
+    }
+    for (const f of def.fills || []) {
       const prim = new BandFill(() => this.fillArrays(entry, f), f);
       first.attachPrimitive(prim);
-      return { prim, target: first };
-    });
+      entry.fillPrims.push({ prim, target: first });
+    }
     if (isHidden(inst)) applyEntryVisibility(entry); // hidden with the eye button: stays hidden when rebuilt
   }
 
@@ -4039,6 +4048,11 @@ export class ChartView {
         const boxes = entry.fillPrims?.[0]?.prim?._boxes || [];
         const active = boxes.filter((b) => k >= b.startIdx && k <= b.endIdx);
         html = active.map((b) => `<b style="color:${esc(b.color)}">${esc(b.label)}</b>`).join(' ');
+      } else if (entry.def?.smc) {
+        const data = entry.out?.smc;
+        let ev = null;
+        for (const e of data?.structure || []) if (e.to <= k) ev = e;
+        if (ev) html = `<b style="color:${ev.dir > 0 ? '#089981' : '#F23645'}">${ev.kind} ${ev.dir > 0 ? '▲' : '▼'}</b>`;
       } else {
         html = entry.series.map(({ plot }) => {
           const v = entry.out[plot.key]?.[k];

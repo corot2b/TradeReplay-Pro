@@ -4,6 +4,7 @@
 
 import { withAlpha } from './util.js';
 import { t } from './i18n.js';
+import { smcCompute, SMCOverlay } from './smc.js';
 
 const isNum = Number.isFinite;
 const DAY = 86400;
@@ -865,11 +866,11 @@ const maDef = (name, short, description, len, fn) => ({
 });
 
 export const CATEGORIES = [
-  'Moving averages', 'Bands & channels', 'Trend', 'Oscillators', 'Momentum', 'Trend strength', 'Volume', 'Volatility', 'Sessions',
+  'Moving averages', 'Bands & channels', 'Trend', 'Smart Money', 'Oscillators', 'Momentum', 'Trend strength', 'Volume', 'Volatility', 'Sessions',
 ];
 
 const CATEGORY_KEYS = {
-  'Moving averages': 'ind.cat.ma', 'Bands & channels': 'ind.cat.bands', Trend: 'ind.cat.trend', Oscillators: 'ind.cat.osc',
+  'Moving averages': 'ind.cat.ma', 'Bands & channels': 'ind.cat.bands', Trend: 'ind.cat.trend', 'Smart Money': 'ind.cat.smc', Oscillators: 'ind.cat.osc',
   Momentum: 'ind.cat.momentum', 'Trend strength': 'ind.cat.strength', Volume: 'ind.cat.volume', Volatility: 'ind.cat.volatility',
 };
 /** A category (an English id, as in CATEGORIES and def.category) in the UI language. */
@@ -1057,6 +1058,24 @@ export const INDICATORS = {
         down: value.map((v, i) => (direction[i] === -1 ? v : NaN)),
       };
     },
+  },
+  smc: {
+    name: t('ind.smc.name'), short: 'SMC', description: t('ind.smc.desc'), category: 'Smart Money', overlay: true, hideLastValue: true, smc: true,
+    params: [
+      P('swingLength', t('ind.p.swingLength'), 10, 2, 100),
+      { key: 'showStructure', label: t('ind.p.showStructure'), def: true, type: 'bool' },
+      { key: 'showOrderBlocks', label: t('ind.p.showOrderBlocks'), def: true, type: 'bool' },
+      { key: 'showFVG', label: t('ind.p.showFVG'), def: true, type: 'bool' },
+      { key: 'showLiquidity', label: t('ind.p.showLiquidity'), def: true, type: 'bool' },
+      { key: 'showSwings', label: t('ind.p.showSwings'), def: true, type: 'bool' },
+      { key: 'showMitigated', label: t('ind.p.showMitigated'), def: false, type: 'bool' },
+      P('fvgMinAtr', t('ind.p.fvgMinAtr'), 0.1, 0, 3, 0.1),
+      P('liquidityTolerance', t('ind.p.liquidityTolerance'), 0.1, 0.01, 1, 0.01),
+    ],
+    // The line is an invisible anchor for the legend/visibility; the primitive does the drawing.
+    plots: [{ key: 'hidden', title: 'SMC', color: '#089981', width: 1 }],
+    calc: (bars, p) => ({ smc: smcCompute(bars, p), hidden: new Array(bars.length).fill(NaN) }),
+    overlayPrimitive: (entry) => new SMCOverlay(() => entry.out?.smc, () => entry.inst.params || {}),
   },
   ichimoku: {
     name: t('ind.ichimoku.name'), short: 'Ichimoku', description: t('ind.ichimoku.desc'), category: 'Trend', overlay: true, hideLastValue: true,
@@ -1810,6 +1829,7 @@ export function indicatorLabel(def, inst) {
     const st = inst.params?.style || 'Box';
     return `${def.short} (${tz} · ${st})`;
   }
+  if (def.smc) return `${def.short} (${inst.params?.swingLength ?? 10})`;
   const vals = (def.params || []).map((p) => inst.params?.[p.key] ?? p.def);
   return vals.length ? `${def.short} ${vals.join(' ')}` : def.short;
 }
