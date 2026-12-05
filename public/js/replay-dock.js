@@ -5,7 +5,7 @@
 import { clampPosition, cleanPosition } from './favorite-tools.js';
 import { esc, store } from './util.js';
 import { t } from './i18n.js';
-import { REPLAY_STEPS } from './chart-view.js';
+import { REPLAY_STEPS, REPLAY_SPEEDS } from './chart-view.js';
 
 const POSITION_KEY = 'replayDockPosition';
 const CUSTOM_JUMP_KEY = 'replayCustomJump';
@@ -49,11 +49,11 @@ const to24Hour = (c) => {
   return { hour24: c.ampm === 'PM' ? h + 12 : h, minute: c.minute };
 };
 const formatCustomTime = (c) => `${c.hour12}:${String(c.minute).padStart(2, '0')} ${c.ampm}`;
-const stepIndex = (step) => {
-  const exact = REPLAY_STEPS.findIndex(([v]) => v === Number(step));
+const rateIndex = (rate) => {
+  const exact = REPLAY_SPEEDS.findIndex((v) => v === Number(rate));
   if (exact >= 0) return exact;
   let index = 0;
-  for (let i = 0; i < REPLAY_STEPS.length; i++) if (REPLAY_STEPS[i][0] <= step) index = i;
+  for (let i = 0; i < REPLAY_SPEEDS.length; i++) if (REPLAY_SPEEDS[i] <= rate) index = i;
   return index;
 };
 
@@ -163,9 +163,9 @@ export class ReplayDock {
       const slider = e.target.closest('[data-dp-speed]');
       const view = this.getView();
       if (!slider || !view?.replay) return;
-      const step = REPLAY_STEPS[Number(slider.value)]?.[0];
-      if (!step) return;
-      view.setReplayStep(step);
+      const rate = REPLAY_SPEEDS[Number(slider.value)];
+      if (!rate) return;
+      view.setReplayRate(rate);
       this.sync();
     });
 
@@ -219,7 +219,7 @@ export class ReplayDock {
       this.key = key;
       this.body.innerHTML = active
         ? `<button type="button" class="dp-rewind-btn" data-dp="rewind" title="Restart replay" aria-label="Restart replay">${ICON_REWIND}</button>
-           <input type="range" class="dp-speed" data-dp-speed min="0" max="${REPLAY_STEPS.length - 1}" step="1" value="${stepIndex(r.step)}" style="--dp-fill:${(stepIndex(r.step) / (REPLAY_STEPS.length - 1)) * 100}%" aria-label="Replay speed">
+           <input type="range" class="dp-speed" data-dp-speed min="0" max="${REPLAY_SPEEDS.length - 1}" step="1" value="${rateIndex(r.rate)}" style="--dp-fill:${(rateIndex(r.rate) / (REPLAY_SPEEDS.length - 1)) * 100}%" aria-label="Replay speed">
            <button type="button" class="dp-back-btn" data-dp="back" title="Previous candle" aria-label="Previous candle">${ICON_PREV}</button>
            <button type="button" class="dp-play-btn" data-dp="play" title="${t('chart.replay.playTitle')}" aria-label="${t('chart.replay.playAria')}" aria-pressed="false">
              <span class="dp-ico">${ICON_PLAY}</span>
@@ -240,8 +240,8 @@ export class ReplayDock {
       this.place();
     }
     if (!active) return;
-    const idx = stepIndex(r.step);
-    const label = REPLAY_STEPS[idx]?.[1] || '';
+    const speedIdx = rateIndex(r.rate);
+    const rate = REPLAY_SPEEDS[speedIdx];
     const play = this.body.querySelector('[data-dp="play"]');
     if (play) {
       const ico = play.querySelector('.dp-ico');
@@ -256,10 +256,10 @@ export class ReplayDock {
     if (sel && sel.value !== String(r.step)) sel.value = String(r.step);
     const slider = this.body.querySelector('[data-dp-speed]');
     if (slider) {
-      if (slider.value !== String(idx)) slider.value = String(idx);
-      slider.style.setProperty('--dp-fill', `${(idx / (REPLAY_STEPS.length - 1)) * 100}%`);
-      slider.title = `Replay speed: ${label} per second`;
-      slider.setAttribute('aria-valuetext', label);
+      if (slider.value !== String(speedIdx)) slider.value = String(speedIdx);
+      slider.style.setProperty('--dp-fill', `${(speedIdx / (REPLAY_SPEEDS.length - 1)) * 100}%`);
+      slider.title = `Replay speed: ${rate}×`;
+      slider.setAttribute('aria-valuetext', `${rate}×`);
     }
   }
 

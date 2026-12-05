@@ -467,7 +467,7 @@ export default {
   'chart.popout': 'Open in a new window',
   'chart.replay.pickHint': 'Click the candle where the replay starts',
   'chart.replay.startTitle': 'Start replay',
-  'chart.replay.stepSizeTitle': 'Market time per second',
+  'chart.replay.stepSizeTitle': 'Market time per step',
   'chart.replay.stepSizeAria': 'Replay time step',
   'chart.dock.title': 'Replay controls (drag to move)',
   'chart.replay.dockStart': 'Replay',

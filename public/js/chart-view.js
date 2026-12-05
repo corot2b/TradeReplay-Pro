@@ -289,6 +289,9 @@ export const REPLAY_STEPS = [
   [600, '10M'], [900, '15M'], [1800, '30M'], [3600, '1H'], [14400, '4H'], [86400, '1D'],
 ];
 export const DEFAULT_REPLAY_STEP = 60;
+// Playback multipliers for the dock's speed slider: 1 = one step per real second. The step
+// (how much market time each tick adds) is separate, so the chart's candles stay the same.
+export const REPLAY_SPEEDS = [1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20];
 
 /** Partial bar at fraction [0, 1] using deterministic intra-bar OHLC progression within true [low, high]. */
 export function formingReplayBar(bar, frac) {
@@ -529,6 +532,7 @@ export class ChartView {
     this.sessionTailTime = null; // oldest loaded bar before `end` filtering (for loadOlder when pool is empty)
     this.replayCache = new Map(); // symbol|tf|session -> the candles a replay already loaded (see _cacheReplayData)
     this.replayStepSec = DEFAULT_REPLAY_STEP; // market time added per real second
+    this.replayRate = 1;         // replay ticks per real second (speed slider)
     this.loading = false;
     this.paperLines = new Map(); // id -> { spec, line } (paper-trading positions, stops, orders)
     this.liveLines = new Map();  // id -> { spec, line } (live MT5 open positions on the live chart)
@@ -2917,9 +2921,11 @@ export class ChartView {
     clearInterval(this.replay?.timer);
     this.closeReplayMicro(this.replay);
     const step = opts.step || this.replay?.step || this.replayStepSec || DEFAULT_REPLAY_STEP;
+    const rate = opts.rate || this.replay?.rate || this.replayRate || 1;
+    this.replayRate = rate;
     this.replayPick = false;
     this.replay = {
-      all, idx: i, playing: false, step, timer: null, clock: 0,
+      all, idx: i, playing: false, step, rate, timer: null, clock: 0,
       end: utcSeconds(this.replayEnd, true), micro: null, fetching: false,
       key: this._replayCacheKey(), startTime: all[i].time,
     };
@@ -3164,8 +3170,15 @@ export class ChartView {
     if (!r || r.playing || this.replayPick || !this.feed) return;
     if (r.idx >= r.all.length - 1 && !r.more) { this.hooks.onReplay?.(this, 'end'); return; }
     r.playing = true;
-    r.timer = setInterval(() => { if (!this.replayAdvance(r.step)) this.pauseReplay(); }, 1000);
+    this.startReplayTimer(r);
     this.syncReplayBar();
+  }
+
+  /** One replay tick per 1000 / rate ms: the step (market time per tick) never changes. */
+  startReplayTimer(r) {
+    clearInterval(r.timer);
+    const interval = Math.max(50, Math.round(1000 / (r.rate || 1)));
+    r.timer = setInterval(() => { if (!this.replayAdvance(r.step)) this.pauseReplay(); }, interval);
   }
 
   pauseReplay() {
@@ -3196,6 +3209,18 @@ export class ChartView {
       }
     }
     this.hooks.onReplay?.(this, 'step', value);
+  }
+
+  /** Speed multiplier for the dock slider: replay ticks per real second (1 = normal). */
+  setReplayRate(rate) {
+    const value = Math.min(REPLAY_SPEEDS[REPLAY_SPEEDS.length - 1], Math.max(REPLAY_SPEEDS[0], Number(rate) || 1));
+    this.replayRate = value;
+    const r = this.replay;
+    if (r) {
+      r.rate = value;
+      if (r.playing) this.startReplayTimer(r);
+    }
+    this.hooks.onReplay?.(this, 'rate', value);
   }
 
   // Kept for links and scripts written before the step picker.
