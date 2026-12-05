@@ -20,7 +20,6 @@ const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden=
 const ICON_STEP = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5.5 5v14l9.5-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M18 5v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 const ICON_REWIND = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 5v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M18.5 5l-9 7 9 7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
 const ICON_PREV = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M14.5 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const ICON_EXIT = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
 const ICON_JUMP = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 18v-4a6 6 0 0 1 6-6h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M14 4l5 4-5 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const ICON_GEAR = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.3 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.3-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>';
 const ICON_BACK = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -142,9 +141,6 @@ export class ReplayDock {
         this.editingCustom = false;
         this.renderJumpPop();
         return;
-      } else if (act === 'exit') {
-        this.closeJump();
-        view.stopReplay();
       }
       this.sync();
     });
@@ -233,8 +229,7 @@ export class ReplayDock {
            <div class="dock-jump-wrap">
              <button type="button" class="dp-jump-btn" data-dp="jump" aria-haspopup="true" aria-expanded="false" title="Jump replay forward" aria-label="Jump replay forward">${ICON_JUMP}</button>
              <div class="dock-jump-pop" hidden></div>
-           </div>
-           <button type="button" class="dp-exit-btn" data-dp="exit" title="${t('chart.replay.exitTitle')}" aria-label="${t('chart.replay.exit')}">${ICON_EXIT}</button>`
+           </div>`
         : `<button type="button" class="dock-start" data-dp="start" title="${t('chart.replay.startTitle')}">${ICON_PLAY}<span>${t('chart.replay.dockStart')}</span></button>`;
       this.renderJumpPop();
       this.place();

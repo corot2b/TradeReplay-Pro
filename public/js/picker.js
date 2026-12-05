@@ -8,14 +8,41 @@
 // forms, labels and existing change handlers keep working) and only the opening
 // gesture is intercepted.
 
-import { esc } from './util.js';
+import { esc, store } from './util.js';
 
 const WEEK = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
-const PALETTE = [
-  '#F7F3EA', '#E9E4D9', '#8D8779', '#3A3A3A', '#141414', '#FB6B76', '#E3B264', '#34D399',
-  '#4FA3F7', '#A78BFA', '#F472B6', '#22D3EE', '#F97316', '#EAB308', '#84CC16', '#10B981',
-  '#06B6D4', '#3B82F6', '#6366F1', '#8B5CF6', '#D946EF', '#EC4899', '#EF4444', '#FFFFFF',
+const GRAY_PALETTE = [
+  '#FFFFFF', '#F0F0F0', '#D9D9D9', '#BDBDBD', '#A1A1A1',
+  '#858585', '#696969', '#4D4D4D', '#2E2E2E', '#000000',
 ];
+const HUE_PALETTE = [
+  '#F23645', '#FF9800', '#FFEB3B', '#4CAF50', '#009688',
+  '#00BCD4', '#2962FF', '#3F51B5', '#9C27B0', '#E91E63',
+];
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const mixHex = (a, b, t) => {
+  const pa = rgbOf(a);
+  const pb = rgbOf(b);
+  return `#${pa.map((v, i) => Math.round(v + (pb[i] - v) * t).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+};
+// Ten columns: greys, vivid hues, four tints, then two shades — the familiar
+// charting-platform colour sheet, generated so every hue keeps the same ramp.
+const PALETTE = [
+  ...GRAY_PALETTE,
+  ...HUE_PALETTE,
+  ...[0.82, 0.64, 0.42, 0.2].flatMap((t) => HUE_PALETTE.map((c) => mixHex(c, '#FFFFFF', t))),
+  ...[0.24, 0.44].flatMap((t) => HUE_PALETTE.map((c) => mixHex(c, '#000000', t))),
+];
+const RECENT_KEY = 'recentColors';
+const MAX_RECENT = 20;
+const recentColors = () => {
+  const saved = store.get(RECENT_KEY, []);
+  if (!Array.isArray(saved)) return [];
+  return [...new Set(saved.map(normalizeHex).filter(Boolean))].slice(0, MAX_RECENT);
+};
+const rememberColor = (hex) => {
+  store.set(RECENT_KEY, [hex, ...recentColors().filter((c) => c !== hex)].slice(0, MAX_RECENT));
+};
 
 const pad = (n) => String(n).padStart(2, '0');
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
@@ -122,6 +149,8 @@ function present(anchor, html, className, focusSelector, state) {
   pop.innerHTML = html;
   pop.hidden = false;
   pop.tabIndex = -1;
+  if (state.label) pop.setAttribute('aria-label', state.label);
+  else pop.removeAttribute('aria-label');
   pop.style.visibility = 'hidden';
   anchor.setAttribute('aria-expanded', 'true');
   place();
@@ -417,34 +446,65 @@ function openDate(input, touch = false) {
 // Colours
 // ---------------------------------------------------------------------------
 
-function setDraftColor(value) {
-  const hex = normalizeHex(value);
-  if (!hex || !current) return;
-  current.color = hex;
-  pop.querySelectorAll('.pk-swatch').forEach((b) => b.classList.toggle('on', b.dataset.color.toUpperCase() === hex));
-  pop.querySelector('.pk-preview')?.style.setProperty('--c', hex);
-  const field = pop.querySelector('.pk-hex');
-  if (field) field.value = hex;
-  const error = pop.querySelector('.pk-error');
-  if (error) error.hidden = true;
+function swatchHtml(color, selected, tabindex) {
+  return `<button type="button" class="pk-swatch${selected ? ' on' : ''}" data-color="${color}"
+    style="--c:${color}" tabindex="${tabindex}" role="option" aria-selected="${selected}" aria-label="${color}"></button>`;
 }
 
 function colorHtml(value) {
   const hex = normalizeHex(value) || '#4FA3F7';
-  const swatches = PALETTE.map((c) => `<button type="button" class="pk-swatch${c === hex ? ' on' : ''}"
-    data-color="${c}" style="--c:${c}" tabindex="${c === hex ? 0 : -1}" aria-label="${c}"></button>`).join('');
+  const storedRecent = recentColors();
+  const inPalette = PALETTE.includes(hex);
+  // Keep the current colour visible even when it is not one of the sheet's exact values.
+  const recent = !inPalette && !storedRecent.includes(hex) ? [hex, ...storedRecent].slice(0, MAX_RECENT) : storedRecent;
+  const inRecent = recent.includes(hex);
+  const firstPalette = !inPalette && !inRecent;
+  const swatches = PALETTE.map((c, i) => swatchHtml(c, c === hex, c === hex || (firstPalette && i === 0) ? 0 : -1)).join('');
+  const recentHtml = recent.length ? `
+    <div class="pk-recent">
+      <div class="pk-section-label">Recent</div>
+      <div class="pk-colors" role="listbox" aria-label="Recent colours">
+        ${recent.map((c) => swatchHtml(c, c === hex, c === hex && !inPalette ? 0 : -1)).join('')}
+      </div>
+    </div>` : '';
   return `
-    <div class="pk-menu-head"><span>Colour</span><button type="button" class="pk-x" data-pk-close aria-label="Close">×</button></div>
     <div class="pk-colors" role="listbox" aria-label="Colour palette">${swatches}</div>
-    <div class="pk-color-row">
+    ${recentHtml}
+    <button type="button" class="pk-custom-toggle" data-pk-custom aria-expanded="false">
+      <span class="pk-custom-plus" aria-hidden="true">+</span>Custom
+    </button>
+    <div class="pk-custom" hidden>
       <span class="pk-preview" style="--c:${hex}" aria-hidden="true"></span>
       <input class="pk-hex" value="${hex}" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Hex colour">
-    </div>
-    <p class="pk-error" role="alert" hidden>Use a hex colour like #4FA3F7.</p>
-    <div class="pk-foot"><span class="pk-spacer"></span>
-      <button type="button" class="pk-btn" data-pk-act="cancel">Cancel</button>
       <button type="button" class="pk-btn primary" data-pk-act="apply">Apply</button>
-    </div>`;
+    </div>
+    <p class="pk-error" role="alert" hidden>Use a hex colour like #4FA3F7.</p>`;
+}
+
+function previewColor(value) {
+  const hex = normalizeHex(value);
+  pop.querySelector('.pk-preview')?.style.setProperty('--c', hex || 'transparent');
+  pop.querySelectorAll('.pk-swatch').forEach((b) => {
+    const on = !!hex && b.dataset.color.toUpperCase() === hex;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  const error = pop.querySelector('.pk-error');
+  if (error) error.hidden = true;
+  const field = pop.querySelector('.pk-hex');
+  if (field) field.removeAttribute('aria-invalid');
+}
+
+function applyColor(value) {
+  const hex = normalizeHex(value);
+  const input = current?.anchor;
+  if (!hex || !input) return;
+  input.value = hex;
+  input.style.setProperty('--pk-swatch', hex);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  rememberColor(hex);
+  closePicker();
 }
 
 function commitColor() {
@@ -453,43 +513,54 @@ function commitColor() {
   if (!hex) {
     const error = pop.querySelector('.pk-error');
     if (error) error.hidden = false;
+    field?.setAttribute('aria-invalid', 'true');
     field?.focus();
     return;
   }
-  const input = current.anchor;
-  input.value = hex;
-  input.style.setProperty('--pk-swatch', hex);
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-  input.dispatchEvent(new Event('change', { bubbles: true }));
-  closePicker();
+  applyColor(hex);
+}
+
+function toggleCustom() {
+  const custom = pop.querySelector('.pk-custom');
+  const toggle = pop.querySelector('.pk-custom-toggle');
+  if (!custom || !toggle) return;
+  const open = custom.hidden;
+  custom.hidden = !open;
+  toggle.setAttribute('aria-expanded', String(open));
+  if (!open) { toggle.focus(); return; }
+  const field = pop.querySelector('.pk-hex');
+  field.focus();
+  field.select();
 }
 
 function openColor(input, touch = false) {
   if (!input || input.disabled) return;
+  if (pop && !pop.hidden && current?.anchor === input) { closePicker(); return; }
   const hex = normalizeHex(input.value) || '#4FA3F7';
-  present(input, colorHtml(hex), 'pk-color-card', '.pk-swatch.on', { kind: 'color', color: hex, touch });
+  present(input, colorHtml(hex), 'pk-color-card', '.pk-swatch.on', { kind: 'color', color: hex, touch, label: 'Colour' });
+  for (const grid of pop.querySelectorAll('.pk-colors')) {
+    grid.addEventListener('keydown', (e) => {
+      const swatch = e.target.closest('.pk-swatch');
+      if (!swatch) return;
+      const all = [...grid.querySelectorAll('.pk-swatch')];
+      const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -10, ArrowDown: 10 }[e.key];
+      if (delta) {
+        e.preventDefault();
+        const next = all[clamp(all.indexOf(swatch) + delta, 0, all.length - 1)];
+        if (!next) return;
+        for (const b of all) b.tabIndex = -1;
+        next.tabIndex = 0;
+        next.focus();
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        applyColor(swatch.dataset.color);
+      }
+    });
+  }
   const field = pop.querySelector('.pk-hex');
-  field.addEventListener('input', () => {
-    const norm = normalizeHex(field.value);
-    pop.querySelector('.pk-preview').style.setProperty('--c', norm || 'transparent');
-    pop.querySelector('.pk-error').hidden = true;
-    if (norm) setDraftColor(norm);
-  });
+  field.addEventListener('input', () => previewColor(field.value));
   field.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); commitColor(); }
-  });
-  pop.querySelector('.pk-colors').addEventListener('keydown', (e) => {
-    const swatch = e.target.closest('.pk-swatch');
-    if (!swatch) return;
-    const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -8, ArrowDown: 8 }[e.key];
-    if (delta) {
-      e.preventDefault();
-      const all = [...pop.querySelectorAll('.pk-swatch')];
-      all[clamp(all.indexOf(swatch) + delta, 0, all.length - 1)]?.focus();
-    } else if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      setDraftColor(swatch.dataset.color);
-    }
   });
 }
 
@@ -547,9 +618,9 @@ function onPopClick(e) {
   }
   if (current.kind === 'color') {
     const swatch = e.target.closest('.pk-swatch');
-    if (swatch) { setDraftColor(swatch.dataset.color); return; }
+    if (swatch) { applyColor(swatch.dataset.color); return; }
+    if (e.target.closest('[data-pk-custom]')) { toggleCustom(); return; }
     const act = e.target.closest('[data-pk-act]')?.dataset.pkAct;
-    if (act === 'cancel') closePicker();
     if (act === 'apply') commitColor();
   }
 }

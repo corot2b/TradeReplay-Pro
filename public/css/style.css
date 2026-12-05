@@ -1411,8 +1411,9 @@ input.cs-color, input.cs-color.pk-color {
 }
 .replay-dock .dj-save:hover { background: var(--accent-hover); }
 .replay-dock select {
-  height: 26px; padding: 0 6px; background: transparent; color: var(--text); border: 0;
+  height: 26px; padding: 0 7px; background: transparent; color: var(--text); border: 0;
   border-radius: 8px; font: inherit; font-weight: 600; font-size: 11px; cursor: pointer;
+  -webkit-appearance: none; appearance: none; text-align: center; text-align-last: center;
 }
 .replay-dock select:hover { background: var(--panel-2); }
 .replay-dock select option { background: var(--panel); }
