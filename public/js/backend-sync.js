@@ -400,8 +400,8 @@ function showAuthGate() {
       wrap.innerHTML = `
         <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
           <div class="auth-brand">
-            <img src="favicon.png" alt="" width="28" height="28">
-            <span id="auth-title">TradeReplay<span class="brand-pro">PRO</span></span>
+            <img src="logo-full.png" alt="" class="auth-logo" width="170" height="91">
+            <span id="auth-title" class="auth-title-sr">TradeReplay Pro</span>
           </div>
           <p class="auth-sub">${mode === 'login' ? 'Sign in to load your saved charts, drawings, sessions and trades.' : 'Create an account to save all charts, sessions and trades to SQLite.'}</p>
           <div class="auth-tabs" role="tablist">

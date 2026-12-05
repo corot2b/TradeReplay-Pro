@@ -94,7 +94,7 @@ kbd { font: 11px var(--mono); color: var(--muted); margin-left: auto; }
   padding: 0 8px 0 2px; white-space: nowrap;
 }
 .brand-logo {
-  width: 24px; height: 24px; border-radius: 4px; object-fit: contain; flex: none;
+  width: auto; height: 24px; border-radius: 0; object-fit: contain; flex: none;
 }
 .divider { width: 1px; height: 24px; background: var(--border); margin: 0 4px; flex: none; }
 

@@ -37,7 +37,20 @@
   letter-spacing: -0.02em;
   color: var(--text-strong, #FFFFFF);
 }
-.auth-brand img { border-radius: 6px; }
+.auth-brand img { border-radius: 0; }
+.auth-logo {
+  display: block;
+  width: 170px;
+  height: auto;
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.35));
+}
+[data-theme="light"] .auth-logo {
+  filter: brightness(0.62) contrast(1.05) drop-shadow(0 6px 16px rgba(0, 0, 0, 0.18));
+}
+.auth-title-sr {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
 .auth-sub {
   margin: -8px 0 0;
   font-size: 13px;

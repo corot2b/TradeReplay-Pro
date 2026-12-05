@@ -251,7 +251,7 @@ export class BacktestDashboard {
             </nav>
           </details>
           <div class="fxr-brand-lockup">
-            <img src="favicon.png" alt="" class="brand-logo" width="22" height="22">
+            <img src="logo-mark.png" alt="" class="brand-logo" width="57" height="24">
             <span>TradeReplay<span class="brand-pro">PRO</span></span>
           </div>
         </div>
