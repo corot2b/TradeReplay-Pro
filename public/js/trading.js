@@ -257,7 +257,7 @@ export class TradingPanel {
     if (!this.evaluate || acct !== this.accountFor(view)) return;
     const scope = this.scopeFor(view);
     const snapBefore = acct.toJSON();
-    backendTradingCall(action, { scope, ...body }).then((res) => {
+    backendTradingCall(action, { scope, leverage: acct.settings.leverage, ...body }).then((res) => {
       if (!res || res.ok) return;
       // Server rejected (e.g. Prop drawdown breached): roll back local optimistic state.
       Object.assign(acct, new PaperAccount(snapBefore.settings, snapBefore));
@@ -275,13 +275,10 @@ export class TradingPanel {
       const saved = sid ? store.get(`replayPaper_${sid}`, null) : null;
       const { balance, commission, slippage, leverage } = this.live.settings;
       const baseBal = view.session?.balance ? Number(view.session.balance) : balance;
-      const restored = saved ? new PaperAccount({ balance: baseBal, commission, slippage }, saved) : null;
-      if (restored) {
-        restored.settings.balance = baseBal;
-        restored.settings.commission = commission;
-        restored.settings.slippage = slippage;
-      }
-      view.replayAccount = restored || new PaperAccount({ balance: baseBal, commission, slippage, leverage });
+      // Keep the leverage saved with this replay; only a new session takes the live account's.
+      const config = { balance: baseBal, commission, slippage };
+      if (!saved) config.leverage = leverage;
+      view.replayAccount = new PaperAccount(config, saved);
       view.replayAccount.last[sym] = view.lastBar?.close;
       view.replayAccount.clock = view.replay.clock;
       if (!saved) this.toast(t('trade.toast.replayStart', { balance: money(baseBal, false, true) }));
@@ -343,7 +340,7 @@ export class TradingPanel {
     } else this.handleFills(acct, res.fills, true);
     if (acct === this.accountFor(view)) {
       const scope = this.scopeFor(view);
-      backendTradingCall('order', { scope, order: orderIn, atPrice: at.price, time: at.time }).then((srv) => {
+      backendTradingCall('order', { scope, order: orderIn, atPrice: at.price, time: at.time, leverage: acct.settings.leverage }).then((srv) => {
         if (srv && srv.ok === false) {
           Object.assign(acct, new PaperAccount(snap.settings, snap));
           if (srv.error) this.toast(srv.error);
@@ -629,15 +626,14 @@ export class TradingPanel {
       ${cell(t('trade.profitFactor'), s.profitFactor == null ? '—' : fixed(s.profitFactor, 2))}
       ${cell(t('trade.avgWinLoss'), `${money(s.avgWin, false, true)} / ${money(s.avgLoss, false, true)}`)}
     </div>`;
-    // A replay account has no settings of its own: the session sets its balance and it takes
-    // commission/slippage from the live account when it starts. Leverage is the one value the
-    // buying-power check uses and it is per account, so it must be adjustable here too.
+    // A replay's balance is fixed by the session and commission/slippage follow the live account,
+    // but its leverage drives the buying-power check, so it must be adjustable per replay too.
     const armed = Date.now() - this.resetArmed < 3000;
     if (replay) return `${stats}<form class="tr-settings">
       <label><span>${esc(t('trade.leverage'))}</span><input name="leverage" type="number" min="1" max="100" step="any" value="${st.leverage}" title="${esc(t('trade.leverageTip'))}"></label>
       <button class="tb-btn" type="submit">${esc(t('trade.saveSettings'))}</button>
     </form>
-    <p class="muted tr-note">${esc(t('trade.replayNote'))} · leverage controls replay buying power and is saved with this session.</p>`;
+    <p class="muted tr-note">${esc(t('trade.replayNote'))}</p>`;
     return `${stats}<form class="tr-settings">
       <label><span>${esc(t('trade.startBalance'))}</span><input name="balance" type="number" min="1" step="any" value="${st.balance}"></label>
       <label><span>${esc(t('trade.commission'))}</span><input name="commission" type="number" min="0" max="5" step="any" value="${st.commission}" title="${esc(t('trade.commissionTip'))}"></label>

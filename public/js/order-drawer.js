@@ -807,7 +807,7 @@ export class OrderDrawer {
       const over = Number.isFinite(replayPower) && notional != null && notional > replayPower + 1e-8;
       powerNote.hidden = !over;
       powerNote.textContent = over
-        ? `Estimated position value ${fmtCurrency(notional)} exceeds replay buying power ${fmtCurrency(replayPower)} (${leverage}× equity). Reduce size or increase leverage in Account settings.`
+        ? t('paper.err.buyingPower', { needed: fmtCurrency(notional, false), power: fmtCurrency(replayPower, false), leverage })
         : '';
     }
 
