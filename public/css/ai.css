@@ -15,9 +15,9 @@
 }
 
 .ai-improve-wrap {
-  background: var(--panel);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--panel-2) 48%, var(--panel)) 0%, var(--panel) 100%);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 12px;
   padding: 18px;
   display: flex;
   flex-direction: column;

@@ -156,10 +156,6 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
   color: var(--down);
   background: color-mix(in srgb, var(--down) 12%, transparent);
 }
-.fxr-card,
-.fxr-quick-card,
-.fxr-sess-row,
-.ai-improve-wrap,
 .dash-modal,
 .modal-card,
 .auth-card {

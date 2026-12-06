@@ -86,7 +86,7 @@ export function equityAreaSvg(points, optsOrHeight = 220) {
   }).join('');
 
   const dots = !single && o.showDots !== false && items.length <= 70
-    ? xy.map((p) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.6" fill="var(--panel)" stroke="var(--accent-text)" stroke-width="1.5" pointer-events="none"/>`).join('')
+    ? xy.map((p) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.6" fill="#FFFFFF" stroke="var(--accent)" stroke-width="1.4" pointer-events="none"/>`).join('')
     : '';
 
   const uid = `eqg${Math.random().toString(36).slice(2, 7)}`;

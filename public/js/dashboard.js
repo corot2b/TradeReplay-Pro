@@ -1551,7 +1551,7 @@ export class BacktestDashboard {
         ${this.mode === 'backtest' ? `<button class="fxr-seg-btn ${this.analyticsTab === 'simulation' ? 'on' : ''}" data-seg="simulation">${svgIcon('simulation', 14)}<span>Simulation</span></button>` : ''}
         <button class="fxr-seg-btn ai-improve-btn ${this.analyticsTab === 'ai' ? 'on' : ''}" data-seg="ai"><span>Ask AI to Improve</span></button>
       </div>
-      ${analyticsBody}
+      <div class="fxr-analytics-shell">${analyticsBody}</div>
     `;
 
     this._bindAnalyticsEvents(main, am, filterData);

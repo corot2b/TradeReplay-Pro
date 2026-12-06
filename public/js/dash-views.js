@@ -634,7 +634,7 @@ export function renderPerformanceTabHtml({
     <h3 class="fxr-card-title" style="margin-top:4px;">Winners and Losers</h3>
     <div class="fxr-grid-2">
       <div class="fxr-card fxr-card-win">
-        <h4 style="margin:0 0 10px;color:var(--up);font-size:13.5px;">Winners</h4>
+        <h4>Winners</h4>
         <div class="fxr-kv-row"><span>Total winners</span><strong>${m.wins.length}</strong></div>
         <div class="fxr-kv-row"><span>Best win</span><strong>${money(m.bestTrade)} (${m.bestWinPct.toFixed(2)}%)</strong></div>
         <div class="fxr-kv-row"><span>Average win</span><strong>${money(m.avgWin)} (${m.avgWinPct.toFixed(2)}%)</strong></div>
@@ -643,7 +643,7 @@ export function renderPerformanceTabHtml({
         <div class="fxr-kv-row"><span>Avg consecutive wins</span><strong>${m.avgWinStreak.toFixed(1)}</strong></div>
       </div>
       <div class="fxr-card fxr-card-loss">
-        <h4 style="margin:0 0 10px;color:var(--down);font-size:13.5px;">Losers</h4>
+        <h4>Losers</h4>
         <div class="fxr-kv-row"><span>Total losers</span><strong>${m.losses.length}</strong></div>
         <div class="fxr-kv-row"><span>Worst loss</span><strong>${money(m.worstTrade)} (${m.worstLossPct.toFixed(2)}%)</strong></div>
         <div class="fxr-kv-row"><span>Average loss</span><strong>${money(-m.avgLoss)} (${m.avgLossPct.toFixed(2)}%)</strong></div>

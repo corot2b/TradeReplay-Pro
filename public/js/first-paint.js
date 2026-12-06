@@ -4,5 +4,5 @@
 try {
   const t = JSON.parse(localStorage.getItem('tradereplay.theme')); if (t === 'light') document.documentElement.dataset.theme = 'light';
   const p = JSON.parse(localStorage.getItem('tradereplay.paint'));
-  if (p && p.v === 6 && p.mode === (t === 'light' ? 'light' : 'dark')) for (const k in p.vars) document.documentElement.style.setProperty(k, p.vars[k]);
+  if (p && p.v === 7 && p.mode === (t === 'light' ? 'light' : 'dark')) for (const k in p.vars) document.documentElement.style.setProperty(k, p.vars[k]);
 } catch {}
