@@ -162,6 +162,7 @@ export class OrderDrawer {
           <div><span>${esc(t('trade.order.estProfit'))}</span><b class="od-est-profit">+$0.00</b></div>
           <div><span>${esc(t('trade.order.rr'))}</span><b class="od-est-rr">—</b></div>
         </div>
+        <p class="od-buying-power" role="status" hidden></p>
 
         <div class="od-sec">
           <div class="od-lbl">${esc(t('trade.order.type'))}</div>
@@ -528,6 +529,17 @@ export class OrderDrawer {
       if (this.state.useSl && !this.state.sl) this._prefillStops(false, 'sl');
       if (this.state.useTp && !this.state.tp) this._prefillStops(false, 'tp');
     }
+    const replay = !!this.opts.getView()?.replay;
+    if (replay && this.state.riskSizing && this.state.useSl) {
+      const units = this._actualUnits();
+      const entry = this._entryPrice();
+      const sl = Number(this.state.sl);
+      if (entry > 0 && sl > 0 && units > 0) {
+        const notional = units * entry;
+        const power = this._replayBuyingPower();
+        if (Number.isFinite(power) && notional > power) this._setActualUnits(units * power / notional);
+      }
+    }
     this.el.hidden = false;
     this.fab.hidden = true;
     this.opts.host.classList.add('od-open');
@@ -581,6 +593,13 @@ export class OrderDrawer {
       return (v?.session?.balance > 0 ? v.session.balance : acct?.settings?.balance) || 100000;
     }
     return (acct?.equity > 0 ? acct.equity : acct?.settings?.balance) || 100000;
+  }
+
+  _replayBuyingPower() {
+    const v = this.opts.getView();
+    const acct = this.opts.getAccount(v);
+    if (!v?.replay || !acct) return Infinity;
+    return Math.max(0, Number(acct.equity) || 0) * Math.max(1, Number(acct.settings?.leverage) || 1);
   }
 
   _actualUnits() {
@@ -741,7 +760,10 @@ export class OrderDrawer {
     const estLoss = slNum > 0 && entry > 0 && units > 0 ? (slNum - entry) * units * dir : null;
     const estProfit = tpNum > 0 && entry > 0 && units > 0 ? (tpNum - entry) * units * dir : null;
     const rr = estLoss != null && estLoss < 0 && estProfit != null && estProfit > 0 ? estProfit / -estLoss : null;
-    return { units, entry, estLoss, estProfit, rr };
+    const notional = entry > 0 && units > 0 ? entry * units : null;
+    const replayPower = this._replayBuyingPower();
+    const leverage = Number(this.opts.getLeverage?.()) || 1;
+    return { units, entry, estLoss, estProfit, rr, notional, replayPower, leverage };
   }
 
   _renderTagDropdown() {
@@ -776,10 +798,18 @@ export class OrderDrawer {
     if (headSym) headSym.textContent = sym ? sym.replace(/^[^:]+:/, '') : 'Order';
     if (headPx) headPx.textContent = Number.isFinite(px) ? this.opts.formatPrice(view, px) : '—';
 
-    const { units, entry, estLoss, estProfit, rr } = this._estimates();
+    const { units, entry, estLoss, estProfit, rr, notional, replayPower, leverage } = this._estimates();
     this.q('.od-est-loss').textContent = estLoss != null ? fmtCurrency(estLoss) : '-$0.00';
     this.q('.od-est-profit').textContent = estProfit != null ? fmtCurrency(estProfit) : '+$0.00';
     this.q('.od-est-rr').textContent = rr != null ? `1:${fixed(rr, rr >= 10 ? 1 : 2)}` : '—';
+    const powerNote = this.q('.od-buying-power');
+    if (powerNote) {
+      const over = Number.isFinite(replayPower) && notional != null && notional > replayPower + 1e-8;
+      powerNote.hidden = !over;
+      powerNote.textContent = over
+        ? `Estimated position value ${fmtCurrency(notional)} exceeds replay buying power ${fmtCurrency(replayPower)} (${leverage}× equity). Reduce size or increase leverage in Account settings.`
+        : '';
+    }
 
     const slDelta = this.q('[data-od-delta="sl"]');
     const tpDelta = this.q('[data-od-delta="tp"]');

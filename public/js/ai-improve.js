@@ -1,21 +1,30 @@
 // Minimal client & view for Dashboard -> Analytics -> "Ask AI to Improve"
 
+import { apiUrl, dataMode } from './env.js';
+
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export async function getAiStatus(force = false) {
   try {
-    const r = await fetch(`/api/ai/status${force ? '?force=1' : ''}`, {
+    if ((await dataMode()) !== 'server') {
+      return { ok: false, error: 'Local server & Ollama required (static mode)' };
+    }
+    const r = await fetch(apiUrl(`api/ai/status${force ? '?force=1' : ''}`), {
       credentials: 'same-origin',
       headers: { 'X-TradeReplay': '1' },
     });
-    return await r.json();
+    const data = await r.json().catch(() => null);
+    return data || { ok: false, error: `AI status unavailable (${r.status})` };
   } catch (e) {
     return { ok: false, error: e.message || 'AI status unavailable' };
   }
 }
 
 export async function sendAiImproveChat({ messages, context }) {
-  const r = await fetch('/api/ai/chat', {
+  if ((await dataMode()) !== 'server') {
+    throw new Error('AI Coach requires the local TradeReplay Pro server (Ollama).');
+  }
+  const r = await fetch(apiUrl('api/ai/chat'), {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-TradeReplay': '1' },

@@ -142,6 +142,7 @@ export class TradingPanel {
       host: workspace,
       getView: () => this.view,
       getAccount: (v) => this.accountFor(v),
+      getLeverage: () => this.accountFor(this.view).settings.leverage,
       roundPrice: (sym, px) => this.roundPrice(sym, px),
       formatPrice: (v, px) => fmtPrice(px, v?.effectivePrecision?.() ?? v?.meta?.precision),
       onPlace: (v, o) => this.place(v, o),
@@ -274,7 +275,13 @@ export class TradingPanel {
       const saved = sid ? store.get(`replayPaper_${sid}`, null) : null;
       const { balance, commission, slippage, leverage } = this.live.settings;
       const baseBal = view.session?.balance ? Number(view.session.balance) : balance;
-      view.replayAccount = new PaperAccount({ balance: baseBal, commission, slippage, leverage }, saved);
+      const restored = saved ? new PaperAccount({ balance: baseBal, commission, slippage }, saved) : null;
+      if (restored) {
+        restored.settings.balance = baseBal;
+        restored.settings.commission = commission;
+        restored.settings.slippage = slippage;
+      }
+      view.replayAccount = restored || new PaperAccount({ balance: baseBal, commission, slippage, leverage });
       view.replayAccount.last[sym] = view.lastBar?.close;
       view.replayAccount.clock = view.replay.clock;
       if (!saved) this.toast(t('trade.toast.replayStart', { balance: money(baseBal, false, true) }));
@@ -622,8 +629,15 @@ export class TradingPanel {
       ${cell(t('trade.profitFactor'), s.profitFactor == null ? '—' : fixed(s.profitFactor, 2))}
       ${cell(t('trade.avgWinLoss'), `${money(s.avgWin, false, true)} / ${money(s.avgLoss, false, true)}`)}
     </div>`;
-    if (replay) return `${stats}<p class="muted tr-note">${esc(t('trade.replayNote'))}</p>`;
+    // A replay account has no settings of its own: the session sets its balance and it takes
+    // commission/slippage from the live account when it starts. Leverage is the one value the
+    // buying-power check uses and it is per account, so it must be adjustable here too.
     const armed = Date.now() - this.resetArmed < 3000;
+    if (replay) return `${stats}<form class="tr-settings">
+      <label><span>${esc(t('trade.leverage'))}</span><input name="leverage" type="number" min="1" max="100" step="any" value="${st.leverage}" title="${esc(t('trade.leverageTip'))}"></label>
+      <button class="tb-btn" type="submit">${esc(t('trade.saveSettings'))}</button>
+    </form>
+    <p class="muted tr-note">${esc(t('trade.replayNote'))} · leverage controls replay buying power and is saved with this session.</p>`;
     return `${stats}<form class="tr-settings">
       <label><span>${esc(t('trade.startBalance'))}</span><input name="balance" type="number" min="1" step="any" value="${st.balance}"></label>
       <label><span>${esc(t('trade.commission'))}</span><input name="commission" type="number" min="0" max="5" step="any" value="${st.commission}" title="${esc(t('trade.commissionTip'))}"></label>
@@ -638,6 +652,17 @@ export class TradingPanel {
   saveSettings() {
     const f = this.content.querySelector('.tr-settings');
     if (!f) return;
+    const replay = !!this.view?.replay;
+    if (replay) {
+      const acct = this.view?.replayAccount;
+      if (!acct || !f.elements.leverage) return;
+      const x = Number(f.elements.leverage.value);
+      acct.settings.leverage = Number.isFinite(x) ? Math.min(100, Math.max(1, x)) : PAPER_DEFAULTS.leverage;
+      this.toast(t('trade.toast.settingsSaved'));
+      document.activeElement?.blur();
+      this.changed(acct);
+      return;
+    }
     const v = (k, min, max) => { const x = Number(f.elements[k].value); return Number.isFinite(x) ? Math.min(max, Math.max(min, x)) : PAPER_DEFAULTS[k]; };
     const next = { balance: v('balance', 1, 1e12), commission: v('commission', 0, 5), slippage: v('slippage', 0, 5), leverage: v('leverage', 1, 100) };
     if (next.balance !== this.live.settings.balance) this.live.cash += next.balance - this.live.settings.balance;

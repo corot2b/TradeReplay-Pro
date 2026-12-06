@@ -1564,6 +1564,12 @@ input.cs-color, input.cs-color.pk-color {
 .od-est-loss { color: var(--down); }
 .od-est-profit { color: var(--up); }
 .od-est-rr { color: var(--accent-text); text-align: right; }
+.od-buying-power {
+  margin: -4px 0 0; padding: 8px 10px; border-radius: 8px;
+  color: var(--danger); background: color-mix(in srgb, var(--danger) 9%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--danger) 32%, var(--border));
+  font-size: 11px; line-height: 1.45;
+}
 
 .od-type {
   display: grid; grid-template-columns: repeat(3, 1fr);

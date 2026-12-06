@@ -1,10 +1,10 @@
-# OPTIONAL: publishes TradeReplay Pro (the public/ folder) to GitHub Pages as a free static site.
-# Off by default. To use it: Settings → Pages → Source: "GitHub Actions", then run this workflow
-# from the Actions tab (or add `push` / `schedule` triggers below to deploy automatically,
-# e.g. schedule: cron '30 22 * * 1-5' to refresh the US stock lists after each US close).
-name: Deploy to GitHub Pages (optional)
+# Publishes TradeReplay Pro (the public/ folder) to GitHub Pages as a free static site.
+# Uses Settings -> Pages -> Source: "GitHub Actions".
+name: Deploy to GitHub Pages
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
