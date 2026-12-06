@@ -578,7 +578,7 @@ export class OptionsPanel {
     const css = getComputedStyle(document.documentElement);
     const color = (n, f) => css.getPropertyValue(n).trim() || f;
     const up = color('--up', '#2EBD85'), down = color('--down', '#F6465D'), muted = color('--muted', '#888'), text = color('--text', '#ddd'), border = color('--border', '#333');
-    const MP = '#F7A600';
+    const MP = color('--tone-prop', '#F59E0B');
     g.font = '11px ' + (css.getPropertyValue('--font') || 'sans-serif');
     if (d.stats.oiMissing) {
       g.fillStyle = muted; g.textAlign = 'center';

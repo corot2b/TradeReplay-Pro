@@ -71,13 +71,13 @@ export const DEFAULT_CHART_SETTINGS = Object.freeze({
     symbolColor: null,
     symbolSubMode: 'scale', // 'scale' | 'value'
     prevDayClose: 'hidden', // 'hidden' | 'valueLine' | 'line'
-    prevDayCloseColor: '#7C7568',
+    prevDayCloseColor: '#64748B',
     indLabels: 'value', // 'value' | 'nameValue' | 'hidden'
     highLow: 'hidden', // 'hidden' | 'valueLine' | 'line'
-    highLowColor: '#E3B264',
+    highLowColor: '#38BDF8',
     bidAsk: 'hidden', // 'hidden' | 'visible'
-    bidColor: '#2E7DD7',
-    askColor: '#FB6B76',
+    bidColor: '#3B82F6',
+    askColor: '#F43F5E',
     dayOfWeek: true,
     dateFormat: "dd MMM 'yy", // "dd MMM 'yy" | 'yyyy-MM-dd' | 'dd/MM/yyyy' | 'MM/dd/yyyy'
     timeFormat: '12h', // '12h' | '24h'
@@ -87,7 +87,7 @@ export const DEFAULT_CHART_SETTINGS = Object.freeze({
   canvas: {
     bgType: 'solid', // 'solid' | 'gradient'
     bgColor: null,
-    bgColor2: '#14171D',
+    bgColor2: '#111318',
     vertGrid: true,
     vertGridColor: null,
     horzGrid: true,
@@ -120,7 +120,7 @@ export const DEFAULT_CHART_SETTINGS = Object.freeze({
     sound: true,
     toast: true,
     desktop: true,
-    defaultColor: '#E3B264',
+    defaultColor: '#3B82F6',
     defaultStyle: 'dashed',
   },
   events: {
@@ -186,19 +186,19 @@ export function resolvedSettingColors(settings = current) {
     wickUpColor: s.wickUpColor || s.upColor || p.up,
     wickDownColor: s.wickDownColor || s.downColor || p.down,
     bgColor: c.bgColor || p.chartBg,
-    bgColor2: c.bgColor2 || (dark ? '#14171D' : '#EDE8DE'),
+    bgColor2: c.bgColor2 || (dark ? '#111318' : '#E5E7EB'),
     vertGridColor: c.vertGridColor || p.grid,
     horzGridColor: c.horzGridColor || p.grid,
     crosshairColor: c.crosshairColor || p.crosshair,
-    watermarkColor: c.watermarkColor || (dark ? '#E3B264' : '#A66E1E'),
+    watermarkColor: c.watermarkColor || (dark ? '#2563EB' : '#2563EB'),
     scaleTextColor: c.scaleTextColor || p.scaleText,
     scaleLineColor: c.scaleLineColor || p.border,
     symbolColor: sl.symbolColor || p.up,
     prevDayCloseColor: sl.prevDayCloseColor || p.muted,
     highLowColor: sl.highLowColor || p.accent,
-    bidColor: sl.bidColor || '#2E7DD7',
+    bidColor: sl.bidColor || '#3B82F6',
     askColor: sl.askColor || p.down,
-    labelBg: dark ? '#2B2E33' : '#171512',
+    labelBg: dark ? '#1B1F2A' : '#111827',
     separator: p.border,
     accent: p.accent,
   };

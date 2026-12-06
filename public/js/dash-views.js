@@ -117,7 +117,7 @@ export function renderOverviewHtml({
     <div class="fxr-grid-2">
       <section class="fxr-card">
         <div class="fxr-card-head"><h3 class="fxr-card-title">Time Invested</h3><span class="fxr-muted">${timeCols.length ? `${timeCols.length} ${timeCols.length === 1 ? 'month' : 'months'}` : 'Waiting for data'}</span></div>
-        ${timeCols.length ? verticalColumnSvg(timeCols, { height: 155, formatTick: (v) => `${v.toFixed(1)}h`, suffix: 'h' }) : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>Open a chart session to start tracking chart hours.</span></div>`}
+        ${timeCols.length ? verticalColumnSvg(timeCols, { height: 155, formatTick: (v) => `${v.toFixed(1)}h`, color: 'var(--tone-prop, #F59E0B)', suffix: 'h' }) : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>Open a chart session to start tracking chart hours.</span></div>`}
       </section>
       <section class="fxr-card">
         <div class="fxr-card-head"><h3 class="fxr-card-title">Win Rate</h3><span class="fxr-muted">${wrCols.length ? 'Monthly %' : 'Waiting for trades'}</span></div>
@@ -127,7 +127,10 @@ export function renderOverviewHtml({
 
     <section class="fxr-card">
       <div class="fxr-card-head"><h3 class="fxr-card-title">Trades by symbol</h3><span class="fxr-muted">${m.bySymbol.length ? `${m.bySymbol.length} instruments` : 'Waiting for trades'}</span></div>
-      ${m.bySymbol.length ? m.bySymbol.map((r) => `<div class="fxr-plot-row" style="--fill:${(100 * r.total / symMax).toFixed(1)}%;--ink:var(--accent)"><span>${esc(displayTicker(r.label))}</span><i></i><b>${r.total} (${money(r.pnl)})</b></div>`).join('') : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>Closed trades grouped by instrument appear here.</span></div>`}
+      ${m.bySymbol.length ? m.bySymbol.map((r, idx) => {
+        const inks = ['var(--tone-backtest)', 'var(--tone-live)', 'var(--tone-ai)', 'var(--tone-prop)', 'var(--up)', 'var(--tone-journal)'];
+        return `<div class="fxr-plot-row" style="--fill:${(100 * r.total / symMax).toFixed(1)}%;--ink:${inks[idx % inks.length]}"><span>${esc(displayTicker(r.label))}</span><i></i><b>${r.total} (${money(r.pnl)})</b></div>`;
+      }).join('') : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>Closed trades grouped by instrument appear here.</span></div>`}
     </section>
 
     <div class="fxr-session-heading" style="margin-top:4px;">
@@ -605,7 +608,7 @@ export function renderPerformanceTabHtml({
           <div><span class="fxr-muted">Could have profit/BE</span><strong>${m.couldHaveProfitBeCount}</strong></div>
           <div style="text-align:right;"><span class="fxr-muted">Max Ideal RR</span><strong>${m.couldHaveProfitMaxIdealRR == null ? '—' : m.couldHaveProfitMaxIdealRR.toFixed(2)}</strong></div>
         </div>
-        ${sparklineSvg(m.couldHaveSeries, { color: 'var(--accent-text)' })}
+        ${sparklineSvg(m.couldHaveSeries, { color: 'var(--tone-prop, var(--accent-text))' })}
       </div>
     </div>
 
@@ -676,10 +679,10 @@ export function renderPerformanceTabHtml({
 
     <h3 class="fxr-card-title" style="margin-top:4px;">Performance by session</h3>
     <div class="fxr-radar-grid">
-      <div class="fxr-card"><div class="fxr-card-head"><span class="fxr-card-title">Win Rate</span></div>${radarSvg(wrRadar)}</div>
-      <div class="fxr-card"><div class="fxr-card-head"><span class="fxr-card-title">Total Trades</span></div>${radarSvg(tradesRadar)}</div>
-      <div class="fxr-card"><div class="fxr-card-head"><span class="fxr-card-title">Avg RR</span></div>${radarSvg(rrRadar)}</div>
-      <div class="fxr-card"><div class="fxr-card-head"><span class="fxr-card-title">Profit</span></div>${radarSvg(pnlRadar)}</div>
+      <div class="fxr-card"><div class="fxr-card-head"><span class="fxr-card-title">Win Rate</span></div>${radarSvg(wrRadar, undefined, 'var(--up)')}</div>
+      <div class="fxr-card"><div class="fxr-card-head"><span class="fxr-card-title">Total Trades</span></div>${radarSvg(tradesRadar, undefined, 'var(--tone-info)')}</div>
+      <div class="fxr-card"><div class="fxr-card-head"><span class="fxr-card-title">Avg RR</span></div>${radarSvg(rrRadar, undefined, 'var(--tone-ai)')}</div>
+      <div class="fxr-card"><div class="fxr-card-head"><span class="fxr-card-title">Profit</span></div>${radarSvg(pnlRadar, undefined, 'var(--tone-prop)')}</div>
     </div>
 
     <div class="fxr-card">

@@ -13,70 +13,118 @@
 }
 
 :root {
-  /* Fallback palette (the Ember preset) until js/theme.js applies the saved one. */
-  --bg: #08090B;
-  --chart-bg: #08090B;
-  --panel: #0E1013;
-  --surface: #13161C;
-  --panel-2: #1A1D24;
-  --hover: #20242C;
-  --border: #22262F;
-  --text: #EDE8DF;
-  --text-2: #C9C3B7;
-  --text-strong: #F7F4EC;
-  --muted: #9D9687;
-  --accent: #E6B86A;
-  --accent-hover: #F0CA85;
-  --accent-text: #F0CA85;
-  --accent-soft: rgba(230, 184, 106, 0.16);
-  --on-accent: #14110A;
-  --up: #34D399;
-  --down: #F46B76;
-  --shadow: 0 18px 50px -14px rgba(0, 0, 0, 0.72);
+  /* Fallback palette (FX Replay Obsidian & Electric Blue) until js/theme.js applies the saved one. */
+  --bg: #0A0B0E;
+  --chart-bg: #0C0E13;
+  --panel: #111318;
+  --surface: #14171F;
+  --panel-2: #1B1F2A;
+  --hover: #222735;
+  --border: #232732;
+  --text: #E5E7EB;
+  --text-2: #9CA3AF;
+  --text-strong: #FFFFFF;
+  --muted: #7C8494;
+  --accent: #2563EB;
+  --accent-hover: #3B82F6;
+  --accent-text: #60A5FA;
+  --accent-soft: rgba(37, 99, 235, 0.16);
+  --on-accent: #FFFFFF;
+  --up: #10B981;
+  --down: #EF4444;
+  --tone-backtest: #2563EB;
+  --tone-backtest-soft: rgba(37, 99, 235, 0.16);
+  --tone-backtest-text: #60A5FA;
+  --tone-live: #06B6D4;
+  --tone-live-soft: rgba(6, 182, 212, 0.16);
+  --tone-live-text: #22D3EE;
+  --tone-strategy: #10B981;
+  --tone-strategy-soft: rgba(16, 185, 129, 0.16);
+  --tone-strategy-text: #34D399;
+  --tone-journal: #EC4899;
+  --tone-journal-soft: rgba(236, 72, 153, 0.16);
+  --tone-journal-text: #F472B6;
+  --tone-prop: #F59E0B;
+  --tone-prop-soft: rgba(245, 158, 11, 0.16);
+  --tone-prop-text: #FBBF24;
+  --tone-ai: #8B5CF6;
+  --tone-ai-soft: rgba(139, 92, 246, 0.16);
+  --tone-ai-text: #A78BFA;
+  --tone-edu: #38BDF8;
+  --tone-edu-soft: rgba(56, 189, 248, 0.16);
+  --tone-edu-text: #7DD3FC;
+  --tone-info: #38BDF8;
+  --tone-info-soft: rgba(56, 189, 248, 0.16);
+  --tone-info-text: #7DD3FC;
+  --shadow: 0 18px 50px -14px rgba(0, 0, 0, 0.78);
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Ubuntu, 'Helvetica Neue', sans-serif;
   --font: var(--font-ui);
   --num: 'JetBrains Mono', ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
   --mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
   --radius: 8px;
   --radius-lg: 14px;
-  --hairline: rgba(255, 255, 255, 0.075);
-  --hairline-strong: rgba(255, 255, 255, 0.14);
-  --glow: 0 0 0 1px rgba(230, 184, 106, 0.24), 0 10px 34px -12px rgba(230, 184, 106, 0.32);
-  --glass-bg: color-mix(in srgb, var(--panel) 78%, transparent);
-  --glass-bg-deep: color-mix(in srgb, var(--panel) 88%, transparent);
-  --glass-rim: rgba(255, 255, 255, 0.20);
-  --glass-rim-soft: rgba(255, 255, 255, 0.10);
-  --glass-sheen: rgba(255, 255, 255, 0.09);
-  --glass-shadow: 0 22px 54px -16px rgba(0, 0, 0, 0.72), 0 6px 18px -6px rgba(0, 0, 0, 0.42);
+  --hairline: rgba(255, 255, 255, 0.08);
+  --hairline-strong: rgba(255, 255, 255, 0.13);
+  --glow: 0 0 0 1px rgba(37, 99, 235, 0.28), 0 10px 34px -12px rgba(37, 99, 235, 0.36);
+  --glass-bg: color-mix(in srgb, var(--panel) 84%, transparent);
+  --glass-bg-deep: color-mix(in srgb, var(--panel) 92%, transparent);
+  --glass-rim: rgba(255, 255, 255, 0.16);
+  --glass-rim-soft: rgba(255, 255, 255, 0.08);
+  --glass-sheen: rgba(255, 255, 255, 0.06);
+  --glass-shadow: 0 22px 54px -16px rgba(0, 0, 0, 0.78), 0 6px 18px -6px rgba(0, 0, 0, 0.45);
 }
 :root[data-theme="light"] {
-  --bg: #F5F2EB;
-  --chart-bg: #FAF8F3;
+  --bg: #F5F6FA;
+  --chart-bg: #FFFFFF;
   --panel: #FFFFFF;
-  --surface: #FCFBF8;
-  --panel-2: #EFEAE0;
-  --hover: #EAE4D7;
-  --border: #E0D9CA;
-  --text: #181612;
-  --text-2: #413D35;
-  --text-strong: #0D0B08;
-  --muted: #5F594E;
-  --accent: #A66E1E;
-  --accent-hover: #8A5A15;
-  --accent-text: #82530E;
-  --accent-soft: rgba(166, 110, 30, 0.12);
+  --surface: #FFFFFF;
+  --panel-2: #ECEFF5;
+  --hover: #F1F4F9;
+  --border: #E2E6EE;
+  --text: #111827;
+  --text-2: #374151;
+  --text-strong: #030712;
+  --muted: #6B7280;
+  --accent: #2563EB;
+  --accent-hover: #1D4ED8;
+  --accent-text: #1D4ED8;
+  --accent-soft: rgba(37, 99, 235, 0.12);
   --on-accent: #FFFFFF;
-  --up: #17855C;
-  --down: #C43B4B;
-  --shadow: 0 18px 44px -18px rgba(60, 45, 20, 0.28);
-  --hairline: rgba(40, 28, 10, 0.08);
-  --hairline-strong: rgba(40, 28, 10, 0.14);
-  --glass-bg: color-mix(in srgb, var(--panel) 80%, transparent);
-  --glass-bg-deep: color-mix(in srgb, var(--panel) 90%, transparent);
+  --up: #059669;
+  --down: #DC2626;
+  --tone-backtest: #2563EB;
+  --tone-backtest-soft: rgba(37, 99, 235, 0.12);
+  --tone-backtest-text: #1D4ED8;
+  --tone-live: #0891B2;
+  --tone-live-soft: rgba(8, 145, 178, 0.12);
+  --tone-live-text: #0E7490;
+  --tone-strategy: #059669;
+  --tone-strategy-soft: rgba(5, 150, 105, 0.12);
+  --tone-strategy-text: #047857;
+  --tone-journal: #DB2777;
+  --tone-journal-soft: rgba(219, 39, 119, 0.12);
+  --tone-journal-text: #BE185D;
+  --tone-prop: #D97706;
+  --tone-prop-soft: rgba(217, 119, 6, 0.12);
+  --tone-prop-text: #B45309;
+  --tone-ai: #7C3AED;
+  --tone-ai-soft: rgba(124, 58, 237, 0.12);
+  --tone-ai-text: #6D28D9;
+  --tone-edu: #0284C7;
+  --tone-edu-soft: rgba(2, 132, 199, 0.12);
+  --tone-edu-text: #0369A1;
+  --tone-info: #0284C7;
+  --tone-info-soft: rgba(2, 132, 199, 0.12);
+  --tone-info-text: #0369A1;
+  --shadow: 0 18px 44px -18px rgba(15, 23, 42, 0.20);
+  --hairline: rgba(15, 23, 42, 0.08);
+  --hairline-strong: rgba(15, 23, 42, 0.13);
+  --glass-bg: color-mix(in srgb, var(--panel) 84%, transparent);
+  --glass-bg-deep: color-mix(in srgb, var(--panel) 92%, transparent);
   --glass-rim: rgba(255, 255, 255, 0.90);
   --glass-rim-soft: rgba(255, 255, 255, 0.68);
   --glass-sheen: rgba(255, 255, 255, 0.60);
-  --glass-shadow: 0 18px 44px -16px rgba(40, 28, 10, 0.20), 0 4px 12px -4px rgba(40, 28, 10, 0.08);
+  --glass-shadow: 0 18px 44px -16px rgba(15, 23, 42, 0.16), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
 }
 
 * { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
@@ -107,13 +155,13 @@ button { letter-spacing: inherit; }
 .dash-overlay {
   background-color:var(--bg);
   background-image:
-    radial-gradient(ellipse 62% 44% at 92% 0%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 72%),
-    radial-gradient(ellipse 54% 42% at 0% 78%, color-mix(in srgb, var(--up) 4%, transparent), transparent 74%);
+    radial-gradient(ellipse 72% 38% at 50% 0%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 72%),
+    radial-gradient(ellipse 46% 36% at 0% 82%, color-mix(in srgb, var(--up) 4%, transparent), transparent 74%);
 }
 .fxr-main {
   background-image:
-    radial-gradient(ellipse 70% 38% at 96% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 76%),
-    radial-gradient(ellipse 56% 32% at 0% 58%, color-mix(in srgb, var(--up) 3%, transparent), transparent 78%);
+    radial-gradient(ellipse 74% 34% at 48% 0%, color-mix(in srgb, var(--accent) 11%, transparent), transparent 74%),
+    radial-gradient(ellipse 50% 30% at 100% 24%, color-mix(in srgb, var(--tone-info, var(--accent)) 4%, transparent), transparent 78%);
   background-attachment:local;
 }
 .editor {
@@ -376,7 +424,7 @@ button { letter-spacing: inherit; }
 .tool-menu-search input { background: var(--bg); border-color: var(--hairline); border-radius: 8px; }
 
 .modal, .dash-modal-backdrop { background: rgba(4, 5, 7, 0.56); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-:root[data-theme="light"] :is(.modal, .dash-modal-backdrop) { background: rgba(40, 30, 15, 0.28); }
+:root[data-theme="light"] :is(.modal, .dash-modal-backdrop) { background: rgba(15, 23, 42, 0.28); }
 .modal-card, .dash-modal {
   background: linear-gradient(155deg, var(--glass-sheen), transparent 40%), var(--glass-bg-deep);
   border: 1px solid var(--hairline-strong);
@@ -670,8 +718,8 @@ button { letter-spacing: inherit; }
 .fxr-subnav-btn.on, .fxr-seg-btn.on { position: relative; isolation: isolate; background: transparent; border-color: transparent; }
 :is(.fxr-subnav-btn, .fxr-seg-btn).on::before {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: 999px;
-  background: linear-gradient(160deg, var(--glass-sheen), transparent 46%, var(--accent-soft)), var(--accent-soft);
-  box-shadow: inset 0 1px 1px var(--glass-rim), inset 0 -1px 2px color-mix(in srgb, var(--accent) 55%, transparent), 0 4px 14px -4px color-mix(in srgb, var(--accent) 35%, transparent);
+  background: linear-gradient(160deg, var(--glass-sheen), transparent 46%, var(--tab-soft, var(--accent-soft))), var(--tab-soft, var(--accent-soft));
+  box-shadow: inset 0 1px 1px var(--glass-rim), inset 0 -1px 2px color-mix(in srgb, var(--tab-accent, var(--accent)) 55%, transparent), 0 4px 14px -4px color-mix(in srgb, var(--tab-accent, var(--accent)) 35%, transparent);
   transform-origin: left center;
 }
 /* shortcut: no backdrop-filter here — a blurred backdrop re-samples every frame while

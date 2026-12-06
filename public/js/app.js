@@ -1069,10 +1069,10 @@ $('#wl-btn').addEventListener('click', () => {
   document.body.classList.toggle(window.innerWidth > 900 ? 'wl-closed' : 'wl-open');
 });
 
-// Theme: light/dark Gold & Black palette (js/theme.js)
+// Theme: light/dark FX Replay Obsidian & Electric Blue palette (js/theme.js)
 function syncThemeColor(mode = currentMode()) {
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', mode === 'light' ? '#FCFBFB' : '#0F0F11');
+  if (meta) meta.setAttribute('content', mode === 'light' ? '#F5F6FA' : '#0A0B0E');
 }
 function applyTheme(name) {
   document.documentElement.dataset.theme = name;

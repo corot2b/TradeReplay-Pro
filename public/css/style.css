@@ -1,19 +1,19 @@
 :root {
-  --bg: #0F0F11;
-  --panel: #17171A;
-  --panel-2: #25242A;
-  --hover: rgba(40, 39, 44, 0.8);
-  --border: #26262B;
-  --text: #E4E1E1;
-  --text-strong: #EFEDED;
-  --muted: #8D898B;
-  --accent: #E5484D;
-  --accent-hover: #E96367;
-  --accent-text: #E9686C;
-  --accent-soft: rgba(229, 72, 77, 0.16);
+  --bg: #0A0B0E;
+  --panel: #111318;
+  --panel-2: #1B1F2A;
+  --hover: rgba(34, 39, 53, 0.85);
+  --border: #232732;
+  --text: #E5E7EB;
+  --text-strong: #FFFFFF;
+  --muted: #7C8494;
+  --accent: #2563EB;
+  --accent-hover: #3B82F6;
+  --accent-text: #60A5FA;
+  --accent-soft: rgba(37, 99, 235, 0.16);
   --on-accent: #FFFFFF;
-  --up: #2EBD85;
-  --down: #F6465D;
+  --up: #10B981;
+  --down: #EF4444;
   --shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
   --radius: 6px;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", sans-serif;
@@ -27,21 +27,21 @@
 :root:lang(ko) { --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", "Noto Sans KR", sans-serif; }
 
 :root[data-theme="light"] {
-  --bg: #FCFBFB;
+  --bg: #F5F6FA;
   --panel: #FFFFFF;
-  --panel-2: #F4F4F4;
-  --hover: rgba(241, 240, 240, 0.95);
-  --border: #E8E4E4;
-  --text: #1C1A1B;
-  --text-strong: #1C1A1B;
-  --muted: #77717A;
-  --accent: #D93A40;
-  --accent-hover: #B83137;
-  --accent-text: #AE2E33;
-  --accent-soft: rgba(217, 58, 64, 0.12);
-  --up: #1B8E5F;
-  --down: #CE3446;
-  --shadow: 0 12px 36px rgba(30, 27, 23, 0.16);
+  --panel-2: #ECEFF5;
+  --hover: rgba(241, 244, 249, 0.95);
+  --border: #E2E6EE;
+  --text: #111827;
+  --text-strong: #030712;
+  --muted: #6B7280;
+  --accent: #2563EB;
+  --accent-hover: #1D4ED8;
+  --accent-text: #1D4ED8;
+  --accent-soft: rgba(37, 99, 235, 0.12);
+  --up: #059669;
+  --down: #DC2626;
+  --shadow: 0 12px 36px rgba(15, 23, 42, 0.16);
   color-scheme: light;
 }
 
@@ -1497,7 +1497,7 @@ input.cs-color, input.cs-color.pk-color {
   background: linear-gradient(135deg, var(--accent-hover), var(--accent));
   border-color: var(--accent-hover); color: var(--on-accent);
   transform: translateY(-50%) scale(1.06);
-  box-shadow: var(--glow, 0 10px 28px rgba(227, 178, 100, 0.32));
+  box-shadow: var(--glow, 0 10px 28px rgba(59, 130, 246, 0.32));
 }
 .order-fab:active { transform: translateY(-50%) scale(0.95); }
 
@@ -1899,7 +1899,7 @@ input.cs-color, input.cs-color.pk-color {
 .tr-account b { color: var(--text-strong); font-variant-numeric: tabular-nums; }
 .tr-account b.up, .tr-table .up, .tr-stat b.up { color: var(--up); }
 .tr-account b.down, .tr-table .down, .tr-stat b.down { color: var(--down); }
-.tr-badge { padding: 2px 8px; border-radius: 10px; background: #F7A600; color: #111; font-weight: 700; font-size: 11px; }
+.tr-badge { padding: 2px 8px; border-radius: 10px; background: var(--tone-prop, #F59E0B); color: #111; font-weight: 700; font-size: 11px; }
 .st-tabs button span:not(:empty) { margin-left: 4px; padding: 0 5px; border-radius: 8px; background: var(--panel-2); font-size: 11px; }
 .tr-body { flex: 1; display: flex; min-height: 0; }
 .tr-settings input {

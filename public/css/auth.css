@@ -8,17 +8,17 @@
   place-items: center;
   padding: 18px;
   background:
-    radial-gradient(ellipse 64% 48% at 85% 8%, color-mix(in srgb, var(--accent, #D4AF37) 14%, transparent), transparent 70%),
-    radial-gradient(ellipse 52% 44% at 10% 88%, color-mix(in srgb, var(--up, #2EBD85) 8%, transparent), transparent 72%),
-    var(--bg, #0B0B0D);
-  color: var(--text, #EAECEF);
+    radial-gradient(ellipse 64% 48% at 85% 8%, color-mix(in srgb, var(--accent, #2563EB) 14%, transparent), transparent 70%),
+    radial-gradient(ellipse 52% 44% at 10% 88%, color-mix(in srgb, var(--up, #10B981) 8%, transparent), transparent 72%),
+    var(--bg, #0A0B0E);
+  color: var(--text, #E5E7EB);
 }
 .auth-overlay[hidden] { display: none; }
 
 .auth-card {
   width: 100%;
   max-width: 400px;
-  background: var(--panel, #141519);
+  background: var(--panel, #111318);
   border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
   border-radius: 16px;
   padding: 26px 24px 22px;

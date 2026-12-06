@@ -135,7 +135,7 @@
   font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
   color: var(--accent-text); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
 }
-.fxr-mode-pill.prop { color: var(--up); background: color-mix(in srgb, var(--up) 13%, transparent); border-color: color-mix(in srgb, var(--up) 30%, transparent); }
+.fxr-mode-pill.prop { color: var(--tone-prop-text, var(--accent-text)); background: var(--tone-prop-soft, var(--accent-soft)); border-color: color-mix(in srgb, var(--tone-prop, var(--accent)) 35%, transparent); }
 .fxr-session-count { font: 600 11.5px var(--num, var(--font)); color: var(--muted); }
 .fxr-session-nav { display: flex; align-items: center; gap: 6px; }
 .fxr-session-arrow, .fxr-cal-nav { width: 36px; height: 36px; padding: 0; border-radius: 10px; }
@@ -213,6 +213,10 @@
 }
 .fxr-subnav-btn:hover { color: var(--text-strong); }
 .fxr-subnav-btn.on { color: var(--text-strong); font-weight: 700; }
+.fxr-subnav-btn[data-subtab="dashboard"] { --tab-accent: var(--tone-backtest, var(--accent)); --tab-soft: var(--tone-backtest-soft, var(--accent-soft)); }
+.fxr-subnav-btn[data-subtab="sessions"] { --tab-accent: var(--tone-info, var(--accent)); --tab-soft: var(--tone-info-soft, var(--accent-soft)); }
+.fxr-subnav-btn[data-subtab="trades"] { --tab-accent: var(--up); --tab-soft: color-mix(in srgb, var(--up) 16%, transparent); }
+.fxr-subnav-btn[data-subtab="analytics"] { --tab-accent: var(--tone-live, var(--accent)); --tab-soft: var(--tone-live-soft, var(--accent-soft)); }
 
 /* Segmented Toggle Bar (Performance | Drawdown | Simulation) */
 .fxr-seg {
@@ -236,11 +240,14 @@
   gap: 7px;
 }
 .fxr-seg-btn.on {
-  background: var(--accent-soft);
+  background: var(--tab-soft, var(--accent-soft));
   color: var(--text-strong);
-  border: 1px solid var(--accent);
+  border: 1px solid var(--tab-accent, var(--accent));
   font-weight: 600;
 }
+.fxr-seg-btn[data-seg="performance"] { --tab-accent: var(--accent); --tab-soft: var(--accent-soft); }
+.fxr-seg-btn[data-seg="drawdown"] { --tab-accent: var(--down); --tab-soft: color-mix(in srgb, var(--down) 16%, transparent); }
+.fxr-seg-btn[data-seg="simulation"] { --tab-accent: var(--tone-info, var(--accent)); --tab-soft: var(--tone-info-soft, var(--accent-soft)); }
 
 /* FXR Card */
 .fxr-card {
@@ -509,11 +516,19 @@
   text-align: center;
   position: relative;
 }
+.fxr-rail-btn[data-rail="testing"] { --rail-accent: var(--tone-backtest, var(--accent)); --rail-text: var(--tone-backtest-text, var(--accent-text)); --rail-soft: var(--tone-backtest-soft, var(--accent-soft)); }
+.fxr-rail-btn[data-rail="live"] { --rail-accent: var(--tone-live, var(--accent)); --rail-text: var(--tone-live-text, var(--accent-text)); --rail-soft: var(--tone-live-soft, var(--accent-soft)); }
+.fxr-rail-btn[data-rail="strategies"] { --rail-accent: var(--tone-strategy, var(--up)); --rail-text: var(--tone-strategy-text, var(--up)); --rail-soft: var(--tone-strategy-soft, color-mix(in srgb, var(--up) 16%, transparent)); }
+.fxr-rail-btn[data-rail="journal"] { --rail-accent: var(--tone-journal, var(--accent)); --rail-text: var(--tone-journal-text, var(--accent-text)); --rail-soft: var(--tone-journal-soft, var(--accent-soft)); }
+.fxr-rail-btn[data-rail="prop"] { --rail-accent: var(--tone-prop, var(--accent)); --rail-text: var(--tone-prop-text, var(--accent-text)); --rail-soft: var(--tone-prop-soft, var(--accent-soft)); }
+.fxr-rail-btn[data-rail="education"] { --rail-accent: var(--tone-edu, var(--up)); --rail-text: var(--tone-edu-text, var(--up)); --rail-soft: var(--tone-edu-soft, var(--accent-soft)); }
+.fxr-rail-btn[data-rail] svg { color: color-mix(in srgb, var(--rail-text, var(--muted)) 78%, var(--muted)); }
 .fxr-rail-btn:hover { color: var(--text-strong); background: var(--hover); }
 .fxr-rail-btn[aria-current="page"] {
-  color: var(--accent-text);
-  background: var(--accent-soft);
+  color: var(--rail-text, var(--accent-text));
+  background: var(--rail-soft, var(--accent-soft));
 }
+.fxr-rail-btn[aria-current="page"] svg { color: var(--rail-text, var(--accent-text)); }
 .fxr-rail-btn[aria-current="page"]::before {
   content: '';
   position: absolute;
@@ -522,7 +537,7 @@
   bottom: 8px;
   width: 3px;
   border-radius: 0 3px 3px 0;
-  background: var(--accent);
+  background: var(--rail-accent, var(--accent));
 }
 .fxr-pro-pill {
   font-size: 9px;
@@ -531,9 +546,9 @@
   text-transform: uppercase;
   padding: 2px 7px;
   border-radius: 999px;
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--accent-text);
+  background: var(--tone-ai-soft, var(--accent-soft));
+  border: 1px solid color-mix(in srgb, var(--tone-ai, var(--accent)) 45%, transparent);
+  color: var(--tone-ai-text, var(--accent-text));
 }
 .fxr-rail-bottom {
   padding-top: 10px;
@@ -559,12 +574,12 @@
   padding: 6px 12px;
   border-radius: 999px;
   background: var(--panel);
-  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--tone-prop, var(--accent)) 40%, var(--border));
   font: 700 12px var(--num, var(--font));
   line-height: 1.1;
-  color: var(--accent-text);
+  color: var(--tone-prop-text, var(--accent-text));
 }
-.fxr-streak-pill svg { flex: none; display: block; }
+.fxr-streak-pill svg { flex: none; display: block; color: var(--tone-prop, var(--accent)); }
 .fxr-quick-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -582,7 +597,10 @@
   cursor: pointer;
   transition: border-color 0.16s, background 0.16s, transform 0.16s;
 }
-.fxr-quick-card:hover { border-color: var(--accent); background: var(--hover); transform: translateY(-1px); }
+.fxr-quick-card:hover { border-color: var(--qc-accent, var(--accent)); background: var(--hover); transform: translateY(-1px); }
+.fxr-quick-card[data-fxr-act="new-backtest"] { --qc-accent: var(--tone-backtest, var(--accent)); border-color: color-mix(in srgb, var(--tone-backtest, var(--accent)) 52%, var(--border)); }
+.fxr-quick-card[data-fxr-act="new-prop"] { --qc-accent: var(--tone-prop, var(--accent)); }
+.fxr-quick-card[data-rail="education"] { --qc-accent: var(--tone-edu, var(--up)); }
 .fxr-quick-card strong { display: block; font-size: 13.5px; color: var(--text-strong); margin-bottom: 2px; }
 .fxr-quick-card span { display: block; font-size: 11.5px; color: var(--muted); }
 

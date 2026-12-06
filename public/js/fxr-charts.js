@@ -148,7 +148,7 @@ export function profitFactorRingSvg(pf, label = null) {
   const c = 2 * Math.PI * r;
   const value = Number.isFinite(Number(pf)) ? Number(pf) : null;
   const pct = value == null ? 0.04 : Math.min(1, Math.max(0.04, value / 3));
-  const color = value == null ? 'var(--muted)' : value >= 1.5 ? 'var(--up)' : value >= 1 ? 'var(--accent-text)' : 'var(--down)';
+  const color = value == null ? 'var(--muted)' : value >= 1.5 ? 'var(--up)' : value >= 1 ? 'var(--tone-prop, var(--accent-text))' : 'var(--down)';
   const fill = label ?? (value == null ? '—' : value.toFixed(2));
   return `<svg viewBox="0 0 58 58" width="56" height="56" class="fxr-svg fxr-donut-wrap" role="img" aria-label="Profit factor ${escAttr(fill)}">
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--border)" stroke-width="${sw}"/>
@@ -202,7 +202,7 @@ export function dualRingDonutSvg(buyRate, sellRate) {
   </svg>`;
 }
 
-export function radarSvg(scoresOrItems = [0, 0, 0, 0], labels = ['Out Of Session', 'Asia', 'New York', 'London']) {
+export function radarSvg(scoresOrItems = [0, 0, 0, 0], labels = ['Out Of Session', 'Asia', 'New York', 'London'], tone = 'var(--accent)') {
   const cx = 90, cy = 78, R = 44;
   const rings = [0.25, 0.5, 0.75, 1];
   const clamp = (v) => Math.max(0, Math.min(1, Number(v) || 0));
@@ -222,8 +222,8 @@ export function radarSvg(scoresOrItems = [0, 0, 0, 0], labels = ['Out Of Session
     ${rings.map((k) => `<polygon points="${cx},${cy - R * k} ${cx + R * k},${cy} ${cx},${cy + R * k} ${cx - R * k},${cy}" fill="none" stroke="var(--border)" stroke-width="1"/>`).join('')}
     <line x1="${cx}" y1="${cy - R}" x2="${cx}" y2="${cy + R}" stroke="var(--border)" stroke-width="1"/>
     <line x1="${cx - R}" y1="${cy}" x2="${cx + R}" y2="${cy}" stroke="var(--border)" stroke-width="1"/>
-    <polygon class="fxr-radar-poly" points="${poly}" fill="color-mix(in srgb, var(--accent) 24%, transparent)" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
-    ${pts.map((p, i) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="4.2" fill="var(--panel-2)" stroke="var(--accent-text)" stroke-width="1.8" class="fxr-radar-pt fxr-pt-pop" data-label="${escAttr(items[i]?.label)}" data-val="${escAttr(items[i]?.display)}" style="cursor:pointer;--i:${i}"/>`).join('')}
+    <polygon class="fxr-radar-poly" points="${poly}" fill="color-mix(in srgb, ${tone} 24%, transparent)" stroke="${tone}" stroke-width="2" stroke-linejoin="round"/>
+    ${pts.map((p, i) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="4.2" fill="var(--panel-2)" stroke="${tone}" stroke-width="1.8" class="fxr-radar-pt fxr-pt-pop" data-label="${escAttr(items[i]?.label)}" data-val="${escAttr(items[i]?.display)}" style="cursor:pointer;--i:${i}"/>`).join('')}
     <text x="${cx}" y="17" fill="var(--muted)" font-size="8.5" text-anchor="middle" font-family="var(--font)">${escAttr(items[0]?.label)}</text>
     <text x="${cx + R + 8}" y="${cy + 3}" fill="var(--muted)" font-size="8.5" font-family="var(--font)">${escAttr(items[1]?.label)}</text>
     <text x="${cx}" y="${cy + R + 16}" fill="var(--muted)" font-size="8.5" text-anchor="middle" font-family="var(--font)">${escAttr(items[2]?.label)}</text>

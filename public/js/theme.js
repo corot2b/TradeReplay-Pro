@@ -1,4 +1,4 @@
-// Fixed Gold & Black (Ember) appearance for dark and light modes.
+// FX Replay inspired Obsidian & Electric Royal Blue palette with distinct semantic section tones.
 
 import { store, withAlpha } from './util.js';
 import { setChartPalette } from './chart-view.js';
@@ -6,12 +6,36 @@ import { setTrendColors } from './indicators.js';
 
 const PALETTES = {
   dark: {
-    accent: '#E3B264', bg: '#08090B', panel: '#0E1013', border: '#22252B', text: '#E9E4D9', muted: '#8D8779',
-    chartBg: '#08090B', grid: '#16191E', scaleText: '#A9A395', crosshair: '#7C7568', up: '#34D399', down: '#FB6B76',
+    accent: '#2563EB', bg: '#0A0B0E', panel: '#111318', surface: '#14171F', border: '#232732',
+    text: '#E5E7EB', text2: '#9CA3AF', muted: '#7C8494',
+    chartBg: '#0C0E13', grid: '#1A1D26', scaleText: '#8B92A0', crosshair: '#6B7280',
+    up: '#10B981', down: '#EF4444',
+    tones: {
+      backtest: '#2563EB',
+      live: '#06B6D4',
+      strategy: '#10B981',
+      journal: '#EC4899',
+      prop: '#F59E0B',
+      ai: '#8B5CF6',
+      edu: '#38BDF8',
+      info: '#38BDF8',
+    },
   },
   light: {
-    accent: '#A66E1E', bg: '#F6F3EC', panel: '#FFFFFF', border: '#E4DED2', text: '#171512', muted: '#6E675B',
-    chartBg: '#FAF8F3', grid: '#EDE8DE', scaleText: '#171512', crosshair: '#8C8477', up: '#17855C', down: '#C43B4B',
+    accent: '#2563EB', bg: '#F5F6FA', panel: '#FFFFFF', surface: '#FFFFFF', border: '#E2E6EE',
+    text: '#111827', text2: '#374151', muted: '#6B7280',
+    chartBg: '#FFFFFF', grid: '#E5E7EB', scaleText: '#374151', crosshair: '#6B7280',
+    up: '#059669', down: '#DC2626',
+    tones: {
+      backtest: '#2563EB',
+      live: '#0891B2',
+      strategy: '#059669',
+      journal: '#DB2777',
+      prop: '#D97706',
+      ai: '#7C3AED',
+      edu: '#0284C7',
+      info: '#0284C7',
+    },
   },
 };
 
@@ -29,7 +53,7 @@ const luminance = (hex) => {
 
 export const currentMode = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
 
-/** The resolved Gold & Black palette for a mode, with derived candle defaults. */
+/** The resolved palette for a mode, with derived candle defaults. */
 export function palette(mode = currentMode()) {
   const p = { ...PALETTES[mode === 'light' ? 'light' : 'dark'] };
   p.wickUp ||= p.up;
@@ -40,30 +64,38 @@ export function palette(mode = currentMode()) {
 
 function cssVars(p, mode) {
   const dark = mode === 'dark';
-  return {
+  const vars = {
     '--bg': p.bg,
     '--chart-bg': p.chartBg,
     '--panel': p.panel,
+    '--surface': p.surface,
     '--panel-2': mix(p.panel, p.text, dark ? 0.07 : 0.05),
-    '--hover': mix(p.panel, p.text, dark ? 0.09 : 0.06),
+    '--hover': mix(p.panel, p.text, dark ? 0.11 : 0.06),
     '--border': p.border,
     '--text': p.text,
-    '--text-strong': dark ? mix(p.text, '#FFFFFF', 0.4) : p.text,
+    '--text-2': p.text2,
+    '--text-strong': dark ? '#FFFFFF' : '#030712',
     '--muted': p.muted,
     '--accent': p.accent,
-    '--accent-hover': mix(p.accent, dark ? '#FFFFFF' : '#000000', 0.15),
-    '--accent-text': dark ? mix(p.accent, '#FFFFFF', 0.18) : mix(p.accent, '#000000', 0.2),
+    '--accent-hover': dark ? '#3B82F6' : '#1D4ED8',
+    '--accent-text': dark ? '#60A5FA' : '#1D4ED8',
     '--accent-soft': withAlpha(p.accent, dark ? 0.16 : 0.12),
-    '--on-accent': luminance(p.accent) > 0.3 ? '#141414' : '#FFFFFF',
-    '--up': dark ? p.up : mix(p.up, '#000000', 0.1),
-    '--down': dark ? p.down : mix(p.down, '#000000', 0.08),
+    '--on-accent': luminance(p.accent) > 0.35 ? '#0A0B0E' : '#FFFFFF',
+    '--up': p.up,
+    '--down': p.down,
   };
+  for (const [k, hex] of Object.entries(p.tones || {})) {
+    vars[`--tone-${k}`] = hex;
+    vars[`--tone-${k}-soft`] = withAlpha(hex, dark ? 0.16 : 0.11);
+    vars[`--tone-${k}-text`] = dark ? mix(hex, '#FFFFFF', 0.26) : mix(hex, '#000000', 0.12);
+  }
+  return vars;
 }
 
 const listeners = new Set();
 export const onAppearanceChange = (fn) => listeners.add(fn);
 
-/** Applies the active mode's Gold & Black palette to the page and every chart. */
+/** Applies the active mode's palette to the page and every chart. */
 export function applyAppearance() {
   const mode = currentMode();
   const dark = mode === 'dark';
@@ -71,7 +103,7 @@ export function applyAppearance() {
   const vars = cssVars(p, mode);
   const root = document.documentElement.style;
   for (const [k, v] of Object.entries(vars)) root.setProperty(k, v);
-  store.set('paint', { mode, vars });
+  store.set('paint', { v: 5, mode, vars });
   setTrendColors(p.up, p.down);
   setChartPalette(mode, {
     bg: p.chartBg, text: p.scaleText, grid: p.grid, border: p.border, crosshair: p.crosshair,
