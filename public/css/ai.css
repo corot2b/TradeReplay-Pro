@@ -17,8 +17,8 @@
 .ai-improve-wrap {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 20px;
+  border-radius: 8px;
+  padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -54,15 +54,15 @@
 .ai-quick-prompts button {
   font-size: 12.5px;
   font-weight: 500;
-  padding: 6px 12px;
-  border-radius: 8px;
+  padding: 6px 11px;
+  border-radius: 6px;
   border: 1px solid var(--border);
-  background: var(--panel);
+  background: var(--panel-2);
   color: var(--text);
 }
 .ai-quick-prompts button:hover {
-  border-color: color-mix(in srgb, var(--tone-ai, var(--accent)) 55%, var(--border));
-  background: var(--tone-ai-soft, var(--accent-soft));
+  border-color: color-mix(in srgb, var(--tone-ai, var(--accent)) 45%, var(--border));
+  background: var(--hover);
   color: var(--tone-ai-text, var(--accent-text));
 }
 
@@ -74,15 +74,15 @@
   overflow-y: auto;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 6px;
   background: var(--bg);
 }
 .ai-chat-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 28px 12px; line-height: 1.5; }
 .ai-chat-msg {
-  padding: 11px 13px;
-  border-radius: 10px;
+  padding: 10px 12px;
+  border-radius: 6px;
   border: 1px solid var(--border);
-  background: var(--surface, var(--panel));
+  background: var(--panel);
   font-size: 13.5px;
   line-height: 1.55;
   color: var(--text);
