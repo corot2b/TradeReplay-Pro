@@ -16,7 +16,7 @@
   padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em;
   background: var(--panel-2); color: var(--muted); text-transform: uppercase;
 }
-.cm-kind.strategy { color: #E0A21B; }
+.cm-kind.strategy { color: var(--accent-text); }
 .cm-installed { font-size: 11px; font-weight: 600; color: var(--up); }
 /* Official examples vs scripts published by users: decided by the index (no issue = official), not by the author's name. */
 .cm-official { font-weight: 600; color: var(--accent-text); }

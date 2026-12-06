@@ -1079,7 +1079,7 @@ input.cs-color, input.cs-color.pk-color {
 .alert-toast b { color: var(--text-strong); }
 .alert-toast span { color: var(--muted); font-size: 12px; }
 .alert-toast button { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 4px; color: var(--muted); font-size: 16px; }
-@keyframes slideIn { from { transform: translateX(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes slideIn { from { transform: translateX(18px); opacity: 0.92; } to { transform: none; opacity: 1; } }
 
 /* ---------------- Header: icon-only buttons when space runs out ----------------
    app.js (fitHeader) adds these a step at a time until every button fits, whatever the
@@ -1102,17 +1102,28 @@ input.cs-color, input.cs-color.pk-color {
 .topbar.hdr-6 .divider { margin: 0 2px; }
 /* Still too narrow (vertical monitors, half-screen windows): buttons move into the "⋯" menu, right-most first. */
 .topbar .ovf { display: none !important; }
-#more-menu { min-width: 210px; max-height: calc(100vh - 64px); overflow-y: auto; }
+#more-menu { min-width: 224px; max-height: calc(100vh - 64px); overflow-y: auto; }
 .more-item {
   display: flex; align-items: center; gap: 10px;
-  width: 100%; height: 34px; padding: 0 10px; border-radius: var(--radius); text-align: left; white-space: nowrap; color: var(--text);
+  width: 100%; height: 36px; padding: 0 10px; border-radius: var(--radius); text-align: left; white-space: nowrap; color: var(--text);
 }
 .more-item:hover { background: var(--panel-2); }
 .more-item.on { color: var(--accent-text); background: var(--accent-soft); }
+.more-select-row { justify-content: space-between; cursor: default; height: 40px; }
+.more-select-row:hover { background: transparent; }
+.more-select { height: 28px; max-width: 120px; }
 .more-icon { width: 18px; height: 18px; flex: none; display: grid; place-items: center; }
 .more-icon svg { grid-area: 1 / 1; }
 .topbar.hdr-7 .tf[data-tf]:not(.on) { display: none; }
 .topbar.hdr-7 #chart-type { max-width: 84px; }
+.topbar.hdr-8 { gap: 2px; padding: 0 6px; }
+.topbar.hdr-8 .brand { padding: 0 4px 0 0; }
+.topbar.hdr-8 .brand-logo { height: 20px; }
+.topbar.hdr-8 .chart-mode-switch button { height: 24px; padding: 0 7px; font-size: 11px; }
+.topbar.hdr-8 .symbol-btn { max-width: 86px; padding: 0 6px; font-size: 12px; gap: 4px; }
+.topbar.hdr-8 .symbol-btn svg { width: 14px; height: 14px; }
+.topbar.hdr-8 #chart-type { max-width: 66px; font-size: 11.5px; padding: 0 18px 0 6px; }
+.topbar.hdr-8 #more-btn { width: 32px; flex: none; margin-left: auto; }
 
 /* ---------------- Narrow screens ---------------- */
 @media (max-width: 900px) {
@@ -1439,17 +1450,21 @@ input.cs-color, input.cs-color.pk-color {
 }
 .order-fab:active { transform: translateY(-50%) scale(0.95); }
 
+@media (min-width: 760px) {
+  .workspace.od-open { padding-left: 322px; }
+}
+
 .order-drawer {
   position: absolute; left: 0; top: 0; bottom: 0; z-index: 18;
-  width: min(322px, calc(100% - 8px)); max-height: calc(100dvh - 56px);
+  width: min(322px, calc(100% - 8px)); max-height: 100%;
   display: flex; flex-direction: column;
   background: var(--bg); color: var(--text);
   border-right: 1px solid var(--border);
-  box-shadow: 16px 0 42px rgba(0, 0, 0, 0.72);
+  box-shadow: 16px 0 42px rgba(0, 0, 0, 0.48);
   font-size: 13px;
   animation: od-slide-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
-@keyframes od-slide-in { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: none; } }
+@keyframes od-slide-in { from { opacity: 0.94; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
 .order-drawer input::-webkit-outer-spin-button,
 .order-drawer input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .order-drawer input[type="number"] { -moz-appearance: textfield; }
@@ -1872,26 +1887,26 @@ input.cs-color, input.cs-color.pk-color {
 .hm-crumb button { color: var(--accent-text); font-weight: 600; }
 .hm-crumb button:hover { text-decoration: underline; }
 .hm-crumb b { color: var(--text-strong); }
-.hm-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: #16171b; }
+.hm-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 .hm-map { position: relative; flex: none; overflow: hidden; }
 .hm-tile {
   position: absolute; box-sizing: border-box; overflow: hidden; cursor: pointer;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
-  border: 1px solid #16171b; color: #fff; text-align: center; line-height: 1.05;
+  border: 1px solid var(--bg); color: #fff; text-align: center; line-height: 1.05;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 .hm-tile b { font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
-.hm-tile .hm-name { max-width: 100%; box-sizing: border-box; padding: 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.85; }
-.hm-tile small { opacity: 0.92; font-variant-numeric: tabular-nums; }
-.hm-tile:hover { outline: 2px solid #fff; outline-offset: -2px; z-index: 1; }
+.hm-tile .hm-name { max-width: 100%; box-sizing: border-box; padding: 0 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.88; }
+.hm-tile small { opacity: 0.94; font-variant-numeric: tabular-nums; }
+.hm-tile:hover { outline: 2px solid var(--text-strong); outline-offset: -2px; z-index: 1; }
 .hm-tile.no-chart { cursor: default; }
 .hm-body .hm-retry { align-self: center; margin-top: 6px; }
 .hm-sector {
   position: absolute; height: 16px; padding: 0 5px; box-sizing: border-box; overflow: hidden;
   text-align: left; white-space: nowrap; text-overflow: ellipsis; z-index: 2;
-  background: #16171b; color: #d8d4d4; font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+  background: var(--bg); color: var(--text); font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
 }
-.hm-sector:hover { color: #fff; text-decoration: underline; }
+.hm-sector:hover { color: var(--accent-text); text-decoration: underline; }
 .hm-legend { display: flex; align-items: center; gap: 2px; flex: none; height: 26px; padding: 0 10px; background: var(--bg); border-top: 1px solid var(--border); font-size: 11.5px; }
 .hm-legend .spacer { flex: 1; }
 .hm-legend i { min-width: 40px; padding: 1px 4px; color: #fff; font-style: normal; font-size: 10.5px; text-align: center; font-variant-numeric: tabular-nums; }

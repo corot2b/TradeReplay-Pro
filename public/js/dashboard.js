@@ -16,6 +16,7 @@ import {
   renderOverviewHtml, renderSessionDetailHtml, renderAnalyticsFilterBarHtml,
   renderPerformanceTabHtml, renderDrawdownTabHtml, renderEducationHtml,
 } from './dash-views.js';
+import { getAiStatus, sendAiImproveChat, buildAnalyticsAiContext, renderAnalyticsAiHtml } from './ai-improve.js';
 
 const SESSIONS_KEY = 'tradereplay.sessions';
 const STRATEGIES_KEY = 'tradereplay.strategies';
@@ -140,7 +141,10 @@ export class BacktestDashboard {
     this.activeAccountId = localStorage.getItem('tradereplay.mt5Active') || this.accounts[0]?.id || null;
     this.rail = 'testing';
     this.subtab = 'dashboard'; // dashboard | sessions | trades | analytics
-    this.analyticsTab = 'performance'; // performance | drawdown | simulation
+    this.analyticsTab = 'performance'; // performance | drawdown | simulation | ai
+    this.aiStatus = null;
+    this.aiMessages = [];
+    this.aiBusy = false;
     this.sessions = loadList(SESSIONS_KEY, DEFAULT_SESSIONS);
     this.sessions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     document.addEventListener('visibilitychange', () => this.checkpoint());
@@ -228,7 +232,7 @@ export class BacktestDashboard {
       ? `<div class="fxr-profile-user"><b>${esc(user.displayName || user.username)}</b><small>@${esc(user.username)}</small></div>`
       : '';
     const logoutBtn = user
-      ? `<button type="button" class="fxr-logout-btn" data-fxr-act="logout">Log out</button>`
+      ? `<button type="button" class="fxr-logout-btn" data-fxr-act="logout" aria-label="Log out">Log out</button>`
       : '';
 
     const railBtn = (id, ico, label, current = false) => `
@@ -245,8 +249,8 @@ export class BacktestDashboard {
             <summary class="fxr-avatar" aria-label="Profile: choose Backtesting or Live Analysis" title="Account & mode">${avatarTxt}</summary>
             <nav aria-label="Account mode">
               ${userHead}
-              <button data-acct-mode="backtest" ${this.mode === 'backtest' ? 'aria-current="true"' : ''}>Backtesting</button>
-              <button data-acct-mode="live" ${this.mode === 'live' ? 'aria-current="true"' : ''}>Live Trade</button>
+              <button type="button" data-acct-mode="backtest" aria-label="Backtesting mode" ${this.mode === 'backtest' ? 'aria-current="true"' : ''}>Backtesting</button>
+              <button type="button" data-acct-mode="live" aria-label="Live Trade mode" ${this.mode === 'live' ? 'aria-current="true"' : ''}>Live Trade</button>
               ${logoutBtn}
             </nav>
           </details>
@@ -256,11 +260,11 @@ export class BacktestDashboard {
           </div>
         </div>
         <div class="fxr-top-right">
-          <button class="fxr-icon-btn" data-rail="education" aria-label="Tutorials" title="Tutorials & Guide">${svgIcon('book', 16)}</button>
-          <button class="fxr-icon-btn" data-rail="settings" aria-label="Settings" title="Settings">${svgIcon('settings', 16)}</button>
-          <button class="fxr-icon-btn" data-fxr-act="theme" aria-label="Toggle theme" title="Toggle Theme">${svgIcon('theme', 16)}</button>
-          <button class="fxr-icon-btn" data-fxr-act="fullscreen" aria-label="Fullscreen" title="Fullscreen">${svgIcon('fullscreen', 16)}</button>
-          <button class="fxr-pill-blue" data-fxr-act="chart"><span>Go to chart</span>${svgIcon('play', 12)}</button>
+          <button type="button" class="fxr-icon-btn" data-rail="education" aria-label="Tutorials" title="Tutorials &amp; Guide">${svgIcon('book', 16)}</button>
+          <button type="button" class="fxr-icon-btn" data-rail="settings" aria-label="Settings" title="Settings">${svgIcon('settings', 16)}</button>
+          <button type="button" class="fxr-icon-btn" data-fxr-act="theme" aria-label="Toggle theme" title="Toggle Theme">${svgIcon('theme', 16)}</button>
+          <button type="button" class="fxr-icon-btn" data-fxr-act="fullscreen" aria-label="Fullscreen" title="Fullscreen">${svgIcon('fullscreen', 16)}</button>
+          <button type="button" class="fxr-pill-blue" data-fxr-act="chart"><span>Go to chart</span>${svgIcon('play', 12)}</button>
         </div>
       </header>
       <aside class="fxr-rail" aria-label="Workspace navigation">
@@ -272,8 +276,7 @@ export class BacktestDashboard {
           ${railBtn('journal', 'journal', 'Journal')}
           ${railBtn('prop', 'trophy', 'Prop Firm')}
         </div>
-        <div class="fxr-rail-group">
-          <div class="fxr-rail-ring" title="All Pro Analytics Unlocked">PRO</div>
+        <div class="fxr-rail-group fxr-rail-bottom">
           ${railBtn('education', 'book', 'Education')}
           ${railBtn('settings', 'settings', 'Settings')}
         </div>
@@ -1191,8 +1194,8 @@ export class BacktestDashboard {
         <h1 class="fxr-page-title">${live ? 'Live Trade' : 'Testing'}</h1>
         ${live ? '<span class="fxr-mode-pill">Read-only analysis</span>' : ''}
       </div>
-      <nav class="fxr-subnav">
-        ${items.map(([id, ico, lbl]) => `<button class="fxr-subnav-btn ${this.subtab === id ? 'on' : ''}" data-subtab="${id}">${svgIcon(ico, 14)}<span>${lbl}</span></button>`).join('')}
+      <nav class="fxr-subnav" role="tablist" aria-label="${live ? 'Live trade sections' : 'Testing sections'}">
+        ${items.map(([id, ico, lbl]) => `<button type="button" role="tab" aria-selected="${this.subtab === id}" class="fxr-subnav-btn ${this.subtab === id ? 'on' : ''}" data-subtab="${id}">${svgIcon(ico, 14)}<span>${lbl}</span></button>`).join('')}
       </nav>
     `;
   }
@@ -1524,6 +1527,9 @@ export class BacktestDashboard {
         ddHelpOpen: this.ddHelpOpen,
         money, svgIcon,
       });
+    } else if (this.analyticsTab === 'ai') {
+      if (!this.aiStatus) getAiStatus().then((st) => { this.aiStatus = st; if (this.analyticsTab === 'ai') this.render(); });
+      analyticsBody = renderAnalyticsAiHtml({ status: this.aiStatus, messages: this.aiMessages, busy: this.aiBusy, am });
     } else {
       am.session = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0] || null;
       analyticsBody = this._renderSimulationTab(am);
@@ -1543,6 +1549,7 @@ export class BacktestDashboard {
         <button class="fxr-seg-btn ${this.analyticsTab === 'performance' ? 'on' : ''}" data-seg="performance">${svgIcon('performance', 14)}<span>Performance</span></button>
         <button class="fxr-seg-btn ${this.analyticsTab === 'drawdown' ? 'on' : ''}" data-seg="drawdown">${svgIcon('drawdown', 14)}<span>Drawdown</span></button>
         ${this.mode === 'backtest' ? `<button class="fxr-seg-btn ${this.analyticsTab === 'simulation' ? 'on' : ''}" data-seg="simulation">${svgIcon('simulation', 14)}<span>Simulation</span></button>` : ''}
+        <button class="fxr-seg-btn ai-improve-btn ${this.analyticsTab === 'ai' ? 'on' : ''}" data-seg="ai"><span>Ask AI to Improve</span></button>
       </div>
       ${analyticsBody}
     `;
@@ -1550,6 +1557,49 @@ export class BacktestDashboard {
     this._bindAnalyticsEvents(main, am, filterData);
     this._bindSimulationEvents(main, am);
     this._bindChartInteractivity(main);
+    if (this.analyticsTab === 'ai') {
+      this._bindAnalyticsAi(main, am);
+    }
+  }
+
+  _bindAnalyticsAi(main, am) {
+    main.querySelector('[data-ai-clear]')?.addEventListener('click', () => {
+      this.aiMessages = [];
+      this.render();
+    });
+    main.querySelectorAll('[data-ai-q]').forEach((b) => b.addEventListener('click', () => {
+      this._askAnalyticsAi(b.dataset.aiQ, am);
+    }));
+    main.querySelector('[data-ai-form]')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = main.querySelector('[data-ai-input]');
+      const q = inp?.value?.trim();
+      if (!q) return;
+      inp.value = '';
+      this._askAnalyticsAi(q, am);
+    });
+  }
+
+  async _askAnalyticsAi(question, am) {
+    if (!question || this.aiBusy) return;
+    this.aiMessages.push({ role: 'user', content: question });
+    this.aiBusy = true;
+    this.render();
+    const session = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0] || null;
+    const strat = this.strategies.find((s) => s.name === session?.strategy) || null;
+    const context = buildAnalyticsAiContext(am, session, strat);
+    try {
+      const out = await sendAiImproveChat({
+        messages: this.aiMessages.slice(-16).map((m) => ({ role: m.role, content: m.content })),
+        context,
+      });
+      this.aiMessages.push({ role: 'assistant', content: out.text, model: out.model, latencyMs: out.latencyMs });
+    } catch (e) {
+      this.aiMessages.push({ role: 'error', content: e.message || 'AI request failed.' });
+    } finally {
+      this.aiBusy = false;
+      this.render();
+    }
   }
 
   _renderLiveOverview(main, m) {

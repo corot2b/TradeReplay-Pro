@@ -702,7 +702,7 @@ const moreMenu = $('#more-menu');
 const overflows = () => topbar.scrollWidth > topbar.clientWidth;
 const shown = (el) => el.offsetParent !== null;
 function fitHeader() {
-  topbar.classList.remove(...HEADER_STEPS, 'hdr-7');
+  topbar.classList.remove(...HEADER_STEPS, 'hdr-7', 'hdr-8');
   for (const el of topbar.querySelectorAll('.ovf')) el.classList.remove('ovf');
   moreBtn.hidden = true;
   for (const c of HEADER_STEPS) {
@@ -714,9 +714,15 @@ function fitHeader() {
     for (const id of OVERFLOW) {
       if (!overflows()) break;
       const b = document.getElementById(id);
-      if (shown(b)) b.classList.add('ovf'); // ones already hidden (Ext off, pop-out window...) stay out of the menu
+      if (b && shown(b)) b.classList.add('ovf'); // ones already hidden (Ext off, pop-out window...) stay out of the menu
     }
     if (overflows()) topbar.classList.add('hdr-7'); // phones: only the active timeframe (the ▾ lists them all)
+    if (overflows()) topbar.classList.add('hdr-8'); // ultra-narrow viewports: condense mode switcher, symbol & chart type
+    // Still overflowing (<= 360px)? Move chart-type into the overflow menu rather than clipping #more-btn.
+    if (overflows()) {
+      const ct = document.getElementById('chart-type');
+      if (ct && shown(ct)) ct.classList.add('ovf');
+    }
     // No divider left dangling before the spacer or another divider.
     for (const d of topbar.querySelectorAll('.divider')) {
       let n = d.nextElementSibling;
@@ -730,8 +736,9 @@ function fitHeader() {
 
 const moreLabel = (b) => b.querySelector('span')?.textContent.trim() || b.title.split(/[:(：（]/)[0].trim() || b.textContent.trim();
 function renderMoreMenu() {
-  moreMenu.replaceChildren(...OVERFLOW.toReversed().map((id) => document.getElementById(id))
-    .filter((b) => b.classList.contains('ovf'))
+  const ct = document.getElementById('chart-type');
+  const items = OVERFLOW.toReversed().map((id) => document.getElementById(id))
+    .filter((b) => b && b.classList.contains('ovf'))
     .map((b) => {
       const item = document.createElement('button');
       item.className = `more-item${b.classList.contains('on') ? ' on' : ''}`;
@@ -746,7 +753,26 @@ function renderMoreMenu() {
       label.textContent = moreLabel(b);
       item.append(icon, label);
       return item;
-    }));
+    });
+  if (ct?.classList.contains('ovf')) {
+    const row = document.createElement('div');
+    row.className = 'more-item more-select-row';
+    const lbl = document.createElement('span');
+    lbl.textContent = ct.title || 'Chart type';
+    const sel = document.createElement('select');
+    sel.className = 'select more-select';
+    sel.setAttribute('aria-label', ct.getAttribute('aria-label') || 'Chart type');
+    for (const o of ct.options) sel.append(o.cloneNode(true));
+    sel.value = ct.value;
+    sel.addEventListener('change', () => {
+      ct.value = sel.value;
+      ct.dispatchEvent(new Event('change', { bubbles: true }));
+      moreMenu.hidden = true;
+    });
+    row.append(lbl, sel);
+    items.unshift(row);
+  }
+  moreMenu.replaceChildren(...items);
 }
 moreBtn.addEventListener('click', () => {
   if (!moreMenu.hidden) { moreMenu.hidden = true; return; }

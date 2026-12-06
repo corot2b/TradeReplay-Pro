@@ -452,17 +452,17 @@ export class ChartView {
           <input type="range" min="${SYMBOL_SIZE.min}" max="${SYMBOL_SIZE.max}" step="1" aria-label="${t('chart.symbolSize')}"><output></output>
         </label>
         <div class="db-trade" hidden>
-          <button type="button" data-db="trade-buy" class="db-trade-btn is-buy"></button>
-          <button type="button" data-db="trade-sell" class="db-trade-btn is-sell"></button>
+          <button type="button" data-db="trade-buy" class="db-trade-btn is-buy" aria-label="Buy at price"></button>
+          <button type="button" data-db="trade-sell" class="db-trade-btn is-sell" aria-label="Sell at price"></button>
         </div>
-        <button data-db="alert" title="${t('chart.alertAtPrice')}" hidden>${ICON_BELL}</button>
-        <button data-db="labels" class="db-labels" hidden>${ICON_LABELS}</button>
+        <button data-db="alert" title="${t('chart.alertAtPrice')}" aria-label="${t('chart.alertAtPrice')}" hidden>${ICON_BELL}</button>
+        <button data-db="labels" class="db-labels" aria-label="Toggle drawing labels" hidden>${ICON_LABELS}</button>
         <button data-db="edit" title="${t('draw.edit')}" aria-label="${t('draw.edit')}" hidden>${ICON_EDIT}</button>
         <button data-db="fib" title="${t('common.settings')}" aria-label="${t('common.settings')}" hidden>${ICON_GEAR}</button>
         <button data-db="tpl" title="${t('tpl.drawButton')}" aria-label="${t('tpl.drawButton')}" aria-haspopup="dialog">${ICON_TEMPLATE}</button>
         <button data-db="duplicate" title="${t('draw.duplicate')}" aria-label="${t('draw.duplicate')}">${ICON_DUPLICATE}</button>
         <button data-db="lock" title="${t('draw.lock')}" aria-label="${t('draw.lock')}" aria-pressed="false">${ICON_UNLOCK}</button>
-        <button data-db="delete" title="${t('chart.deleteDel')}">${ICON_TRASH}</button>
+        <button data-db="delete" title="${t('chart.deleteDel')}" aria-label="${t('chart.deleteDel')}">${ICON_TRASH}</button>
       </div>
       <div class="hist-hint" hidden>
         <span class="ha-text"></span>

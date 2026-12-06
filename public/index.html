@@ -16,11 +16,13 @@
   <link rel="stylesheet" href="css/premium.css">
   <link rel="stylesheet" href="css/picker.css">
   <link rel="stylesheet" href="css/auth.css">
+  <link rel="stylesheet" href="css/ai.css">
+  <link rel="stylesheet" href="css/polish.css">
   <script src="js/first-paint.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand" id="dash-btn" title="Backtesting Dashboard" role="button" tabindex="0" style="cursor:pointer;">
+    <div class="brand" id="dash-btn" title="Backtesting Dashboard" aria-label="Backtesting Dashboard" role="button" tabindex="0">
       <img src="logo-mark.png" alt="" class="brand-logo" width="57" height="24">
       <span>TradeReplay<span class="brand-pro">PRO</span></span>
     </div>
@@ -30,7 +32,7 @@
       <button type="button" role="tab" data-chart-mode="live" aria-selected="false" title="Live trading chart: MT5 open positions, separate from the backtest chart" data-i18n-title="app.mode.liveTip" data-i18n="app.mode.live">Live</button>
     </div>
 
-    <button id="symbol-btn" class="symbol-btn" title="Change symbol (or just start typing)" data-i18n-title="app.hdr.symbolTip">
+    <button id="symbol-btn" class="symbol-btn" title="Change symbol (or just start typing)" aria-label="Change symbol" data-i18n-title="app.hdr.symbolTip">
       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
       <span id="symbol-ticker">—</span>
     </button>
@@ -45,48 +47,48 @@
     <select id="chart-type" class="select" title="Chart type" aria-label="Chart type" data-i18n-title="app.hdr.chartType" data-i18n-aria-label="app.hdr.chartType"></select>
 
     <div class="divider"></div>
-    <button id="ind-btn" class="tb-btn" title="Indicators and scripts (/)" data-i18n-title="app.hdr.indTip">
+    <button id="ind-btn" class="tb-btn" title="Indicators and scripts (/)" aria-label="Indicators and scripts" data-i18n-title="app.hdr.indTip" data-i18n-aria-label="app.hdr.ind">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 17l5-6 4 4 8-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span data-i18n="app.hdr.ind">Indicators</span>
     </button>
-    <button id="ed-btn" class="tb-btn" title="Script editor: write your own indicators" data-i18n-title="app.hdr.edTip">
+    <button id="ed-btn" class="tb-btn" title="Script editor: write your own indicators" aria-label="Script editor" data-i18n-title="app.hdr.edTip" data-i18n-aria-label="app.hdr.ed">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span data-i18n="app.hdr.ed">Script editor</span>
     </button>
-    <button id="sc-btn" class="tb-btn" title="Screener: find stocks to trade (gainers, unusual volume, breakouts, oversold…)" data-i18n-title="app.hdr.scTip">
+    <button id="sc-btn" class="tb-btn" title="Screener: find stocks to trade (gainers, unusual volume, breakouts, oversold…)" aria-label="Screener" data-i18n-title="app.hdr.scTip" data-i18n-aria-label="app.hdr.sc">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 5h16l-6 7.5V18l-4 2v-7.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
       <span data-i18n="app.hdr.sc">Screener</span>
     </button>
-    <button id="hm-btn" class="tb-btn" title="Heatmap: the largest stocks in the US and 17 other markets, or the top coins, by sector, sized by market cap and coloured by their move" data-i18n-title="app.hdr.hmTip">
+    <button id="hm-btn" class="tb-btn" title="Heatmap: the largest stocks in the US and 17 other markets, or the top coins, by sector, sized by market cap and coloured by their move" aria-label="Heatmap" data-i18n-title="app.hdr.hmTip" data-i18n-aria-label="app.hdr.hm">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 4h9v9H4zM15 4h5v5h-5zM15 11h5v9h-5zM4 15h9v5H4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
       <span data-i18n="app.hdr.hm">Heatmap</span>
     </button>
-    <button id="nw-btn" class="tb-btn" title="News: live headlines ranked by what's moving markets, the economic calendar and earnings" data-i18n-title="app.hdr.nwTip">
+    <button id="nw-btn" class="tb-btn" title="News: live headlines ranked by what's moving markets, the economic calendar and earnings" aria-label="News" data-i18n-title="app.hdr.nwTip" data-i18n-aria-label="app.hdr.nw">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 5h11v14H6.5A1.5 1.5 0 0 1 5 17.5zM16 9h3v8.5a1.5 1.5 0 0 1-3 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 9h5M8 12.5h5M8 16h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
       <span data-i18n="app.hdr.nw">News</span>
     </button>
-    <button id="op-btn" class="tb-btn" title="Options: the option chain of this chart's stock, ETF or coin, with Greeks, expected move, put/call ratio, max pain and unusual activity" data-i18n-title="app.hdr.opTip">
+    <button id="op-btn" class="tb-btn" title="Options: the option chain of this chart's stock, ETF or coin, with Greeks, expected move, put/call ratio, max pain and unusual activity" aria-label="Options" data-i18n-title="app.hdr.opTip" data-i18n-aria-label="app.hdr.op">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 19.5h18" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity="0.55"/><path d="M3 15h8.5L20 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="11.5" cy="15" r="1.7" fill="currentColor"/></svg>
       <span data-i18n="app.hdr.op">Options</span>
     </button>
-    <button id="st-btn" class="tb-btn" title="Strategy tester: backtest results" data-i18n-title="app.hdr.stTip">
+    <button id="st-btn" class="tb-btn" title="Strategy tester: backtest results" aria-label="Strategy tester" data-i18n-title="app.hdr.stTip" data-i18n-aria-label="app.hdr.st">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 19h16M6 15l4-5 3 3 5-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18" cy="6" r="1.6" fill="currentColor"/></svg>
       <span data-i18n="app.hdr.st">Strategy tester</span>
     </button>
-    <button id="rp-btn" class="tb-btn" title="Bar replay: replay history candle by candle and practice trading it" data-i18n-title="app.hdr.rpTip">
+    <button id="rp-btn" class="tb-btn" title="Bar replay: replay history candle by candle and practice trading it" aria-label="Bar replay" data-i18n-title="app.hdr.rpTip" data-i18n-aria-label="app.hdr.rp">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M11 6.5L4.5 12l6.5 5.5zM19.5 6.5L13 12l6.5 5.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
       <span data-i18n="app.hdr.rp">Replay</span>
     </button>
-    <button id="tr-btn" class="tb-btn hide-popout" title="Paper trading: practice with a simulated account (no real money)" data-i18n-title="app.hdr.trTip">
+    <button id="tr-btn" class="tb-btn hide-popout" title="Paper trading: practice with a simulated account (no real money)" aria-label="Paper trading" data-i18n-title="app.hdr.trTip" data-i18n-aria-label="app.hdr.tr">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 7h11l-3-3M20 17H9l3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span data-i18n="app.hdr.tr">Trade</span>
     </button>
-    <button id="alert-btn" class="tb-btn" title="Create a price alert (Alt+A)" data-i18n-title="app.hdr.alertTip">
+    <button id="alert-btn" class="tb-btn" title="Create a price alert (Alt+A)" aria-label="Create price alert" data-i18n-title="app.hdr.alertTip" data-i18n-aria-label="app.hdr.alert">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
       <span data-i18n="app.hdr.alert">Alert</span>
     </button>
     <div class="divider hide-popout"></div>
-    <button id="layout-btn" class="tb-btn hide-popout" title="Chart layout" data-i18n-title="app.hdr.layoutTip"></button>
+    <button id="layout-btn" class="tb-btn hide-popout" title="Chart layout" aria-label="Chart layout" data-i18n-title="app.hdr.layoutTip" data-i18n-aria-label="app.hdr.layoutTip"></button>
 
     <div class="spacer"></div>
 
@@ -336,7 +338,7 @@
     <div class="modal-card alert-card" role="dialog" aria-label="Create alert" data-i18n-aria-label="alert.create">
       <div class="modal-head"><span data-i18n="alert.create">Create alert</span><button class="close" aria-label="Close" data-i18n-aria-label="common.close">×</button></div>
       <form id="alert-form" class="form">
-        <label><span data-i18n="common.symbol">Symbol</span><button type="button" id="al-symbol" class="field-btn"></button></label>
+        <label><span data-i18n="common.symbol">Symbol</span><button type="button" id="al-symbol" class="field-btn" aria-label="Alert symbol"></button></label>
         <label><span data-i18n="alert.condition">Condition</span>
           <select id="al-cond" class="field"><option value="cross" data-i18n="alert.cond.cross">Crossing</option><option value="up" data-i18n="alert.cond.up">Crossing up</option><option value="down" data-i18n="alert.cond.down">Crossing down</option></select>
         </label>

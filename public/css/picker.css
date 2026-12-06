@@ -24,7 +24,7 @@
 }
 .pk-pop[hidden] { display: none; }
 .pk-pop:focus { outline: none; }
-@keyframes pk-in { from { opacity: 0; transform: translateY(-4px) scale(0.975); } }
+@keyframes pk-in { from { opacity: 0.94; transform: translateY(-4px) scale(0.985); } }
 @media (prefers-reduced-motion: reduce) { .pk-pop { animation: none; } }
 
 .pk-menu-head {

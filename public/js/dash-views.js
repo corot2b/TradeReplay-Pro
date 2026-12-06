@@ -64,23 +64,23 @@ export function renderOverviewHtml({
   const shownPct = sessions.length ? (filteredSessions.length / sessions.length) * 100 : 100;
 
   return `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-      <div style="flex:1;min-width:240px;">${subnavHtml}</div>
+    <div class="fxr-overview-top">
+      <div class="fxr-overview-subnav">${subnavHtml}</div>
       <div class="fxr-streak-pill" title="Consecutive days with backtesting or journal activity">${svgIcon('flame', 14)}<span>${streak || 0} day streak!</span></div>
     </div>
 
     <div class="fxr-quick-row">
-      <button class="fxr-quick-card" data-fxr-act="new-backtest">
+      <button type="button" class="fxr-quick-card" data-fxr-act="new-backtest">
         <div class="fxr-hero-ico">${svgIcon('plus', 16)}</div>
-        <div><strong>Backtesting session</strong><span>Start a session</span></div>
+        <div><strong>Backtesting session</strong><span>Start a replay session</span></div>
       </button>
-      <button class="fxr-quick-card" data-fxr-act="new-prop">
+      <button type="button" class="fxr-quick-card" data-fxr-act="new-prop">
         <div class="fxr-hero-ico">${svgIcon('trophy', 16)}</div>
-        <div><strong>Prop firm session</strong><span>Start a challenge</span></div>
+        <div><strong>Prop firm session</strong><span>Simulate evaluation rules</span></div>
       </button>
-      <button class="fxr-quick-card" data-rail="education">
+      <button type="button" class="fxr-quick-card" data-rail="education">
         <div class="fxr-hero-ico">${svgIcon('book', 16)}</div>
-        <div><strong>Tutorials</strong><span>Learn workflows & shortcuts</span></div>
+        <div><strong>Tutorials</strong><span>Workflows &amp; shortcuts</span></div>
       </button>
     </div>
 
@@ -139,7 +139,7 @@ export function renderOverviewHtml({
     </div>
 
     <div class="fxr-session-toolbar">
-      <input type="search" class="fxr-search-input" id="fxr-sess-search" value="${esc(sessionSearch || '')}" placeholder="Search Here… (name, symbol, strategy)" aria-label="Search sessions">
+      <input type="search" class="fxr-search-input" id="fxr-sess-search" value="${esc(sessionSearch || '')}" placeholder="Search sessions by name, symbol, or strategy…" aria-label="Search sessions">
       <div class="fxr-btn-row">
         <select class="fxr-filter-select" id="fxr-sess-type" aria-label="Filter session mode">
           <option value="all" ${sessionFilterType === 'all' ? 'selected' : ''}>All Types</option>
@@ -191,11 +191,11 @@ export function renderOverviewHtml({
                   ${rem.pct != null ? `<i><b style="width:${rem.pct.toFixed(1)}%"></b></i>` : ''}
                 </div>
                 <div class="fxr-sess-actions">
-                  <button class="fxr-icon-btn" data-sess-analytics="${esc(item.id)}" title="Open analytics for session" aria-label="Analytics">${svgIcon('analytics', 15)}</button>
-                  <button class="fxr-icon-btn" data-sess-edit="${esc(item.id)}" title="Session settings" aria-label="Edit session">${svgIcon('edit', 15)}</button>
-                  <button class="fxr-icon-btn" data-sess-dup="${esc(item.id)}" title="Duplicate session" aria-label="Duplicate session">${svgIcon('copy', 15)}</button>
-                  <button class="fxr-icon-btn" data-del-session="${esc(item.id)}" title="Delete session" aria-label="Delete session">${svgIcon('trash', 15)}</button>
-                  <button class="fxr-pill-dark" style="padding:5px 10px;font-size:11.5px;" data-sess-toggle="${esc(item.id)}">${svgIcon('search', 13)}<span>Summary</span></button>
+                  <button type="button" class="fxr-icon-btn" data-sess-analytics="${esc(item.id)}" title="Open analytics for session" aria-label="Analytics">${svgIcon('analytics', 15)}</button>
+                  <button type="button" class="fxr-icon-btn" data-sess-edit="${esc(item.id)}" title="Session settings" aria-label="Edit session">${svgIcon('edit', 15)}</button>
+                  <button type="button" class="fxr-icon-btn" data-sess-dup="${esc(item.id)}" title="Duplicate session" aria-label="Duplicate session">${svgIcon('copy', 15)}</button>
+                  <button type="button" class="fxr-icon-btn fxr-btn-del" data-del-session="${esc(item.id)}" title="Delete session" aria-label="Delete session">${svgIcon('trash', 15)}</button>
+                  <button type="button" class="fxr-pill-dark fxr-sess-summary-btn" data-sess-toggle="${esc(item.id)}" aria-expanded="${isOpen}">${svgIcon(isOpen ? 'chevUp' : 'chevDown', 13)}<span>Summary</span></button>
                 </div>
               </div>
             </div>

@@ -6,15 +6,6 @@
 // module can translate its constants once, at load.
 
 import en from './lang/en.js';
-import zhCN from './lang/zh-CN.js';
-import ja from './lang/ja.js';
-import zhTW from './lang/zh-TW.js';
-import ko from './lang/ko.js';
-import es from './lang/es.js';
-import ptBR from './lang/pt-BR.js';
-import it from './lang/it.js';
-import de from './lang/de.js';
-import fr from './lang/fr.js';
 
 /** name: in its own language (the picker shows it as is); locale: the Intl default for numbers and dates. */
 export const LANGUAGES = [
@@ -29,7 +20,7 @@ export const LANGUAGES = [
   { id: 'de', name: 'Deutsch', locale: 'de-DE' },
   { id: 'fr', name: 'Français', locale: 'fr-FR' },
 ];
-const DICTS = { en, 'zh-CN': zhCN, 'zh-TW': zhTW, ja, ko, es, 'pt-BR': ptBR, it, de, fr };
+const VALID_LANGS = new Set(LANGUAGES.map((l) => l.id));
 const KEY = 'tradereplay.lang';
 
 /**
@@ -58,7 +49,7 @@ function detect() {
   if (typeof document === 'undefined') return 'en';
   try {
     const saved = JSON.parse(localStorage.getItem(KEY));
-    if (DICTS[saved]) return saved;
+    if (VALID_LANGS.has(saved)) return saved;
   } catch { /* no storage */ }
   return langFromLocale(systemTag());
 }
@@ -75,18 +66,26 @@ export const locale = (() => {
   if (lang === 'en' || !sys || langFromLocale(sys) !== lang) return own;
   try { return Intl.getCanonicalLocales(sys)[0]; } catch { return own; }
 })();
-const dict = DICTS[lang];
+
+// Load only the active non-English pack on demand so English sessions don't pay ~830 KB upfront.
+let dict = en;
+if (lang !== 'en') {
+  try {
+    const mod = await import(`./lang/${lang}.js`);
+    if (mod?.default) dict = mod.default;
+  } catch { /* fall back to English strings cleanly */ }
+}
 const plurals = new Intl.PluralRules(locale);
 
 /** The saved language, or null when it follows the system. */
 export function savedLang() {
-  try { const v = JSON.parse(localStorage.getItem(KEY)); return DICTS[v] ? v : null; } catch { return null; }
+  try { const v = JSON.parse(localStorage.getItem(KEY)); return VALID_LANGS.has(v) ? v : null; } catch { return null; }
 }
 
 /** Saves the language (null: follow the system). The caller reloads the page. */
 export function setLang(id) {
   try {
-    if (DICTS[id]) localStorage.setItem(KEY, JSON.stringify(id));
+    if (VALID_LANGS.has(id)) localStorage.setItem(KEY, JSON.stringify(id));
     else localStorage.removeItem(KEY);
   } catch { /* no storage */ }
 }

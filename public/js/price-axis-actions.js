@@ -36,7 +36,7 @@ export class PriceAxisActions {
     this.root.className = 'price-axis-actions';
     this.root.hidden = true;
     const id = `price-axis-menu-${uid()}`;
-    this.root.innerHTML = `<button type="button" class="price-axis-add" aria-haspopup="menu" aria-expanded="false" aria-controls="${id}">${PLUS}</button><span class="price-axis-value"></span>`;
+    this.root.innerHTML = `<button type="button" class="price-axis-add" aria-haspopup="menu" aria-expanded="false" aria-controls="${id}" aria-label="Price axis quick actions">${PLUS}</button><span class="price-axis-value"></span>`;
     this.button = this.root.querySelector('button');
     this.value = this.root.querySelector('span');
     this.guide = doc.createElement('div');
@@ -48,7 +48,7 @@ export class PriceAxisActions {
     this.menu.className = 'menu price-axis-menu';
     this.menu.setAttribute('role', 'menu');
     this.menu.hidden = true;
-    this.menu.innerHTML = `<button type="button" role="menuitem" data-price-action="alert">${BELL}<span></span></button><button type="button" role="menuitem" data-price-action="hline">${LINE}<span></span></button>`;
+    this.menu.innerHTML = `<button type="button" role="menuitem" data-price-action="alert" aria-label="Create price alert at level">${BELL}<span></span></button><button type="button" role="menuitem" data-price-action="hline" aria-label="Draw horizontal line at level">${LINE}<span></span></button>`;
     doc.body.append(this.menu);
 
     this.listen(view.chartEl, 'pointermove', (e) => this.move(e));

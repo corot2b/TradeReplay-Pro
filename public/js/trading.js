@@ -565,7 +565,7 @@ export class TradingPanel {
         <td class="act"><button class="tb-btn" data-tr="close" data-sym="${esc(sym)}">${esc(t('trade.closePos'))}</button></td>
       </tr>`;
     }).join('');
-    if (!rows) return `<div class="st-empty"><b>${esc(t('trade.empty.positions'))}</b><span>${t('trade.empty.positionsHelp')}</span></div>`;
+    if (!rows) return `<div class="st-empty"><b>${esc(t('trade.empty.positions'))}</b><span>${t('trade.empty.positionsHelp')}</span><button type="button" class="btn-primary st-empty-cta" data-tr="new-order">${esc(t('trade.order.openBtn'))}</button></div>`;
     return `<table class="tr-table"><thead><tr><th>${esc(t('common.symbol'))}</th><th>${esc(t('trade.col.side'))}</th><th class="num">${esc(t('trade.col.qty'))}</th><th class="num">${esc(t('trade.col.avg'))}</th><th class="num">${esc(t('common.last'))}</th>
       <th class="num">${esc(t('trade.col.pnl'))}</th><th class="num">%</th><th class="num">${esc(t('trade.sl'))}</th><th class="num">${esc(t('trade.tp'))}</th><th class="act">
       <button class="tb-btn" data-tr="close-all">${esc(t('trade.closeAll'))}</button></th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -583,7 +583,7 @@ export class TradingPanel {
       <td class="num">${fmtPrice(acct.last[o.symbol])}</td>
       <td class="act"><button class="tb-btn" data-tr="cancel" data-id="${esc(o.id)}">${esc(t('trade.cancelOrder'))}</button></td>
     </tr>`).join('');
-    if (!rows) return `<div class="st-empty"><b>${esc(t('trade.empty.orders'))}</b><span>${t('trade.empty.ordersHelp')}</span></div>`;
+    if (!rows) return `<div class="st-empty"><b>${esc(t('trade.empty.orders'))}</b><span>${t('trade.empty.ordersHelp')}</span><button type="button" class="btn-primary st-empty-cta" data-tr="new-order">${esc(t('trade.order.openBtn'))}</button></div>`;
     return `<table class="tr-table"><thead><tr><th>${esc(t('common.symbol'))}</th><th>${esc(t('trade.col.side'))}</th><th>${esc(t('trade.col.type'))}</th><th class="num">${esc(t('trade.col.qty'))}</th><th class="num">${esc(t('common.price'))}</th>
       <th class="num">${esc(t('trade.sl'))}</th><th class="num">${esc(t('trade.tp'))}</th><th class="num">${esc(t('common.last'))}</th><th class="act">
       <button class="tb-btn" data-tr="cancel-all">${esc(t('trade.cancelAll'))}</button></th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -655,6 +655,7 @@ export class TradingPanel {
     const sym = b.dataset.sym;
     const act = b.dataset.tr;
     const at = (s) => ({ price: view?.state.symbol === s ? this.priceOf(view) : undefined, time: this.timeOf(view) });
+    if (act === 'new-order') { this.orderDrawer?.open(); return; }
     if (act === 'open') { this.onPick(sym); return; }
     if (view?.replayPick && acct !== this.live) { this.toast(t('trade.toast.pickStart')); return; }
     if (act === 'close') { const o = at(sym); const r = acct.closePosition(sym, o); if (!r.ok) this.toast(r.error); else { this._syncBackend(view, acct, 'close', { symbol: sym, atPrice: o.price, time: o.time }); this.handleFills(acct, r.fills); } return; }

@@ -166,7 +166,7 @@ export class IntervalBox {
     this.el.innerHTML = `<div class="ivl-title">${t('tf.changeInterval')}</div>
       <input class="ivl-input" autocomplete="off" spellcheck="false" aria-label="${t('tf.interval')}">
       <div class="ivl-meaning" aria-live="polite"></div>
-      <button type="button" class="ivl-search"></button>`;
+      <button type="button" class="ivl-search" aria-label="Open timeframe switcher"></button>`;
     document.body.append(this.el);
     this.input = this.el.querySelector('.ivl-input');
     this.meaning = this.el.querySelector('.ivl-meaning');

@@ -534,30 +534,36 @@
   border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--accent-text);
 }
-.fxr-rail-ring {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  border: 2.5px solid var(--up);
-  display: grid;
-  place-items: center;
-  font: 700 10px var(--num, var(--font));
-  color: var(--up);
+.fxr-rail-bottom {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 .fxr-rail-backdrop { display: none; }
 
 /* Quick Start Cards + Streak */
+.fxr-overview-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.fxr-overview-subnav { flex: 1 1 280px; min-width: 0; }
 .fxr-streak-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+  flex: none;
   padding: 6px 12px;
   border-radius: 999px;
   background: var(--panel);
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
   font: 700 12px var(--num, var(--font));
+  line-height: 1.1;
   color: var(--accent-text);
 }
+.fxr-streak-pill svg { flex: none; display: block; }
 .fxr-quick-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -623,9 +629,11 @@
   border: 1px solid var(--border);
   color: var(--text-strong);
   border-radius: 999px;
-  padding: 7px 14px;
-  font-size: 12.5px;
-  min-width: 210px;
+  padding: 8px 14px;
+  font-size: 13px;
+  flex: 1 1 260px;
+  max-width: 440px;
+  min-width: 220px;
 }
 .fxr-search-input:focus { border-color: var(--accent); outline: none; }
 .fxr-sess-counter {
