@@ -4,11 +4,18 @@
   <meta charset="utf-8">
   <!-- The same policy as server.mjs (PAGE_CSP), for a static copy of the site. Its connect-src also allows any https: server and a local one (Settings → Advanced: Server URL). -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:* wss://data-stream.binance.vision wss://stream.binance.com:9443 wss://fstream.binance.com wss://ws-feed.exchange.coinbase.com wss://stream.bybit.com wss://stream.bytick.com wss://ws.okx.com:8443 wss://streamer.finance.yahoo.com; object-src 'none'; base-uri 'none'; form-action 'self'">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="TradeReplay Pro">
+  <meta name="theme-color" content="#0F0F11">
   <title>TradeReplay Pro</title>
   <meta name="description" content="TradeReplay Pro: live crypto, stocks, forex, futures, 100 indicators, drawing tools, alerts and multi-chart layouts.">
   <link rel="icon" href="favicon.png" type="image/png">
   <link rel="alternate icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/community.css">
   <link rel="stylesheet" href="css/options.css">
@@ -479,6 +486,10 @@
   <div id="ed-new-menu" class="menu" hidden></div>
   <div id="toast" class="toast" hidden></div>
   <div id="alert-toasts" class="alert-toasts" aria-live="assertive"></div>
+  <button id="fs-exit-fab" class="fs-exit-fab" type="button" hidden title="Exit full screen" aria-label="Exit full screen" data-i18n-title="app.hdr.fullscreenExit" data-i18n-aria-label="app.hdr.fullscreenExit">
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 14h6m0 0v6m0-6L3 21m17-7h-6m0 0v6m0-6l7 7M4 10h6m0 0V4m0 6L3 3m17 7h-6m0 0V4m0 6l7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span data-i18n="app.hdr.fullscreenExit">Exit full screen</span>
+  </button>
 
   <script type="module" src="js/main.js"></script>
 </body>

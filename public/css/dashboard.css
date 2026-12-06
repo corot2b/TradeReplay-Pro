@@ -3,6 +3,7 @@
 .dash-overlay {
   position: fixed;
   inset: 0;
+  padding: var(--safe-top, 0px) var(--safe-right, 0px) var(--safe-bottom, 0px) var(--safe-left, 0px);
   z-index: 60;
   background: var(--bg);
   color: var(--text);
@@ -945,10 +946,25 @@
   .fxr-mc-grid { grid-template-columns: repeat(2, 1fr); }
 }
 
+:root.is-pseudo-fs .dash-overlay {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "main";
+}
+:root.is-pseudo-fs .fxr-topbar,
+:root.is-pseudo-fs .fxr-rail,
+:root.is-pseudo-fs .fxr-backdrop {
+  display: none !important;
+}
+.fxr-icon-btn.on {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
 @media (max-width: 560px) {
+  .fxr-brand-lockup span,
   .fxr-top-right [data-rail="education"],
-  .fxr-top-right [data-rail="settings"],
-  .fxr-top-right [data-fxr-act="fullscreen"] {
+  .fxr-top-right [data-rail="settings"] {
     display: none;
   }
   .fxr-topbar .fxr-pill-blue { padding: 6px 10px; font-size: 11.5px; }

@@ -1032,12 +1032,12 @@ function syncTitle() {
 }
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, ms = 2400) {
   const el = $('#toast');
   el.textContent = msg;
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 2400);
+  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
 $('#chart-type').addEventListener('change', (e) => activeView?.setChartType(e.target.value));
@@ -1070,42 +1070,109 @@ $('#wl-btn').addEventListener('click', () => {
 });
 
 // Theme: light/dark Gold & Black palette (js/theme.js)
+function syncThemeColor(mode = currentMode()) {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', mode === 'light' ? '#FCFBFB' : '#0F0F11');
+}
 function applyTheme(name) {
   document.documentElement.dataset.theme = name;
   store.set('theme', name);
+  syncThemeColor(name);
   applyAppearance();
 }
+syncThemeColor();
 $('#theme-btn').addEventListener('click', () => applyTheme(currentMode() === 'light' ? 'dark' : 'light'));
+
+const getNativeFullscreenElement = () => (
+  document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement
+);
+const isPseudoFs = () => document.documentElement.classList.contains('is-pseudo-fs');
+let pseudoFsTipShown = false;
+
+function dispatchFsResize() {
+  window.dispatchEvent(new Event('resize'));
+  requestAnimationFrame(() => {
+    fitHeader();
+    window.dispatchEvent(new Event('resize'));
+  });
+}
+
+function enterPseudoFullscreen() {
+  document.documentElement.classList.add('is-pseudo-fs', 'is-fullscreen');
+  syncFullscreen();
+  dispatchFsResize();
+  const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isStandalone = !!window.navigator.standalone || window.matchMedia?.('(display-mode: standalone)')?.matches;
+  if (isIos && !isStandalone && !pseudoFsTipShown) {
+    pseudoFsTipShown = true;
+    toast('Full screen active. Tip: Share → Add to Home Screen hides Safari bars.', 4500);
+  }
+}
+
+function exitPseudoFullscreen() {
+  document.documentElement.classList.remove('is-pseudo-fs', 'is-fullscreen');
+  syncFullscreen();
+  dispatchFsResize();
+}
 
 function toggleFullscreen() {
   const doc = document;
   const docEl = doc.documentElement;
-  const isFs = !!(doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement);
-  if (!isFs) {
+  const nativeEl = getNativeFullscreenElement();
+  if (!nativeEl && !isPseudoFs()) {
     const req = docEl.requestFullscreen || docEl.webkitRequestFullscreen || docEl.mozRequestFullScreen || docEl.msRequestFullscreen;
-    if (req) req.call(docEl).catch(() => {});
-  } else {
-    const exit = doc.exitFullscreen || doc.webkitExitFullscreen || doc.mozCancelFullScreen || doc.msExitFullscreen;
-    if (exit) exit.call(doc).catch(() => {});
+    if (req) {
+      try {
+        const res = req.call(docEl);
+        if (res && typeof res.then === 'function') {
+          res.catch(() => enterPseudoFullscreen());
+        } else {
+          // Safari/WebKit may return undefined; fall back if native fullscreen did not engage.
+          setTimeout(() => {
+            if (!getNativeFullscreenElement() && !isPseudoFs()) enterPseudoFullscreen();
+          }, 300);
+        }
+      } catch {
+        enterPseudoFullscreen();
+      }
+    } else {
+      enterPseudoFullscreen();
+    }
+    return;
   }
+  if (nativeEl) {
+    const exit = doc.exitFullscreen || doc.webkitExitFullscreen || doc.mozCancelFullScreen || doc.msExitFullscreen;
+    if (exit) {
+      try { Promise.resolve(exit.call(doc)).catch(() => exitPseudoFullscreen()); } catch { exitPseudoFullscreen(); }
+    }
+  }
+  if (isPseudoFs()) exitPseudoFullscreen();
 }
 
 function syncFullscreen() {
-  const doc = document;
-  const isFs = !!(doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement);
-  document.documentElement.classList.toggle('is-fullscreen', isFs);
-  const btn = $('#fullscreen-btn');
-  if (btn) {
+  const docEl = document.documentElement;
+  const nativeFs = !!getNativeFullscreenElement();
+  if (nativeFs) docEl.classList.remove('is-pseudo-fs');
+  const pseudoFs = isPseudoFs();
+  const isFs = nativeFs || pseudoFs;
+  docEl.classList.toggle('is-fullscreen', isFs);
+  const label = isFs ? t('app.hdr.fullscreenExit') : t('app.hdr.fullscreen');
+  for (const btn of [$('#fullscreen-btn'), document.querySelector('[data-fxr-act="fullscreen"]'), moreMenu.querySelector('[data-for="fullscreen-btn"]')]) {
+    if (!btn) continue;
     btn.classList.toggle('on', isFs);
-    btn.title = isFs ? t('app.hdr.fullscreenExit') : t('app.hdr.fullscreen');
-    btn.setAttribute('aria-label', btn.title);
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
   }
+  const fab = $('#fs-exit-fab');
+  if (fab) fab.hidden = !pseudoFs;
 }
 
 $('#fullscreen-btn')?.addEventListener('click', toggleFullscreen);
+$('#fs-exit-fab')?.addEventListener('click', toggleFullscreen);
 ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach((ev) => {
   document.addEventListener(ev, syncFullscreen);
 });
+syncFullscreen();
 
 applyAppearance();
 
@@ -1908,6 +1975,7 @@ document.addEventListener('keydown', (e) => {
     if (tfBar.closeMenu()) return;
     if (settingsOpen()) { closeSettings(); return; }
     if (activeView?.cancelDrawing()) return;
+    if (isPseudoFs()) { exitPseudoFullscreen(); return; }
     selectTool('cursor');
     return;
   }
