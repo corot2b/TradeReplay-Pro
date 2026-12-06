@@ -1,6 +1,7 @@
 // Minimal client & view for Dashboard -> Analytics -> "Ask AI to Improve"
 
 import { apiUrl, dataMode } from './env.js';
+import { sessionOfHour, tzParts } from './metrics.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -37,36 +38,52 @@ export async function sendAiImproveChat({ messages, context }) {
 
 export function buildAnalyticsAiContext(am, session = null, strategy = null) {
   const trades = Array.isArray(am?.trades) ? am.trades : [];
-  const sortedSess = [...(am?.sessionRows || [])].sort((a, b) => (b.pnl || 0) - (a.pnl || 0));
-  const sortedPairs = [...(am?.symbolRows || [])].sort((a, b) => (b.pnl || 0) - (a.pnl || 0));
+  const tz = am?.timeZone || 'UTC';
+  const packRow = (r) => (r ? {
+    label: r.label,
+    trades: Number(r.total) || 0,
+    wins: Number(r.wins) || 0,
+    losses: Number(r.losses) || 0,
+    winRatePct: r.pct == null ? null : Number(r.pct.toFixed(1)),
+    pnl: Number((Number(r.pnl) || 0).toFixed(2)),
+  } : null);
+  const sortedSess = [...(am?.bySession || [])].filter((r) => (r?.total || 0) > 0).sort((a, b) => (b.pnl || 0) - (a.pnl || 0));
+  const sortedPairs = [...(am?.bySymbol || [])].filter((r) => (r?.total || 0) > 0).sort((a, b) => (b.pnl || 0) - (a.pnl || 0));
 
   return {
     scope: session ? session.name : 'Selected analytics scope',
     strategy: strategy ? { name: strategy.name, rules: strategy.rules || '' } : null,
     summary: {
       totalTrades: trades.length,
-      winRatePct: Number((am?.winRate || 0).toFixed(1)),
+      wins: Number(am?.winCount || 0),
+      losses: Number(am?.lossCount || 0),
+      breakeven: Number(am?.beCount || 0),
+      winRatePct: am?.winRate == null ? null : Number(am.winRate.toFixed(1)),
       profitFactor: am?.profitFactor == null ? null : Number(am.profitFactor.toFixed(2)),
+      payoffRatio: am?.payoffRatio == null ? null : Number(am.payoffRatio.toFixed(2)),
       expectancy: Number((am?.expectancy || 0).toFixed(2)),
       netPnl: Number((am?.netPnl || 0).toFixed(2)),
       maxDrawdownPct: Number((am?.maxDdPct || 0).toFixed(2)),
       avgWin: Number((am?.avgWin || 0).toFixed(2)),
       avgLoss: Number((am?.avgLoss || 0).toFixed(2)),
       avgR: am?.avgR == null ? null : Number(am.avgR.toFixed(2)),
+      rCount: Number(am?.rCount || 0),
     },
-    bestSession: sortedSess[0] || null,
-    worstSession: sortedSess.length > 1 ? sortedSess[sortedSess.length - 1] : null,
-    bestSymbol: sortedPairs[0] || null,
-    worstSymbol: sortedPairs.length > 1 ? sortedPairs[sortedPairs.length - 1] : null,
-    recentTrades: trades.slice(-20).map((t) => ({
-      symbol: t.symbol,
-      side: t.side,
-      pnl: Number((Number(t.pnl) || 0).toFixed(2)),
-      r: Number.isFinite(Number(t.r)) ? Number(Number(t.r).toFixed(2)) : null,
-      sl: t.sl ?? null,
-      tp: t.tp ?? null,
-      session: t.session || null,
-    })),
+    bestSession: packRow(sortedSess[0] || null),
+    worstSession: sortedSess.length > 1 ? packRow(sortedSess[sortedSess.length - 1]) : null,
+    bestSymbol: packRow(sortedPairs[0] || null),
+    worstSymbol: sortedPairs.length > 1 ? packRow(sortedPairs[sortedPairs.length - 1]) : null,
+    recentTrades: trades.slice(-20).map((t) => {
+      const ts = t.openTime || t.closeTime;
+      return {
+        symbol: t.symbol,
+        side: t.side,
+        pnl: Number((Number(t.pnl) || 0).toFixed(2)),
+        r: t.risk ? Number((t.pnl / t.risk).toFixed(2)) : null,
+        hasInitialStop: !!t.risk,
+        session: ts ? sessionOfHour(tzParts(ts, tz).hour).label : null,
+      };
+    }),
   };
 }
 
