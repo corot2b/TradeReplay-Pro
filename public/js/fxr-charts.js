@@ -105,7 +105,7 @@ export function equityAreaSvg(points, optsOrHeight = 220) {
     `).join('')}
     <line x1="${pad.l}" y1="${yZero.toFixed(1)}" x2="${w - pad.r}" y2="${yZero.toFixed(1)}" stroke="var(--hairline-strong)" stroke-dasharray="4 4"/>
     <path class="fxr-equity-area" d="${areaPath}" fill="url(#${uid})"/>
-    <path class="fxr-equity-line" pathLength="1" d="${linePath}" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="filter:drop-shadow(0 2px 8px color-mix(in srgb, var(--accent) 50%, transparent))"/>
+    <path class="fxr-equity-line" pathLength="1" d="${linePath}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
     ${dots}
     ${xTicks}
     ${hitTargets}
@@ -153,7 +153,7 @@ export function profitFactorRingSvg(pf, label = null) {
   return `<svg viewBox="0 0 58 58" width="56" height="56" class="fxr-svg fxr-donut-wrap" role="img" aria-label="Profit factor ${escAttr(fill)}">
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--border)" stroke-width="${sw}"/>
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" pathLength="100"
-      stroke-dasharray="${(pct * 100).toFixed(1)} 100" class="fxr-ring-sweep" transform="rotate(-90 ${cx} ${cy})" style="filter:drop-shadow(0 0 4px ${color}88)"/>
+      stroke-dasharray="${(pct * 100).toFixed(1)} 100" class="fxr-ring-sweep" transform="rotate(-90 ${cx} ${cy})"/>
     <text x="${cx}" y="${cy + 4}" fill="${color}" font-size="10.5" font-weight="700" text-anchor="middle" font-family="var(--font)">${escAttr(fill)}</text>
   </svg>`;
 }
@@ -373,8 +373,7 @@ export function divergingRowsSvg(rows, height = 180, showRate = false) {
       return `<text x="${pad.l - 8}" y="${(y + 3.5).toFixed(1)}" fill="var(--muted)" font-size="10" text-anchor="end" font-family="var(--font)">${escAttr(r.label)}</text>
         ${neg > 0.5 ? `<rect class="fxr-bar-hit" x="${(cx - neg).toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${neg.toFixed(1)}" height="${barH}" rx="3" fill="var(--down)" opacity="0.82" data-label="${escAttr(r.label)} Losses" data-val="${usd(-Math.abs(r.neg || 0))}" style="--i:${i}"/>` : ''}
         ${pos > 0.5 ? `<rect class="fxr-bar-hit" x="${cx.toFixed(1)}" y="${(y - barH / 2).toFixed(1)}" width="${pos.toFixed(1)}" height="${barH}" rx="3" fill="var(--up)" opacity="0.82" data-label="${escAttr(r.label)} Wins" data-val="${usd(r.pos || 0)}" style="--i:${i}"/>` : ''}
-        ${showRate && Number.isFinite(rate) ? `<g><rect x="${w - pad.r + 4}" y="${(y - 9).toFixed(1)}" width="56" height="18" rx="5" fill="color-mix(in srgb, ${rate >= 50 ? 'var(--up)' : 'var(--down)'} 20%, transparent)"/>
-          <text x="${w - pad.r + 32}" y="${(y + 4).toFixed(1)}" fill="${rate >= 50 ? 'var(--up)' : 'var(--down)'}" font-size="10" font-weight="700" text-anchor="middle" font-family="var(--num, var(--font))">${rate.toFixed(rate % 1 === 0 ? 0 : 1)}%</text></g>` : ''}`;
+        ${showRate && Number.isFinite(rate) ? `<text x="${w - 8}" y="${(y + 4).toFixed(1)}" fill="${rate >= 50 ? 'var(--up)' : 'var(--down)'}" font-size="10.5" font-weight="700" text-anchor="end" font-family="var(--num, var(--font))">${rate.toFixed(rate % 1 === 0 ? 0 : 1)}%</text>` : ''}`;
     }).join('')}
   </svg>`;
 }

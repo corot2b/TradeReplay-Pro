@@ -109,15 +109,15 @@ kbd { font: 11px var(--mono); color: var(--muted); margin-left: auto; }
 /* Two independent chart workspaces: the backtest chart and the live-trading chart. */
 .chart-mode-switch {
   display: flex; gap: 2px; padding: 2px; flex: none;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
 }
 .chart-mode-switch button {
-  height: 26px; padding: 0 9px; border-radius: 6px;
+  height: 24px; padding: 0 9px; border-radius: 4px;
   font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap;
 }
 .chart-mode-switch button:hover { color: var(--text-strong); background: var(--panel-2); }
-.chart-mode-switch button.on { color: var(--accent-text); background: var(--accent-soft); }
-.chart-mode-switch button[data-chart-mode="live"].on { color: #fff; background: #2E7DD7; }
+.chart-mode-switch button.on { color: var(--text-strong); background: var(--panel-2); }
+.chart-mode-switch button[data-chart-mode="live"].on { color: var(--on-accent); background: var(--accent); }
 /* Replay and the strategy tester belong to the backtest chart only. */
 body[data-chart-mode="live"] #rp-btn, body[data-chart-mode="live"] #st-btn { display: none; }
 
@@ -130,8 +130,8 @@ body[data-chart-mode="live"] #rp-btn, body[data-chart-mode="live"] #st-btn { dis
 .symbol-btn:hover, .tb-btn:hover, .tf:hover { background: var(--panel-2); }
 
 .btn-group { display: flex; gap: 1px; flex: none; }
-.tf { height: 32px; min-width: 32px; padding: 0 7px; border-radius: var(--radius); color: var(--text); font-weight: 600; }
-.tf.on { color: var(--accent-text); background: var(--accent-soft); }
+.tf { height: 32px; min-width: 32px; padding: 0 7px; border-radius: 4px; color: var(--text); font-weight: 600; }
+.tf.on { color: var(--accent-text); background: var(--panel-2); }
 /* Timeframes (js/timeframe-ui.js): the ▾ menu button, a non-favourite active timeframe, the menu
    (groups side by side, a star per row) and the "Change interval" box. */
 .tf.tf-more { min-width: 20px; padding: 0 5px; color: var(--muted); display: grid; place-items: center; }
@@ -207,11 +207,10 @@ body[data-chart-mode="live"] #rp-btn, body[data-chart-mode="live"] #st-btn { dis
   right: calc(10px + var(--safe-right));
   z-index: 65;
   display: inline-flex; align-items: center; gap: 6px;
-  height: 34px; padding: 0 11px; border-radius: 999px;
-  background: rgba(23, 23, 26, 0.84);
+  height: 34px; padding: 0 11px; border-radius: 6px;
+  background: var(--panel);
   color: var(--text-strong);
   border: 1px solid var(--border);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   box-shadow: var(--shadow);
   font-size: 12px; font-weight: 600;
   opacity: 0.9;
@@ -250,7 +249,7 @@ body[data-chart-mode="live"] #rp-btn, body[data-chart-mode="live"] #st-btn { dis
 .tool-group { position: relative; display: flex; }
 .tool-group > button[data-tool], #clear-drawings, #magnet-btn { width: 36px; height: 36px; display: grid; place-items: center; }
 .toolbar button[data-tool]:hover, #clear-drawings:hover, #magnet-btn:hover { background: var(--panel-2); }
-.toolbar button.on { color: var(--accent-text); background: var(--accent-soft); }
+.toolbar button.on { color: var(--accent-text); background: var(--panel-2); }
 .tool-more {
   position: absolute; right: -5px; top: 0; bottom: 0; width: 10px;
   opacity: 0; transition: opacity 0.12s;
@@ -496,13 +495,13 @@ body.popout .hide-popout { display: none; }
 .lg-title .lg-name[hidden] { display: none; }
 .charts:not([data-layout="1"]):not(.has-max) .lg-title .lg-name { font-size: 13px; }
 .lg-mkt-status {
-  display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 99px;
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 5px; border-radius: 4px;
   font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; text-shadow: none;
-  background: var(--panel-2); color: var(--muted); border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--muted);
 }
 .lg-mkt-status[hidden] { display: none; }
-.lg-mkt-status[data-state="live"] { color: var(--up); border-color: color-mix(in srgb, var(--up) 40%, transparent); background: color-mix(in srgb, var(--up) 12%, transparent); }
-.lg-mkt-status[data-state="replay"] { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
+.lg-mkt-status[data-state="live"] { color: var(--up); }
+.lg-mkt-status[data-state="replay"] { color: var(--accent-text); }
 .lg-mkt-status[data-state="error"] { color: var(--down); }
 .lg-meta { color: var(--muted); }
 .lg-buy-sell { display: flex; align-items: center; gap: 6px; margin: 3px 0 4px; pointer-events: auto; }
@@ -1881,8 +1880,8 @@ input.cs-color, input.cs-color.pk-color {
 .bracket-pick-banner {
   position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 10;
   display: inline-flex; align-items: center; gap: 8px;
-  padding: 6px 10px; border-radius: 999px;
-  background: var(--glass-bg-deep, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  padding: 6px 10px; border-radius: 6px;
+  background: var(--panel); border: 1px solid var(--border);
   color: var(--text-strong); font-size: 12px; font-weight: 600;
   box-shadow: var(--shadow);
 }
@@ -1890,7 +1889,7 @@ input.cs-color, input.cs-color.pk-color {
 .bp-dot.bp-sl { background: var(--down); }
 .bp-dot.bp-tp { background: var(--up); }
 .bracket-pick-banner button {
-  padding: 2px 8px; border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 11px;
+  padding: 2px 8px; border-radius: 4px; background: var(--panel-2); color: var(--text); font-size: 11px;
 }
 
 /* ---------------- Paper trading panel (Positions / Orders / History / Account) ---------------- */
@@ -2006,7 +2005,7 @@ select.field, .pe-field select, .pop-field select, .st-props select {
 :is(.hist-ask, .hist-hint) .tb-btn:hover { background: var(--panel-2); }
 .hist-loading {
   position: absolute; left: 10px; bottom: 36px; z-index: 6; pointer-events: none;
-  padding: 3px 9px; border-radius: 999px; font-size: 11.5px; color: var(--muted);
+  padding: 3px 9px; border-radius: 4px; font-size: 11.5px; color: var(--muted);
   background: var(--panel); border: 1px solid var(--border);
 }
 .dl-btn { display: inline-flex; align-items: center; gap: 3px; padding: 0 2px; color: var(--accent-text); font-variant-numeric: tabular-nums; }

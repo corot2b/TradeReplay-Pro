@@ -14,13 +14,11 @@
   overflow-y: auto;
   padding: 8px;
   color: var(--text);
-  background: linear-gradient(155deg, var(--glass-sheen, rgba(255, 255, 255, 0.08)), transparent 46%), var(--glass-bg-deep, color-mix(in srgb, var(--panel) 90%, transparent));
-  border: 1px solid var(--hairline-strong);
-  border-radius: 15px;
-  box-shadow: var(--glass-shadow, 0 28px 70px -20px rgba(0, 0, 0, 0.8)), inset 0 1px 0 var(--glass-rim, rgba(255, 255, 255, 0.16));
-  backdrop-filter: blur(22px) saturate(165%);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
-  animation: pk-in 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  animation: pk-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .pk-pop[hidden] { display: none; }
 .pk-pop:focus { outline: none; }

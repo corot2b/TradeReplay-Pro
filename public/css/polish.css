@@ -183,30 +183,37 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
   gap: 14px;
 }
 .fxr-hero-ico {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
   display: grid;
   place-items: center;
   flex: none;
-  background: var(--accent-soft);
+  background: var(--panel-2);
   color: var(--accent-text);
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  border: 1px solid var(--border);
+}
+.fxr-quick-card .fxr-hero-ico {
+  width: 24px;
+  height: 24px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
 }
 .fxr-quick-card[data-fxr-act="new-backtest"] .fxr-hero-ico {
-  background: var(--tone-backtest-soft, var(--accent-soft));
+  background: transparent;
   color: var(--tone-backtest-text, var(--accent-text));
-  border-color: color-mix(in srgb, var(--tone-backtest, var(--accent)) 30%, transparent);
+  border-color: transparent;
 }
 .fxr-quick-card[data-fxr-act="new-prop"] .fxr-hero-ico {
-  background: var(--tone-prop-soft, var(--accent-soft));
+  background: transparent;
   color: var(--tone-prop-text, var(--accent-text));
-  border-color: color-mix(in srgb, var(--tone-prop, var(--accent)) 30%, transparent);
+  border-color: transparent;
 }
 .fxr-quick-card[data-rail="education"] .fxr-hero-ico {
-  background: var(--tone-edu-soft, var(--accent-soft));
+  background: transparent;
   color: var(--tone-edu-text, var(--accent-text));
-  border-color: color-mix(in srgb, var(--tone-edu, var(--up)) 30%, transparent);
+  border-color: transparent;
 }
 .fxr-quick-card strong { font-size: 14px; font-weight: 650; }
 .fxr-quick-card span { font-size: 12px; color: var(--muted); }
