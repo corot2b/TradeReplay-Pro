@@ -16,9 +16,6 @@ import {
   renderOverviewHtml, renderSessionDetailHtml, renderAnalyticsFilterBarHtml,
   renderPerformanceTabHtml, renderDrawdownTabHtml, renderEducationHtml,
 } from './dash-views.js';
-import { buildTradeAnalysis } from './ai/analysis.js';
-import { renderSuggestionsHtml, bindSuggestions } from './ai/suggestions.js';
-import * as aiApi from './ai/client.js';
 
 const SESSIONS_KEY = 'tradereplay.sessions';
 const STRATEGIES_KEY = 'tradereplay.strategies';
@@ -111,7 +108,6 @@ const ICO = {
   performance: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
   drawdown: '<path d="M3 7l6 6 4-4 8 8"/><path d="M15 17h6v-6"/>',
   simulation: '<path d="M2 12h4l2.5-6 5 12 2.5-6H22"/>',
-  spark: '<path d="M12 3l1.9 5.4L19 10.5l-5.1 2.1L12 18l-1.9-5.4L5 10.5l5.1-2.1z"/><path d="M18.5 15.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20 17 22M18 2H6v7a6 6 0 0 0 12 0V2z"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
@@ -144,12 +140,7 @@ export class BacktestDashboard {
     this.activeAccountId = localStorage.getItem('tradereplay.mt5Active') || this.accounts[0]?.id || null;
     this.rail = 'testing';
     this.subtab = 'dashboard'; // dashboard | sessions | trades | analytics
-    this.analyticsTab = 'performance'; // performance | drawdown | simulation | suggestions
-    this.aiScope = 'session';
-    this.aiAnalysis = null;
-    this.aiNarrative = null;
-    this.aiNarrativeLoading = false;
-    this.aiNarrativeError = null;
+    this.analyticsTab = 'performance'; // performance | drawdown | simulation
     this.sessions = loadList(SESSIONS_KEY, DEFAULT_SESSIONS);
     this.sessions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     document.addEventListener('visibilitychange', () => this.checkpoint());
@@ -1533,8 +1524,6 @@ export class BacktestDashboard {
         ddHelpOpen: this.ddHelpOpen,
         money, svgIcon,
       });
-    } else if (this.analyticsTab === 'suggestions' && !liveMode) {
-      analyticsBody = this._renderSuggestionsTab();
     } else {
       am.session = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0] || null;
       analyticsBody = this._renderSimulationTab(am);
@@ -1554,7 +1543,6 @@ export class BacktestDashboard {
         <button class="fxr-seg-btn ${this.analyticsTab === 'performance' ? 'on' : ''}" data-seg="performance">${svgIcon('performance', 14)}<span>Performance</span></button>
         <button class="fxr-seg-btn ${this.analyticsTab === 'drawdown' ? 'on' : ''}" data-seg="drawdown">${svgIcon('drawdown', 14)}<span>Drawdown</span></button>
         ${this.mode === 'backtest' ? `<button class="fxr-seg-btn ${this.analyticsTab === 'simulation' ? 'on' : ''}" data-seg="simulation">${svgIcon('simulation', 14)}<span>Simulation</span></button>` : ''}
-        ${this.mode === 'backtest' ? `<button class="fxr-seg-btn ${this.analyticsTab === 'suggestions' ? 'on' : ''}" data-seg="suggestions">${svgIcon('spark', 14)}<span>AI Suggestions</span></button>` : ''}
       </div>
       ${analyticsBody}
     `;
@@ -1562,116 +1550,6 @@ export class BacktestDashboard {
     this._bindAnalyticsEvents(main, am, filterData);
     this._bindSimulationEvents(main, am);
     this._bindChartInteractivity(main);
-    if (this.analyticsTab === 'suggestions' && !liveMode) {
-      bindSuggestions(main, {
-        onScope: (scope) => {
-          if (scope !== this.aiScope) this.aiNarrative = null;
-          this.aiScope = scope === 'all' ? 'all' : 'session';
-          this.render();
-        },
-        onRefresh: () => { this.aiNarrative = null; this.render(); },
-        onNarrate: () => this._writeAiNarrative(),
-        onSaveRules: (text) => this._saveStrategyRules(text),
-      });
-    }
-  }
-
-  /** The running session and the strategy entry that holds its rules. */
-  _sessionStrategy() {
-    const session = this.sessions.find((s) => s.id === this.activeSessionId) || this.sessions[0] || null;
-    const name = session?.strategy || '';
-    const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    const strat = this.strategies.find((s) => norm(s.name) === norm(name))
-      || (name ? this.strategies.find((s) => norm(s.name).includes(norm(name)) || norm(name).includes(norm(s.name))) : null)
-      || null;
-    return { session, strat, name };
-  }
-
-  /** Deterministic review of recorded trades, shared by the suggestions page and the panel. */
-  _suggestionsAnalysis() {
-    const { session, strat } = this._sessionStrategy();
-    const v = this.getView?.();
-    const useBars = this.aiScope === 'session' && v?.bars?.length && v?.session?.id === session?.id;
-    return buildTradeAnalysis({
-      sessions: this.sessions,
-      scope: this.aiScope,
-      activeSessionId: session?.id || null,
-      rulesInput: strat?.rules || null,
-      bars: useBars ? v.bars : null,
-      tfSec: useBars ? v.tf?.sec || null : null,
-    });
-  }
-
-  _renderSuggestionsTab() {
-    const { session, strat, name } = this._sessionStrategy();
-    let analysis = null;
-    let error = null;
-    try {
-      analysis = this._suggestionsAnalysis();
-      this.aiAnalysis = analysis;
-    } catch (e) {
-      this.aiAnalysis = null;
-      error = e.message;
-    }
-    return renderSuggestionsHtml({
-      analysis,
-      error,
-      scope: this.aiScope,
-      narrative: this.aiNarrative,
-      narrativeLoading: this.aiNarrativeLoading,
-      narrativeError: this.aiNarrativeError || null,
-      rulesText: strat?.rules ?? '',
-      rulesStrategyName: strat?.name || name || session?.name || null,
-    });
-  }
-
-  /** Saves the edited rule text on the session's strategy (creating one if it has none). */
-  _saveStrategyRules(text) {
-    const { session, strat, name } = this._sessionStrategy();
-    const value = String(text || '').trim();
-    if (strat) strat.rules = value;
-    else this.strategies.push({ id: `s_${Date.now().toString(36)}`, name: name || session?.name || 'Session strategy', rules: value });
-    saveList(STRATEGIES_KEY, this.strategies);
-    this.aiNarrative = null;
-    this.aiAnalysis = null;
-    this.render();
-  }
-
-  /** Optional model narrative. It never replaces the computed review above it. */
-  async _writeAiNarrative() {
-    if (!this.aiAnalysis || this.aiNarrativeLoading) return;
-    const a = this.aiAnalysis;
-    const compact = {
-      sample: a.sample,
-      metrics: {
-        winRate: a.metrics.winRate, profitFactor: a.metrics.profitFactorLabel,
-        expectancy: a.metrics.expectancy, netPnl: a.metrics.netPnl, maxDdPct: a.metrics.maxDdPct,
-      },
-      mistakes: (a.mistakes || []).map((m) => ({ title: m.title, count: m.sampleSize, pnl: m.pnl, confidence: m.confidence })),
-      positives: (a.positives || []).map((p) => ({ title: p.title, count: p.sampleSize })),
-      progress: a.progress?.direction || null,
-      coverage: a.coverage,
-    };
-    this.aiNarrativeLoading = true;
-    this.aiNarrativeError = null;
-    this.render();
-    try {
-      const out = await aiApi.chat({
-        messages: [{
-          role: 'user',
-          content: 'Write a concise, factual review of this trader using only this computed review JSON. Five short paragraphs at most: overall, main leak, main strength, one concrete action, and what the data cannot tell us. Do not invent numbers.',
-        }],
-        context: compact,
-      });
-      this.aiNarrative = out.text;
-    } catch (e) {
-      this.aiNarrativeError = e.offline
-        ? 'The model is offline, so no narrative was written. The computed review above is still valid.'
-        : `The narrative could not be written (${e.message}). The computed review above is still valid.`;
-    } finally {
-      this.aiNarrativeLoading = false;
-      this.render();
-    }
   }
 
   _renderLiveOverview(main, m) {

@@ -33,7 +33,6 @@ import { oandaKey, testOanda, clearOandaCaches, handleOanda } from './lib/oanda.
 import { exnessKey, handleExness } from './lib/exness.mjs';
 import { TradeReplayDB } from './lib/db.mjs';
 import { createBackend, isBackendPath } from './lib/backend.mjs';
-import { createAIService } from './lib/ai.mjs';
 import os from 'node:os';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -100,7 +99,6 @@ const YAHOO_HOSTS = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
 const cache = new Map();
 let backendDb = null;
 let backend = null;
-let aiService = null;
 let mt5State = { connected: false, updatedAt: null, account: null, positions: [], deals: [], lastError: null, notice: null, connectorAt: null };
 let mt5Token = randomBytes(32).toString('hex');
 // The account added in TradeReplay Pro's "Add account" form (server/login/investor password), used by the
@@ -1550,8 +1548,7 @@ async function routeRequest(req, res) {
 export function startServer({ port = PORT, host = HOST, dataDir = null } = {}) {
   backendDb?.close?.();
   backendDb = new TradeReplayDB(dataDir);
-  aiService ??= createAIService();
-  backend = createBackend({ db: backendDb, readJson, sendPrivate, ai: aiService });
+  backend = createBackend({ db: backendDb, readJson, sendPrivate });
   if (dataDir && !cryptocap.file) cryptocap = new CryptocapStore({ dir: dataDir });
   if (dataDir && !history) history = new History({ dir: dataDir, sources: { yahoo: { first: async () => null, month: null } } });
   // Keep the MT5 bridge token across restarts, so the EA's saved settings keep working.

@@ -377,17 +377,6 @@ export class DrawingLayer {
     return item;
   }
 
-  /** Add a drawing made by the assistant (accepting an AI concept). Duplicates are ignored. */
-  addExternal(item) {
-    if (!item || !TOOLS[item.type]) return null;
-    if (item.aiConceptId && this.items.some((d) => d.aiConceptId === item.aiConceptId)) return null;
-    this._syncStored();
-    const clean = { ...item, id: item.id || crypto.randomUUID() };
-    this.items.push(clean);
-    this._changed(true);
-    return clean;
-  }
-
   get selected() { return this.items.find((d) => d.id === this.selectedId) || null; }
 
   select(id) {

@@ -40,7 +40,6 @@ import { Screener } from './screener.js';
 import { BacktestDashboard } from './dashboard.js';
 import { NewsPanel } from './news.js';
 import { TradingPanel } from './trading.js';
-import { AssistantPanel } from './ai/panel.js';
 import { initPickers, closePicker, pickerOpen } from './picker.js';
 import { closeFibPanel, fibPanelId } from './fib-panel.js';
 import { closePointEditor, pointEditorId } from './point-editor.js';
@@ -336,7 +335,7 @@ function persistWorkspace(mode = chartMode) {
 const chartsEl = $('#charts');
 const views = [];
 let activeView = null;
-let dashboard, sessionView, navBack, assistant;
+let dashboard, sessionView, navBack;
 let maximized = null;
 let crosshairOwner = null;
 let lastMt5 = null;
@@ -384,7 +383,6 @@ function createView(state) {
         dashboard.checkpoint();
       }
       if (x === activeView) { syncHeader(); syncStatus(); syncTitle(); }
-      assistant?.notifyReplay(x, event);
       replayDock.sync();
     },
     onPaperDrag: (x, id, price) => trading.onDrag(x, id, price),
@@ -586,7 +584,6 @@ function setActive(v, force = false) {
   optionsPanel.syncSymbol();
   trading.onViewChange(v);
   replayDock?.sync();
-  assistant?.setView(v);
   saveWorkspace();
 }
 
@@ -2029,7 +2026,6 @@ if (!POPOUT) {
         }
         // Bind the session's period and resume from its saved cursor (if any) once data is in.
         activeView.beginSession(session);
-        assistant?.setView(activeView);
         syncHeader();
         saveWorkspace();
       }
@@ -2043,34 +2039,7 @@ if (!POPOUT) {
     if (acct !== sessionView?.replayAccount && acct !== trading.live) return;
     dashboard?.recordTrade(trade);
     dashboard?.checkpoint();
-    assistant?.notifyTrade(acct, trade);
   };
-
-  // The assistant: a side panel over any chart. It reads the chart the trader is looking at,
-  // including the session's replay account, and stores nothing it cannot show and delete.
-  const liveView = () => (sessionView && !sessionView.destroyed ? sessionView : activeView);
-  assistant = new AssistantPanel({
-    getView: liveView,
-    getSessions: () => dashboard?.sessions || [],
-    getActiveSessionId: () => dashboard?.activeSessionId || null,
-    getStrategy: () => {
-      const v = liveView();
-      const name = v?.session?.strategy || '';
-      const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-      const list = dashboard?.strategies || [];
-      const st = list.find((s) => norm(s.name) === norm(name))
-        || (name ? list.find((s) => norm(s.name).includes(norm(name)) || norm(name).includes(norm(s.name))) : null)
-        || null;
-      if (!name && !st) return null;
-      return { id: st?.id || null, name: name || st?.name || null, rules: st?.rules || null };
-    },
-    getAccount: () => liveView()?.replayAccount || trading.live || null,
-    askConfirm,
-  });
-  assistant.mount();
-  assistant.ensureFlash();
-  $('#ai-btn')?.addEventListener('click', () => assistant.show());
-
   dashBtn?.addEventListener('click', () => dashboard.show());
   dashBtn?.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dashboard.show(); } });
 }
