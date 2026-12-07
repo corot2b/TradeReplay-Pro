@@ -122,6 +122,13 @@ const ICO = {
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
   share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>',
   home: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  bars: '<path d="M5 20v-5M10 20V5M15 20v-9M20 20v-4"/>',
+  clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9 2h6"/>',
+  award: '<circle cx="12" cy="8" r="5.5"/><path d="M15.4 12.6 16.5 21l-4.5-2.5L7.5 21l1.1-8.4"/>',
+  calendar: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 9h18"/>',
+  wallet: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M16 12h4"/>',
+  filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+  dollar: '<line x1="12" y1="2" x2="12" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
 };
 const svgIcon = (name, size = 15) => `<svg class="fxr-ico" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICO[name] || ''}</svg>`;
 
@@ -1181,7 +1188,7 @@ export class BacktestDashboard {
     return m;
   }
 
-  _subnavHtml() {
+  _subnavHtml(headerRight = '') {
     const live = this.mode === 'live';
     const items = [
       ['dashboard', live ? 'live' : 'dashboard', live ? 'Overview' : 'Dashboard'],
@@ -1192,7 +1199,7 @@ export class BacktestDashboard {
     return `
       <div class="fxr-page-head">
         <h1 class="fxr-page-title">${live ? 'Live Trade' : 'Testing'}</h1>
-        ${live ? '<span class="fxr-mode-pill">Read-only analysis</span>' : ''}
+        ${live ? '<span class="fxr-mode-pill">Read-only analysis</span>' : headerRight}
       </div>
       <nav class="fxr-subnav" role="tablist" aria-label="${live ? 'Live trade sections' : 'Testing sections'}">
         ${items.map(([id, ico, lbl]) => `<button type="button" role="tab" aria-selected="${this.subtab === id}" class="fxr-subnav-btn ${this.subtab === id ? 'on' : ''}" data-subtab="${id}">${svgIcon(ico, 14)}<span>${lbl}</span></button>`).join('')}
@@ -1363,6 +1370,7 @@ export class BacktestDashboard {
           timezone: this.filters.timezone || 'UTC',
         });
         const streak = computeActivityStreak(this.sessions, this.journal);
+        const streakHtml = `<span class="fxr-streak-pill" title="Consecutive days with backtesting or journal activity"><b>${streak}</b> <span>day streak</span> ${svgIcon('flame', 15)}</span>`;
         main.innerHTML = renderOverviewHtml({
           d: ovData,
           m: ovMetrics,
@@ -1375,7 +1383,7 @@ export class BacktestDashboard {
           sessionSort: this.sessionSort,
           expandedSessions: this.expandedSessions,
           streak,
-          subnavHtml: this._subnavHtml(),
+          subnavHtml: this._subnavHtml(streakHtml),
           svgIcon,
           esc,
           money,

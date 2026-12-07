@@ -296,38 +296,44 @@ export function bilateralBarSvg(rows, optsOrHeight = 180) {
 /** Vertical single/bipolar column bar chart (used for Time Invested, Win Rate, MAE Histogram, Weekday). */
 export function verticalColumnSvg(rows, opts = {}) {
   const w = 680, h = opts.height || 180;
-  const pad = { t: 16, r: 16, b: 34, l: 48 };
+  const pad = { t: 16, r: 16, b: 36, l: 54 };
   const pw = w - pad.l - pad.r;
   const ph = h - pad.t - pad.b;
   const list = rows.length ? rows : [{ label: '—', val: 0 }];
   const hasNeg = list.some((r) => (r.val || 0) < 0);
-  const rawMax = Math.max(opts.minMax || 1, ...list.map((r) => Number(r.val) || 0));
+  const floorMax = opts.minMax ?? 1;
+  const rawMax = Math.max(floorMax, ...list.map((r) => Number(r.val) || 0));
   const rawMin = hasNeg ? Math.min(0, ...list.map((r) => Number(r.val) || 0)) : 0;
   const span = rawMax - rawMin || 1;
   const zeroY = pad.t + ((rawMax - 0) / span) * ph;
   const slot = pw / list.length;
-  const bw = Math.min(34, slot * 0.58);
+  const bw = Math.min(opts.maxBarW || 38, slot * 0.56);
   const uid = `vc${Math.random().toString(36).slice(2, 7)}`;
 
-  const yTicks = [rawMax, rawMax - span * 0.5, rawMin].map((v) => ({
-    y: pad.t + ((rawMax - v) / span) * ph,
-    txt: opts.formatTick ? opts.formatTick(v) : `${Math.round(v)}${opts.suffix || ''}`,
-  }));
+  const tickCount = opts.tickCount || 3;
+  const yTicks = Array.from({ length: tickCount }, (_, idx) => {
+    const ratio = idx / (tickCount - 1 || 1);
+    const v = rawMax - span * ratio;
+    return {
+      y: pad.t + ((rawMax - v) / span) * ph,
+      txt: opts.formatTick ? opts.formatTick(v) : `${Math.round(v)}${opts.suffix || ''}`,
+    };
+  });
 
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" class="fxr-svg fxr-vcol-svg">
     <defs>
       <linearGradient id="${uid}U" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="${opts.color || 'var(--accent)'}" stop-opacity="0.92"/>
-        <stop offset="100%" stop-color="${opts.color || 'var(--accent)'}" stop-opacity="0.22"/>
+        <stop offset="0%" stop-color="${opts.color || 'var(--accent)'}" stop-opacity="0.96"/>
+        <stop offset="100%" stop-color="${opts.color || 'var(--accent)'}" stop-opacity="0.16"/>
       </linearGradient>
       <linearGradient id="${uid}D" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="var(--down)" stop-opacity="0.22"/>
-        <stop offset="100%" stop-color="var(--down)" stop-opacity="0.92"/>
+        <stop offset="0%" stop-color="var(--down)" stop-opacity="0.18"/>
+        <stop offset="100%" stop-color="var(--down)" stop-opacity="0.94"/>
       </linearGradient>
     </defs>
     ${yTicks.map((t) => `
-      <line x1="${pad.l}" y1="${t.y.toFixed(1)}" x2="${w - pad.r}" y2="${t.y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="3 5"/>
-      <text x="${pad.l - 7}" y="${(t.y + 3.5).toFixed(1)}" fill="var(--muted)" font-size="9" text-anchor="end" font-family="var(--num, var(--font))">${escAttr(t.txt)}</text>
+      <line x1="${pad.l}" y1="${t.y.toFixed(1)}" x2="${w - pad.r}" y2="${t.y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="4 5"/>
+      <text x="${pad.l - 8}" y="${(t.y + 3.5).toFixed(1)}" fill="var(--muted)" font-size="9.5" text-anchor="end" font-family="var(--num, var(--font))">${escAttr(t.txt)}</text>
     `).join('')}
     ${hasNeg ? `<line x1="${pad.l}" y1="${zeroY.toFixed(1)}" x2="${w - pad.r}" y2="${zeroY.toFixed(1)}" stroke="var(--hairline-strong)"/>` : ''}
     ${list.map((r, i) => {
@@ -335,12 +341,12 @@ export function verticalColumnSvg(rows, opts = {}) {
       const cx = pad.l + i * slot + slot / 2;
       const x = cx - bw / 2;
       const vy = pad.t + ((rawMax - v) / span) * ph;
-      const bh = Math.max(v === 0 ? 1.5 : 3, Math.abs(zeroY - vy));
+      const bh = Math.max(v === 0 ? 1.5 : 4, Math.abs(zeroY - vy));
       const y = v >= 0 ? zeroY - bh : zeroY;
       const fill = v < 0 ? `url(#${uid}D)` : `url(#${uid}U)`;
       const dval = r.display ?? `${v >= 0 && hasNeg ? '+' : ''}${Number.isInteger(v) ? v : v.toFixed(1)}${opts.suffix || ''}`;
-      return `<rect class="fxr-bar-hit" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="3.5" fill="${fill}" data-label="${escAttr(r.label)}" data-val="${escAttr(dval)}" style="cursor:pointer;--i:${i}"/>
-        <text x="${cx.toFixed(1)}" y="${h - 10}" fill="var(--muted)" font-size="9" text-anchor="middle" font-family="var(--font)">${escAttr(r.shortLabel || r.label)}</text>`;
+      return `<rect class="fxr-bar-hit" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="5.5" fill="${fill}" data-label="${escAttr(r.label)}" data-val="${escAttr(dval)}" style="cursor:pointer;--i:${i}"/>
+        <text x="${cx.toFixed(1)}" y="${h - 10}" fill="var(--muted)" font-size="9.5" text-anchor="middle" font-family="var(--font)">${escAttr(r.shortLabel || r.label)}</text>`;
     }).join('')}
   </svg>`;
 }

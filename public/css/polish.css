@@ -170,8 +170,8 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
               background-color var(--dur-mid) var(--ease-out);
 }
 .fxr-quick-card {
-  padding: 15px 17px;
-  gap: 14px;
+  padding: 13px 14px;
+  gap: 10px;
 }
 .fxr-hero-ico {
   width: 36px;
@@ -193,21 +193,19 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
 }
 .fxr-quick-card[data-fxr-act="new-backtest"] .fxr-hero-ico {
   background: transparent;
-  color: var(--tone-backtest-text, var(--accent-text));
+  color: var(--accent-text);
   border-color: transparent;
 }
 .fxr-quick-card[data-fxr-act="new-prop"] .fxr-hero-ico {
   background: transparent;
-  color: var(--tone-prop-text, var(--accent-text));
+  color: color-mix(in srgb, var(--accent-text) 82%, var(--muted));
   border-color: transparent;
 }
 .fxr-quick-card[data-rail="education"] .fxr-hero-ico {
   background: transparent;
-  color: var(--tone-edu-text, var(--accent-text));
+  color: color-mix(in srgb, var(--accent-text) 82%, var(--muted));
   border-color: transparent;
 }
-.fxr-quick-card strong { font-size: 14px; font-weight: 650; }
-.fxr-quick-card span { font-size: 12px; color: var(--muted); }
 .fxr-hero-opt:hover {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
@@ -305,8 +303,6 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
 /* Responsive polish for laptop, tablet & mobile viewports */
 @media (max-width: 900px) {
   .fxr-main { padding: 14px 14px 48px; gap: 14px; }
-  .fxr-session-toolbar { align-items: stretch; }
-  .fxr-search-input { max-width: none; flex: 1 1 100%; }
 }
 
 @media (max-width: 768px) {
@@ -315,7 +311,7 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
   .fxr-subnav { overflow-x: auto; max-width: 100%; scrollbar-width: none; }
   .fxr-subnav::-webkit-scrollbar { display: none; }
   .fxr-subnav-btn { min-height: 40px; padding: 6px 12px; }
-  .fxr-icon-btn, .fxr-filter-select, .fxr-pill-blue, .fxr-pill-dark { min-height: 40px; }
+  .fxr-icon-btn, .fxr-pill-blue, .fxr-pill-dark { min-height: 40px; }
   .fxr-seg { flex-wrap: wrap; gap: 6px; }
   .fxr-sess-actions { flex-wrap: wrap; justify-content: flex-end; }
   .ai-improve-btn { margin-left: 0; }
@@ -325,9 +321,9 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
 }
 
 @media (max-width: 560px) {
-  .fxr-sess-left { flex: 1 1 100%; }
-  .fxr-sess-right { width: 100%; justify-content: space-between; }
+  .fxr-subnav-btn { min-height: 38px; padding: 6px 9px; font-size: 12px; gap: 5px; }
   .fxr-rail-btn { min-height: 48px; }
+  .fxr-quick-card { padding: 10px 8px; gap: 6px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
