@@ -27,6 +27,13 @@ import {
   searchExnessCatalog,
   allExnessInstruments,
 } from './exness-instruments.js';
+import {
+  exnessStaticInitial,
+  exnessStaticOlder,
+  exnessStaticWindow,
+  exnessStaticLatest,
+  exnessStaticQuote,
+} from './exness-static.js';
 import { store } from './util.js';
 import { t } from './i18n.js';
 import { tfById, basePlan, aggregateUtc, groupBars, utcBucket, sessionStart, multiBase, multiKey, groupMulti, skipsWeekends } from './timeframes.js';
@@ -1029,6 +1036,7 @@ class ExnessFeed {
     this.history = false;
     this.closed = false;
     this.timer = null;
+    this.ac = new AbortController();
   }
 
   meta(extra = {}) {
@@ -1041,8 +1049,13 @@ class ExnessFeed {
   }
 
   async loadInitial() {
-    if ((await dataMode()) !== 'server') {
-      throw new Error('Exness 2015–2026 historical archives require the local TradeReplay Pro server.');
+    const isServer = (await dataMode()) === 'server';
+    this.server = isServer;
+    if (!isServer) {
+      const bars = await exnessStaticInitial(this.ticker, this.tf, this.ac.signal);
+      if (!bars.length) throw new Error(`No historical Exness bars found for ${this.ticker}.`);
+      this.canLoadMore = true;
+      return { bars: this.shiftBars(bars), meta: this.meta() };
     }
     const res = await getJson(apiUrl(`api/exness/chart?${new URLSearchParams({ symbol: this.full, tf: this.tf.id })}`));
     this.canLoadMore = res.more !== false;
@@ -1052,9 +1065,12 @@ class ExnessFeed {
   }
 
   async loadWindow(from, count = 1500) {
-    if ((await dataMode()) !== 'server') return null;
     this.pendingAsk = null;
     const fromUtc = Math.max(0, Math.floor(from - this.shift));
+    if ((await dataMode()) !== 'server') {
+      const r = await exnessStaticWindow(this.ticker, this.tf, fromUtc, count, this.ac.signal);
+      return { bars: this.shiftBars(r.bars), more: !!r.more };
+    }
     const q = new URLSearchParams({ symbol: this.full, tf: this.tf.id, from: String(fromUtc), count: String(count), forward: '1' });
     const r = await getJson(apiUrl(`api/exness/older?${q}`));
     this.pendingAsk = r.ask || null;
@@ -1062,10 +1078,17 @@ class ExnessFeed {
   }
 
   async loadOlder(firstTime, { from = null } = {}) {
-    if (!this.canLoadMore || (await dataMode()) !== 'server') return [];
+    if (!this.canLoadMore) return [];
     this.pendingAsk = null;
-    const q = new URLSearchParams({ symbol: this.full, tf: this.tf.id, before: String(Math.floor(firstTime - this.shift)) });
-    if (from != null) q.set('from', String(Math.max(0, Math.floor(from - this.shift))));
+    const beforeUtc = Math.floor(firstTime - this.shift);
+    const fromUtc = from != null ? Math.max(0, Math.floor(from - this.shift)) : null;
+    if ((await dataMode()) !== 'server') {
+      const r = await exnessStaticOlder(this.ticker, this.tf, beforeUtc, { fromUtc, signal: this.ac.signal });
+      if (r.done || !r.bars?.length) this.canLoadMore = false;
+      return this.shiftBars(r.bars).filter((b) => b.time < firstTime);
+    }
+    const q = new URLSearchParams({ symbol: this.full, tf: this.tf.id, before: String(beforeUtc) });
+    if (fromUtc != null) q.set('from', String(fromUtc));
     const r = await getJson(apiUrl(`api/exness/older?${q}`));
     this.pendingAsk = r.ask || null;
     if (r.done || (!r.bars?.length && !r.ask)) this.canLoadMore = false;
@@ -1074,22 +1097,31 @@ class ExnessFeed {
 
   subscribe({ bars, status }) {
     status('live');
+    let delay = 300000;
     const poll = async () => {
       if (this.closed) return;
+      const isServer = (await dataMode()) === 'server';
+      delay = isServer ? 60000 : 300000;
       try {
-        if ((await dataMode()) === 'server') {
+        if (isServer) {
           const r = await getJson(apiUrl(`api/exness/chart?${new URLSearchParams({ symbol: this.full, tf: this.tf.id, live: '1' })}`));
           if (!this.closed && r.bars?.length) { bars(this.shiftBars(r.bars)); status('live'); }
+        } else {
+          const b = await exnessStaticLatest(this.ticker, this.tf, this.ac.signal);
+          if (!this.closed && b.length) { bars(this.shiftBars(b)); status('live'); }
         }
-      } catch { /* retry next minute */ }
-      if (!this.closed) this.timer = setTimeout(poll, 60000);
+      } catch { /* retry next interval */ }
+      if (!this.closed) this.timer = setTimeout(poll, delay);
     };
-    this.timer = setTimeout(poll, 60000);
+    dataMode().then((m) => {
+      if (!this.closed) this.timer = setTimeout(poll, m === 'server' ? 60000 : 300000);
+    });
   }
 
   close() {
     this.closed = true;
     clearTimeout(this.timer);
+    this.ac.abort();
   }
 }
 
@@ -1433,18 +1465,26 @@ export class QuoteStream {
   }
 
   async startExness(tickers, gen) {
-    if ((await dataMode()) !== 'server') return;
     const fulls = tickers.map((tk) => `EXNESS:${toExnessSymbol(tk)}`);
+    const isServer = (await dataMode()) === 'server';
     const poll = async () => {
       if (gen !== this.gen) return;
       try {
-        const rows = await getJson(apiUrl(`api/exness/quotes?symbols=${encodeURIComponent(fulls.join(','))}`));
-        if (gen !== this.gen) return;
-        for (const r of rows || []) {
-          this.onQuote(r.symbol, { price: r.price, change: r.change, precision: r.precision, name: r.name });
+        if (isServer) {
+          const rows = await getJson(apiUrl(`api/exness/quotes?symbols=${encodeURIComponent(fulls.join(','))}`));
+          if (gen !== this.gen) return;
+          for (const r of rows || []) {
+            this.onQuote(r.symbol, { price: r.price, change: r.change, precision: r.precision, name: r.name });
+          }
+        } else {
+          for (const tk of tickers) {
+            if (gen !== this.gen) return;
+            const r = await exnessStaticQuote(tk).catch(() => null);
+            if (r && gen === this.gen) this.onQuote(r.symbol, { price: r.price, change: r.change, precision: r.precision, name: r.name });
+          }
         }
       } catch { /* retry next interval */ }
-      if (gen === this.gen) this.timers.push(setTimeout(poll, 60000));
+      if (gen === this.gen) this.timers.push(setTimeout(poll, isServer ? 60000 : 300000));
     };
     poll();
   }
