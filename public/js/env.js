@@ -37,9 +37,12 @@ let detectedBase = '';
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 const LOCAL_CANDIDATES = ['http://127.0.0.1:5173', 'http://localhost:5173'];
 
-/** Active server URL: explicit setting override first, then auto-detected localhost server. */
+const injectedBase = () => (typeof globalThis.__TRADEREPLAY_API__ === 'string' ? globalThis.__TRADEREPLAY_API__.trim() : '');
+export const isEmbeddedApp = () => Boolean((injectedBase() || detectedBase) && !settings.apiBase.trim() && typeof location !== 'undefined' && (location.hostname === 'tauri.localhost' || location.protocol === 'tauri:'));
+
+/** Active server URL: explicit setting override first, then embedded Rust engine or auto-detected localhost server. */
 export function effectiveApiBase() {
-  return settings.apiBase.trim() || detectedBase;
+  return settings.apiBase.trim() || injectedBase() || detectedBase;
 }
 
 export const isRemoteServer = () => Boolean(effectiveApiBase());
@@ -58,11 +61,26 @@ async function probeHealth(url, timeoutMs = 1500) {
   return j;
 }
 
-/** Resolves to 'server' or 'static'. Auto-discovers localhost:5173 when hosted statically (e.g. GitHub Pages). */
+async function resolveTauriUrl() {
+  try {
+    const invoke = globalThis.__TAURI__?.core?.invoke || globalThis.__TAURI_INTERNALS__?.invoke;
+    if (typeof invoke === 'function') {
+      const url = await invoke('get_server_url');
+      if (typeof url === 'string' && url.trim()) return url.trim();
+    }
+  } catch {}
+  return '';
+}
+
+/** Resolves to 'server' or 'static'. Auto-discovers embedded Rust engine or localhost:5173. */
 export function dataMode() {
   if (!detecting) {
     detecting = (async () => {
       const configured = settings.apiBase.trim();
+      if (!configured && !injectedBase()) {
+        const tauriUrl = await resolveTauriUrl();
+        if (tauriUrl) globalThis.__TRADEREPLAY_API__ = tauriUrl;
+      }
       try {
         const j = await probeHealth(apiUrl('api/health'), 2200);
         mode = 'server';
@@ -109,4 +127,4 @@ export async function reprobeDataMode() {
  * Whether this page's own server keeps downloaded history (js/history.js). Only for the server the
  * page came from: its history endpoints answer nothing else.
  */
-export const hasHistory = () => mode === 'server' && features.includes('history') && !isRemoteServer();
+export const hasHistory = () => mode === 'server' && features.includes('history') && (!isRemoteServer() || isEmbeddedApp());

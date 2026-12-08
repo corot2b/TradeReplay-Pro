@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+
+[package]
+name = "tradereplay-pro-app"
+version = "0.1.17"
+edition = "2021"
+license = "MIT"
+description = "TradeReplay Pro native Tauri v2 desktop & Android app powered by Rust Engine"
+
+[lib]
+name = "tradereplay_pro_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+tradereplay-engine = { path = "../crates/tradereplay-engine" }

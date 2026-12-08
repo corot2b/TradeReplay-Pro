@@ -7,7 +7,7 @@
 // TradeReplay Pro's own server serves it (the desktop app, or `npm start`), so a static copy of the site
 // lists community scripts but doesn't install them (canRunCommunity).
 
-import { apiUrl, dataMode, isServerMode } from './env.js';
+import { apiUrl, dataMode, isServerMode, isEmbeddedApp } from './env.js';
 import { scriptStore } from './scripts.js';
 import { $, esc, store } from './util.js';
 import { t, lang, locale } from './i18n.js';
@@ -33,6 +33,7 @@ async function base() {
  */
 export function canRunCommunity() {
   if (!isServerMode()) return false;
+  if (isEmbeddedApp()) return true;
   try {
     return new URL(apiUrl('api/health'), location.href).origin === location.origin;
   } catch {

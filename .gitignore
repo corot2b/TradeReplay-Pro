@@ -4,3 +4,11 @@ Thumbs.db
 dist/
 node_modules/
 npm-debug.log*
+target/
+src-tauri/gen/
+.tradereplay/
+:memory:/
+*.apk
+*.aab
+Cargo.lock
+
