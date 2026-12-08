@@ -12,7 +12,8 @@ export const PAPER_DEFAULTS = {
   balance: 100000, // starting cash
   commission: 0, // % of each fill's value
   slippage: 0, // % worse than the price for market and stop fills
-  leverage: 1, // positions may total up to equity × leverage
+  leverage: 100, // standard 1:100 CFD/FX ratio when margin check is enabled
+  enforceMargin: false, // matches FX Replay: Leverage & Margin off by default unless enabled
 };
 
 const EPS = 1e-9;
@@ -25,7 +26,18 @@ export const ORDER_TYPES = { market: t('paper.type.market'), limit: t('paper.typ
 export class PaperAccount {
   /** settings: PAPER_DEFAULTS overrides; saved: a previous toJSON(). */
   constructor(settings = {}, saved = null) {
-    const s = { ...PAPER_DEFAULTS, ...(saved?.settings || {}), ...settings };
+    const rawSaved = saved?.settings || {};
+    const s = { ...PAPER_DEFAULTS, ...rawSaved, ...settings };
+    // Upgrade legacy accounts saved before enforceMargin existed (previously hardcoded to 1x spot cash).
+    if (rawSaved.enforceMargin === undefined && settings.enforceMargin === undefined) {
+      s.enforceMargin = false;
+    }
+    if (rawSaved.leverage === 1 && rawSaved.enforceMargin === undefined && settings.leverage === undefined) {
+      s.leverage = PAPER_DEFAULTS.leverage;
+    }
+    const lev = Number(s.leverage);
+    s.leverage = Number.isFinite(lev) ? Math.min(500, Math.max(1, lev)) : PAPER_DEFAULTS.leverage;
+    s.enforceMargin = Boolean(s.enforceMargin);
     this.settings = s;
     this.cash = finite(saved?.cash) ? saved.cash : s.balance;
     this.positions = saved?.positions ? JSON.parse(JSON.stringify(saved.positions)) : {};
@@ -258,6 +270,7 @@ export class PaperAccount {
   }
 
   checkBuyingPower(symbol, side, qty, price) {
+    if (!this.settings.enforceMargin) return null;
     const p = this.positions[symbol];
     const cur = p?.qty || 0;
     const next = cur + (side === 'buy' ? qty : -qty);

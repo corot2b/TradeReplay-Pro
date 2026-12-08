@@ -1,6 +1,7 @@
 // Minimal client & view for Dashboard -> Analytics -> "Ask AI to Improve"
 
-import { apiUrl, dataMode } from './env.js';
+import { apiUrl, dataMode, isRemoteServer } from './env.js';
+import { getAuthHeaders } from './backend-sync.js';
 import { sessionOfHour, tzParts } from './metrics.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -11,8 +12,8 @@ export async function getAiStatus(force = false) {
       return { ok: false, error: 'Local server & Ollama required (static mode)' };
     }
     const r = await fetch(apiUrl(`api/ai/status${force ? '?force=1' : ''}`), {
-      credentials: 'same-origin',
-      headers: { 'X-TradeReplay': '1' },
+      credentials: isRemoteServer() ? 'omit' : 'same-origin',
+      headers: getAuthHeaders(),
     });
     const data = await r.json().catch(() => null);
     return data || { ok: false, error: `AI status unavailable (${r.status})` };
@@ -27,8 +28,8 @@ export async function sendAiImproveChat({ messages, context }) {
   }
   const r = await fetch(apiUrl('api/ai/chat'), {
     method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'X-TradeReplay': '1' },
+    credentials: isRemoteServer() ? 'omit' : 'same-origin',
+    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
     body: JSON.stringify({ messages, context }),
   });
   const data = await r.json().catch(() => null);

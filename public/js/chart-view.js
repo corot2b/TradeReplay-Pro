@@ -14,7 +14,7 @@ import { applyEntryVisibility, isHidden, setHiddenFlag, syncMarkers } from './en
 import { closeFibPanel, fibPanelId, openFibPanel } from './fib-panel.js';
 import { closePointEditor, editablePoints, openPointEditor, pointEditorId, refreshPointEditor } from './point-editor.js';
 import { STROKE_STYLES, STROKE_TOOLS, STROKE_WIDTH, clampWidth, strokeOf } from './stroke.js';
-import { BandFill, Countdown, SessionZones, TradeLines, sessionConfig } from './primitives.js';
+import { BandFill, Countdown, SessionBreaks, SessionZones, TradeLines, sessionConfig } from './primitives.js';
 import { engine, scriptStore } from './scripts.js';
 import { canRunCommunity } from './community.js';
 import { LIMITS, coerceParam, coerceParams, safeColor } from './script-sanitize.js';
@@ -562,6 +562,19 @@ export class ChartView {
     });
     this.countdown = new Countdown(this, { up: CANDLES.up, down: CANDLES.down });
     this.countdown.enabled = getChartSettings().scalesAndLines.countdown !== false;
+    this.sessionBreaks = new SessionBreaks(() => {
+      const cs = getChartSettings();
+      const col = resolvedSettingColors(cs);
+      return {
+        bars: this.bars,
+        tzOffset: this.meta.tzOffset || 0,
+        tfSec: this.tf.sec,
+        timezone: cs.symbol.timezone || 'exchange',
+        enabled: cs.events?.sessionBreaks !== false,
+        color: col.sessionBreaksColor,
+        style: cs.events?.sessionBreaksStyle || 'dotted',
+      };
+    });
 
     VIEWS.add(this);
     this.bindEvents();
@@ -1259,6 +1272,7 @@ export class ChartView {
     }
     this.main.attachPrimitive(this.drawings);
     this.main.attachPrimitive(this.countdown);
+    this.main.attachPrimitive(this.sessionBreaks);
     c.panes()[0]?.setPreserveEmptyPane(true);
     this.prevDayLine = null;
     this.highLine = null;
@@ -1303,6 +1317,7 @@ export class ChartView {
     this.drawings.setTheme({ bg: t.bg, text: t.strong });
     this.applyChartChrome();
     this.applyWatermark();
+    this.sessionBreaks?.requestUpdate();
   }
 
   /** Applies updated Chart Settings live without dropping loaded candles or drawings. */
@@ -1314,6 +1329,7 @@ export class ChartView {
     this.chart.applyOptions(chartOptions(currentTheme, this));
     this.countdown.colors = { up: sc.upColor, down: sc.downColor };
     this.countdown.setEnabled(sl.countdown !== false);
+    this.sessionBreaks?.requestUpdate();
     this.applyChartChrome();
     this.applyWatermark();
     if (this.main) {
@@ -2549,6 +2565,7 @@ export class ChartView {
     for (const e of this.compareEntries.values()) this.renderCompare(e);
     this.seriesLen = this.bars.length;
     this.drawings.setBars(this.bars);
+    this.sessionBreaks?.requestUpdate();
     this.chart.applyOptions({ timeScale: { timeVisible: !this.tf.daily } });
     if (resetView && this.bars.length) {
       if (this._pendingLeftUtc != null && getChartSettings().scalesAndLines.saveLeftEdge) {

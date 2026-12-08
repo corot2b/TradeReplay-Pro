@@ -7,7 +7,9 @@ import { computeMetrics } from './metrics.js';
 import { chartModeNow, setChartMode } from './chart-mode.js';
 import { displayTicker } from './datafeed.js';
 import { notifySync, registerFlushHook } from './util.js';
-import { getCurrentUser, logoutAccount } from './backend-sync.js';
+import { getCurrentUser, logoutAccount, openLoginModal, exportWorkspaceSnapshot, importWorkspaceSnapshot, isBackendActive } from './backend-sync.js';
+import { effectiveApiBase } from './env.js';
+import { askConfirm } from './confirm-dialog.js';
 import {
   defaultFilters, formatHoldDuration, computeActivityStreak,
   collectOverviewData, filterAnalyticsTrades, buildTradesCsv, buildSummaryShareText,
@@ -238,9 +240,9 @@ export class BacktestDashboard {
     const userHead = user
       ? `<div class="fxr-profile-user"><b>${esc(user.displayName || user.username)}</b><small>@${esc(user.username)}</small></div>`
       : '';
-    const logoutBtn = user
+    const authBtn = user
       ? `<button type="button" class="fxr-logout-btn" data-fxr-act="logout" aria-label="Log out">Log out</button>`
-      : '';
+      : `<button type="button" data-fxr-act="login" aria-label="Log in or sync with local server">Log in / Sync</button>`;
 
     const railBtn = (id, ico, label, current = false) => `
       <button type="button" class="fxr-rail-btn" data-rail="${id}" ${current ? 'aria-current="page"' : ''} title="${label}">
@@ -258,7 +260,7 @@ export class BacktestDashboard {
               ${userHead}
               <button type="button" data-acct-mode="backtest" aria-label="Backtesting mode" ${this.mode === 'backtest' ? 'aria-current="true"' : ''}>Backtesting</button>
               <button type="button" data-acct-mode="live" aria-label="Live Trade mode" ${this.mode === 'live' ? 'aria-current="true"' : ''}>Live Trade</button>
-              ${logoutBtn}
+              ${authBtn}
             </nav>
           </details>
           <div class="fxr-brand-lockup">
@@ -394,6 +396,7 @@ export class BacktestDashboard {
 
       const act = e.target.closest('[data-fxr-act]')?.dataset.fxrAct;
       if (act === 'logout') { logoutAccount(); return; }
+      if (act === 'login') { openLoginModal(); return; }
       if (act === 'chart') {
         if (this.mode === 'backtest' && !this.running) {
           this.running = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0] || null;
@@ -538,6 +541,13 @@ export class BacktestDashboard {
           <p class="fxr-period-note"></p>
         </fieldset>
         <label class="dash-field">Description<input name="description" maxlength="200" placeholder="Optional session rules or notes" autocomplete="off"></label>
+        <details class="fxr-more-opts">
+          <summary>More options (Leverage &amp; Margin)</summary>
+          <div class="fxr-more-body">
+            <label class="fxr-chk-row"><input type="checkbox" name="enforceMargin"><span>Enforce leverage &amp; margin limit</span></label>
+            <label class="dash-field">Leverage (1:x)<input name="leverage" type="number" min="1" max="500" step="1" value="100"></label>
+          </div>
+        </details>
         <p class="fxr-form-error" role="alert" hidden></p>
         <div class="fxr-form-actions">
           <button type="button" class="fxr-pill-dark" id="fxr-modal-cancel">Cancel</button>
@@ -579,6 +589,8 @@ export class BacktestDashboard {
         startDate: String(fd.get('startDate') || ''),
         endDate: endMode === 'custom' ? String(fd.get('endDate') || '') : '',
         endMode,
+        enforceMargin: Boolean(form.elements.enforceMargin?.checked),
+        leverage: Math.min(500, Math.max(1, Number(fd.get('leverage')) || 100)),
         createdAt: Date.now(),
       };
       this.sessions.unshift(s);
@@ -629,6 +641,10 @@ export class BacktestDashboard {
           <label class="dash-field">End date<input name="endDate" type="datetime-local"></label>
         </div>
         <label class="dash-field">Description<textarea name="description" rows="3" maxlength="300"></textarea></label>
+        <div class="dash-field-row">
+          <label class="fxr-chk-row"><input type="checkbox" name="enforceMargin"><span>Enforce leverage &amp; margin</span></label>
+          <label class="dash-field">Leverage (1:x)<input name="leverage" type="number" min="1" max="500" step="1" value="100"></label>
+        </div>
         <div class="fxr-form-actions">
           <button type="button" class="fxr-pill-dark" data-edit-cancel>Cancel</button>
           <button type="submit" class="fxr-pill-blue">Save settings</button>
@@ -659,6 +675,20 @@ export class BacktestDashboard {
       s.startDate = String(fd.get('startDate') || s.startDate || '');
       s.endDate = s.endMode === 'custom' ? String(fd.get('endDate') || s.endDate || '') : '';
       s.description = String(fd.get('description')).trim();
+      s.enforceMargin = Boolean(form.elements.enforceMargin?.checked);
+      s.leverage = Math.min(500, Math.max(1, Number(fd.get('leverage')) || 100));
+      try {
+        const rk = `tradereplay.replayPaper_${s.id}`;
+        const raw = localStorage.getItem(rk);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            parsed.settings = { ...(parsed.settings || {}), enforceMargin: s.enforceMargin, leverage: s.leverage };
+            localStorage.setItem(rk, JSON.stringify(parsed));
+            notifySync(`replayPaper_${s.id}`, parsed);
+          }
+        }
+      } catch { /* ignore invalid saved replay cache */ }
       s.updatedAt = Date.now();
       saveList(SESSIONS_KEY, this.sessions);
       m.hidden = true;
@@ -682,6 +712,8 @@ export class BacktestDashboard {
     f.elements.startDate.value = s.startDate ? String(s.startDate).slice(0, 16) : '';
     f.elements.endDate.value = s.endDate ? String(s.endDate).slice(0, 16) : '';
     f.elements.description.value = s.description || '';
+    if (f.elements.enforceMargin) f.elements.enforceMargin.checked = Boolean(s.enforceMargin);
+    if (f.elements.leverage) f.elements.leverage.value = s.leverage || 100;
     this.editModal.querySelector('#fxr-edit-prop-row').hidden = (s.mode || 'backtest') !== 'prop';
     this.editModal.hidden = false;
   }
@@ -1319,29 +1351,68 @@ export class BacktestDashboard {
     if (this.rail === 'settings') {
       const activeSession = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0];
       const user = getCurrentUser();
+      const synced = isBackendActive();
+      const serverTarget = effectiveApiBase() || location.origin;
       main.innerHTML = `
         <h1 class="fxr-page-title">Settings</h1>
-        <div class="fxr-card" style="max-width:600px;">
+        <div class="fxr-card" style="max-width:640px;">
           <h3 class="fxr-card-title" style="margin-bottom:10px;">Account &amp; Workspace</h3>
-          ${user ? `<p class="fxr-muted" style="margin:0 0 12px;">Signed in as <b>${esc(user.displayName || user.username)}</b> (@${esc(user.username)})</p>` : ''}
+          <p class="fxr-muted" style="margin:0 0 12px;">
+            ${synced && user
+              ? `Synced as <b>${esc(user.displayName || user.username)}</b> (@${esc(user.username)}) via <b>${esc(serverTarget)}</b>`
+              : `Browser-only mode (<code>localStorage</code>). Start your local server or import a Workspace JSON backup to share data between GitHub Pages and localhost.`}
+          </p>
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
             <button class="fxr-pill-dark" data-fxr-act="theme">Toggle Light / Dark Mode</button>
             <button class="fxr-pill-dark" id="fxr-export-all">${svgIcon('download', 14)}<span>Export Workspace JSON</span></button>
+            <button class="fxr-pill-dark" id="fxr-import-all"><span>Import / Merge Backup JSON</span></button>
+            <input type="file" id="fxr-import-file" accept=".json,application/json" hidden>
+            ${!synced ? `<button class="fxr-pill-blue" id="fxr-login-sync"><span>Log in / Connect Server</span></button>` : ''}
             <button class="fxr-pill-red" id="fxr-reset-paper">Reset paper account</button>
             ${user ? `<button class="fxr-pill-dark fxr-logout-btn" data-fxr-act="logout">Log out</button>` : ''}
           </div>
+          <p class="fxr-muted" id="fxr-import-status" style="margin:10px 0 0;" hidden></p>
         </div>
       `;
       main.querySelector('#fxr-reset-paper')?.addEventListener('click', () => {
         this.paper?.reset({ balance: Number(activeSession?.balance) || 50000 });
         this.render();
       });
+      main.querySelector('#fxr-login-sync')?.addEventListener('click', () => openLoginModal());
       main.querySelector('#fxr-export-all')?.addEventListener('click', () => {
         this._downloadFile(
           `tradereplay-backup-${new Date().toISOString().slice(0, 10)}.json`,
-          JSON.stringify({ sessions: this.sessions, strategies: this.strategies, journal: this.journal }, null, 2),
+          JSON.stringify(exportWorkspaceSnapshot(), null, 2),
           'application/json',
         );
+      });
+      const fileInp = main.querySelector('#fxr-import-file');
+      const importStatus = main.querySelector('#fxr-import-status');
+      main.querySelector('#fxr-import-all')?.addEventListener('click', () => fileInp?.click());
+      fileInp?.addEventListener('change', async () => {
+        const f = fileInp.files?.[0];
+        fileInp.value = '';
+        if (!f) return;
+        try {
+          const parsed = JSON.parse(await f.text());
+          const ok = await askConfirm({
+            title: 'Import & Merge Workspace',
+            message: `Merge backup "${f.name}" into your current workspace${synced ? ' and sync to SQLite' : ''}? Existing sessions/drawings are kept unless the backup has newer updates.`,
+            confirmText: 'Import & Merge',
+          });
+          if (!ok) return;
+          const counts = await importWorkspaceSnapshot(parsed);
+          if (importStatus) {
+            importStatus.hidden = false;
+            importStatus.textContent = `Imported ${counts.sessions} sessions, ${counts.strategies} strategies, ${counts.journal} journal entries. Reloading…`;
+          }
+          setTimeout(() => location.reload(), 450);
+        } catch (err) {
+          if (importStatus) {
+            importStatus.hidden = false;
+            importStatus.textContent = `Import failed: ${err?.message || 'Invalid JSON file.'}`;
+          }
+        }
       });
       return;
     }

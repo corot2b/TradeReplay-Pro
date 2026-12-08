@@ -1,13 +1,54 @@
 // Frontend authentication gate, SQLite backend state hydration, incremental sync,
 // server-backed trading actions, and zero-loss fast-quit sendBeacon/keepalive flushing.
 
-import { apiUrl, dataMode } from './env.js';
+import { apiUrl, dataMode, effectiveApiBase, isRemoteServer, reprobeDataMode, settings } from './env.js';
 import { esc, runFlushHooks } from './util.js';
 
-const LOCAL_ONLY_KEYS = new Set(['tradereplay.apiBase', 'tradereplay.lang', 'tradereplay.activeUser', 'tradereplay.hadAccount']);
+const AUTH_TOKEN_KEY = 'tradereplay.authToken';
+const AUTH_BASE_KEY = 'tradereplay.authBase';
+const SKIP_AUTH_KEY = 'tradereplay.skipAuth';
+const LOCAL_ONLY_KEYS = new Set([
+  'tradereplay.apiBase', 'tradereplay.lang', 'tradereplay.activeUser', 'tradereplay.hadAccount',
+  AUTH_TOKEN_KEY, AUTH_BASE_KEY,
+]);
 const UNSYNCED_PREFIX = 'tradereplay.unsynced_';
 const FAST_KEYS = new Set(['paper', 'sessions', 'journal', 'strategies', 'alerts', 'scripts', 'orderTags', 'chartSettingsTemplates']);
 const isLocalOnlyKey = (k) => !k || LOCAL_ONLY_KEYS.has(k) || k.startsWith(UNSYNCED_PREFIX);
+
+function normBase(base) {
+  return String(base || '').replace('://127.0.0.1:', '://localhost:');
+}
+
+function readAuthToken() {
+  try {
+    const base = normBase(effectiveApiBase());
+    const savedBase = localStorage.getItem(AUTH_BASE_KEY) || '';
+    if (savedBase !== base) return '';
+    return localStorage.getItem(AUTH_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveAuthToken(token) {
+  try {
+    if (token) {
+      localStorage.setItem(AUTH_TOKEN_KEY, token);
+      localStorage.setItem(AUTH_BASE_KEY, normBase(effectiveApiBase()));
+    } else {
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+      localStorage.removeItem(AUTH_BASE_KEY);
+    }
+  } catch {}
+}
+
+export function getAuthHeaders() {
+  const tok = readAuthToken();
+  return {
+    'X-TradeReplay': '1',
+    ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+  };
+}
 
 let currentUser = null;
 let serverEnabled = false;
@@ -219,11 +260,11 @@ function hydrateLocalFromBootstrap(snap) {
 async function jsonReq(path, { method = 'GET', body, keepalive = false } = {}) {
   const res = await fetch(apiUrl(path), {
     method,
-    credentials: 'same-origin',
+    credentials: isRemoteServer() ? 'omit' : 'same-origin',
     keepalive,
     cache: 'no-store',
     headers: {
-      'X-TradeReplay': '1',
+      ...getAuthHeaders(),
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -349,7 +390,7 @@ export async function flushBackendSync({ beacon = false, quit = beacon } = {}) {
   const json = JSON.stringify(payload);
   clearPendingState();
 
-  if (beacon && typeof navigator?.sendBeacon === 'function') {
+  if (beacon && !isRemoteServer() && typeof navigator?.sendBeacon === 'function') {
     // Keep unsynced ledger intact for beacon writes in case reload's bootstrap races ahead of beacon delivery.
     const ok = navigator.sendBeacon(apiUrl('api/state/sync'), new Blob([json], { type: 'application/json' }));
     if (ok) return true;
@@ -360,9 +401,9 @@ export async function flushBackendSync({ beacon = false, quit = beacon } = {}) {
     try {
       const res = await fetch(apiUrl('api/state/sync'), {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: isRemoteServer() ? 'omit' : 'same-origin',
         keepalive: true,
-        headers: { 'Content-Type': 'application/json', 'X-TradeReplay': '1' },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: json,
       });
       if (res.ok) {
@@ -387,7 +428,7 @@ export async function flushBackendSync({ beacon = false, quit = beacon } = {}) {
   return run;
 }
 
-function showAuthGate() {
+function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = false } = {}) {
   return new Promise((resolve) => {
     document.querySelector('#auth-overlay')?.remove();
     const wrap = document.createElement('section');
@@ -395,15 +436,83 @@ function showAuthGate() {
     wrap.className = 'auth-overlay';
     wrap.setAttribute('aria-label', 'Sign in to TradeReplay Pro');
     let mode = 'login';
+    let offline = Boolean(serverOffline);
+    let activeBase = baseUrl || settings.apiBase.trim() || 'http://127.0.0.1:5173';
+    const guestDataPresent = hasGuestData();
 
     const render = (errMsg = '') => {
+      if (offline) {
+        wrap.innerHTML = `
+          <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+            <div class="auth-brand">
+              <img src="logo-full.png" alt="" class="auth-logo" width="170" height="91">
+              <span id="auth-title" class="auth-title-sr">TradeReplay Pro</span>
+            </div>
+            <p class="auth-sub">To log in and sync your charts, sessions, drawings and trades between GitHub and localhost, start your local server (<code>bash start.sh</code>) or enter its URL below.</p>
+            <form class="auth-form auth-connect-form" novalidate>
+              <label class="auth-field">
+                <span>Local / Remote Server URL</span>
+                <input name="serverUrl" type="url" required value="${esc(activeBase)}" placeholder="http://127.0.0.1:5173">
+              </label>
+              <p class="auth-error" role="alert" ${errMsg ? '' : 'hidden'}>${esc(errMsg)}</p>
+              <button type="submit" class="auth-submit">Connect &amp; Log in</button>
+              <button type="button" class="auth-skip-btn" data-auth-skip>Stay in offline browser mode</button>
+            </form>
+            <div class="auth-foot">When running offline without a server, your data saves only to this browser's localStorage.</div>
+          </div>`;
+
+        const cForm = wrap.querySelector('.auth-connect-form');
+        const cErr = wrap.querySelector('.auth-error');
+        const cBtn = wrap.querySelector('.auth-submit');
+        wrap.querySelector('[data-auth-skip]')?.addEventListener('click', () => {
+          try { sessionStorage.setItem(SKIP_AUTH_KEY, '1'); } catch {}
+          wrap.remove();
+          resolve(null);
+        });
+        cForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          cErr.hidden = true;
+          const nextUrl = cForm.elements.serverUrl.value.trim().replace(/\/+$/, '');
+          activeBase = nextUrl || 'http://127.0.0.1:5173';
+          if (nextUrl && nextUrl !== 'http://127.0.0.1:5173' && nextUrl !== 'http://localhost:5173') {
+            settings.set('apiBase', nextUrl);
+          } else {
+            settings.set('apiBase', '');
+          }
+          cBtn.disabled = true;
+          cBtn.textContent = 'Connecting...';
+          const probed = await reprobeDataMode();
+          if (probed === 'server') {
+            offline = false;
+            remoteServer = isRemoteServer();
+            activeBase = effectiveApiBase() || activeBase;
+            try {
+              const me = await jsonReq('api/auth/me');
+              if (me.ok && me.data?.authenticated) {
+                wrap.remove();
+                resolve(me.data.user);
+                return;
+              }
+            } catch {}
+            render('');
+          } else {
+            cErr.textContent = `Could not reach TradeReplay server at ${activeBase}. Start it with "bash start.sh" or verify Server URL.`;
+            cErr.hidden = false;
+            cBtn.disabled = false;
+            cBtn.textContent = 'Connect & Log in';
+          }
+        });
+        return;
+      }
+
       wrap.innerHTML = `
         <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
           <div class="auth-brand">
             <img src="logo-full.png" alt="" class="auth-logo" width="170" height="91">
             <span id="auth-title" class="auth-title-sr">TradeReplay Pro</span>
           </div>
-          <p class="auth-sub">${mode === 'login' ? 'Sign in to load your saved charts, drawings, sessions and trades.' : 'Create an account to save all charts, sessions and trades to SQLite.'}</p>
+          ${remoteServer ? `<div class="auth-server-pill">Server connected: <b>${esc(activeBase)}</b></div>` : ''}
+          <p class="auth-sub">${mode === 'login' ? 'Sign in to sync your saved charts, drawings, sessions and trades between GitHub and localhost.' : 'Create an account to save all charts, sessions and trades to SQLite.'}</p>
           <div class="auth-tabs" role="tablist">
             <button type="button" data-auth-tab="login" class="${mode === 'login' ? 'on' : ''}">Log in</button>
             <button type="button" data-auth-tab="signup" class="${mode === 'signup' ? 'on' : ''}">Create account</button>
@@ -428,10 +537,12 @@ function showAuthGate() {
                 <button type="button" class="auth-pw-toggle" data-pw-toggle>Show</button>
               </div>
             </label>
+            ${mode === 'login' && guestDataPresent ? `<label class="auth-merge-chk"><input type="checkbox" name="mergeGuest" checked><span>Keep &amp; merge this browser's existing sessions, trades &amp; drawings into account</span></label>` : ''}
             <p class="auth-error" role="alert" ${errMsg ? '' : 'hidden'}>${esc(errMsg)}</p>
             <button type="submit" class="auth-submit">${mode === 'login' ? 'Log in' : 'Create account'}</button>
+            ${remoteServer ? `<button type="button" class="auth-skip-btn" data-auth-skip>Continue with browser storage only (skip sync)</button>` : ''}
           </form>
-          <div class="auth-foot">Everything syncs automatically to the server database, including instant save when closing the page.</div>
+          <div class="auth-foot">Everything syncs automatically to your SQLite database, including instant save when closing the page.</div>
         </div>`;
 
       const form = wrap.querySelector('.auth-form');
@@ -441,6 +552,11 @@ function showAuthGate() {
 
       wrap.querySelectorAll('[data-auth-tab]').forEach((b) => {
         b.addEventListener('click', () => { mode = b.dataset.authTab; render(''); });
+      });
+      wrap.querySelector('[data-auth-skip]')?.addEventListener('click', () => {
+        try { sessionStorage.setItem(SKIP_AUTH_KEY, '1'); } catch {}
+        wrap.remove();
+        resolve(null);
       });
       wrap.querySelector('[data-pw-toggle]')?.addEventListener('click', (e) => {
         const pw = form.elements.password;
@@ -455,6 +571,7 @@ function showAuthGate() {
         const password = form.elements.password.value;
         const email = form.elements.email.value.trim();
         const displayName = form.elements.displayName.value.trim();
+        const mergeGuest = Boolean(form.elements.mergeGuest?.checked);
         if (!username || !password) {
           errEl.textContent = 'Please enter your username and password.';
           errEl.hidden = false;
@@ -465,8 +582,8 @@ function showAuthGate() {
         try {
           const endpoint = mode === 'login' ? 'api/auth/login' : 'api/auth/signup';
           const body = mode === 'login'
-            ? { login: username, password }
-            : { username, email: email || undefined, displayName: displayName || undefined, password, ...(hasGuestData() ? { seed: collectLocalSeed() } : {}) };
+            ? { login: username, password, ...(mergeGuest && guestDataPresent ? { mergeSeed: collectLocalSeed() } : {}) }
+            : { username, email: email || undefined, displayName: displayName || undefined, password, ...(guestDataPresent ? { seed: collectLocalSeed() } : {}) };
           const res = await jsonReq(endpoint, { method: 'POST', body });
           if (!res.ok) {
             errEl.textContent = res.data?.error || 'Authentication failed.';
@@ -475,6 +592,8 @@ function showAuthGate() {
             submitBtn.textContent = mode === 'login' ? 'Log in' : 'Create account';
             return;
           }
+          try { sessionStorage.removeItem(SKIP_AUTH_KEY); } catch {}
+          if (res.data?.token) saveAuthToken(res.data.token);
           wrap.remove();
           resolve(res.data.user);
         } catch {
@@ -509,14 +628,44 @@ export async function bootstrapBackend() {
   if (mode !== 'server') return null;
 
   serverEnabled = true;
+  const remote = isRemoteServer();
+  const baseUrl = effectiveApiBase();
   const me = await jsonReq('api/auth/me');
   if (!me.ok || !me.data?.authenticated) {
-    currentUser = await showAuthGate();
+    if (readAuthToken()) saveAuthToken('');
+    let skipped = false;
+    try { skipped = sessionStorage.getItem(SKIP_AUTH_KEY) === '1'; } catch {}
+    if (remote && skipped) {
+      serverEnabled = false;
+      return null;
+    }
+    currentUser = await showAuthGate({ remoteServer: remote, baseUrl });
+    if (!currentUser) {
+      serverEnabled = false;
+      return null;
+    }
   } else {
     currentUser = me.data.user;
   }
 
   const boot = await jsonReq('api/state/bootstrap');
+  if (!boot.ok && boot.status === 401) {
+    saveAuthToken('');
+    currentUser = await showAuthGate({ remoteServer: remote, baseUrl });
+    if (!currentUser) {
+      serverEnabled = false;
+      return null;
+    }
+    const retryBoot = await jsonReq('api/state/bootstrap');
+    if (retryBoot.ok && retryBoot.data?.user) {
+      currentUser = retryBoot.data.user;
+      const restored = hydrateLocalFromBootstrap(retryBoot.data);
+      globalThis.__trSyncWrite = (fullKey, val) => queueKeyChange(fullKey, val);
+      attachQuitFlushListeners();
+      if (restored) flushBackendSync();
+      return currentUser;
+    }
+  }
   let restoredUnsynced = false;
   if (boot.ok && boot.data?.user) {
     currentUser = boot.data.user;
@@ -532,6 +681,97 @@ export async function bootstrapBackend() {
 export const getCurrentUser = () => currentUser;
 export const isBackendActive = () => serverEnabled && !!currentUser;
 
+/** Opens login/connect modal on demand (from Profile menu, Settings, or Data sources). */
+export async function openLoginModal() {
+  try { sessionStorage.removeItem(SKIP_AUTH_KEY); } catch {}
+  const mode = await reprobeDataMode();
+  const remote = isRemoteServer() || (typeof location !== 'undefined' && !['localhost', '127.0.0.1', '::1'].includes(location.hostname));
+  const user = await showAuthGate({
+    remoteServer: remote,
+    baseUrl: effectiveApiBase(),
+    serverOffline: mode !== 'server',
+  });
+  if (!user) return null;
+  currentUser = user;
+  serverEnabled = true;
+  const boot = await jsonReq('api/state/bootstrap');
+  if (boot.ok && boot.data?.user) {
+    hydrateLocalFromBootstrap(boot.data);
+  }
+  location.reload();
+  return user;
+}
+
+export function exportWorkspaceSnapshot() {
+  return {
+    version: 2,
+    exportedAt: Date.now(),
+    ...collectLocalSeed(),
+  };
+}
+
+/**
+ * Merges or imports an exported workspace JSON (v1 or v2) into localStorage and queues SQLite sync.
+ * Returns counts of merged items.
+ */
+export async function importWorkspaceSnapshot(raw) {
+  if (!raw || typeof raw !== 'object') throw new Error('Invalid workspace JSON file.');
+  const putAndSync = (fullKey, val) => {
+    const str = fullKey === 'tradereplay.chartMode' && typeof val === 'string' ? val : JSON.stringify(val);
+    localStorage.setItem(fullKey, str);
+    queueKeyChange(fullKey, val);
+  };
+  const mergeList = (key, incoming) => {
+    if (!Array.isArray(incoming)) return 0;
+    let cur = [];
+    try { cur = JSON.parse(localStorage.getItem(`tradereplay.${key}`) || '[]'); } catch {}
+    if (!Array.isArray(cur)) cur = [];
+    const byId = new Map(cur.filter((x) => x && x.id != null).map((x) => [String(x.id), x]));
+    let added = 0;
+    for (const item of incoming) {
+      if (!item || typeof item !== 'object') continue;
+      const id = item.id != null ? String(item.id) : null;
+      if (id && byId.has(id)) {
+        const old = byId.get(id);
+        const newer = (Number(item.updatedAt) || 0) >= (Number(old.updatedAt) || 0);
+        if (newer) byId.set(id, { ...old, ...item });
+      } else {
+        const keyId = id || `${key[0]}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        byId.set(keyId, { ...item, id: keyId });
+        added += 1;
+      }
+    }
+    const merged = [...byId.values()];
+    putAndSync(`tradereplay.${key}`, merged);
+    return added || incoming.length;
+  };
+
+  const counts = {
+    sessions: mergeList('sessions', raw.sessions),
+    strategies: mergeList('strategies', raw.strategies),
+    journal: mergeList('journal', raw.journal),
+  };
+
+  if (raw.paper && typeof raw.paper === 'object') {
+    if (raw.paper.live && typeof raw.paper.live === 'object') {
+      putAndSync('tradereplay.paper', raw.paper.live);
+    }
+    for (const [scope, st] of Object.entries(raw.paper)) {
+      if (scope.startsWith('replay:') && st && typeof st === 'object') {
+        putAndSync(`tradereplay.replayPaper_${scope.slice(7)}`, st);
+      }
+    }
+  }
+  if (raw.kv && typeof raw.kv === 'object') {
+    for (const [k, v] of Object.entries(raw.kv)) {
+      const fullKey = `tradereplay.${k}`;
+      if (!isLocalOnlyKey(fullKey)) putAndSync(fullKey, v);
+    }
+  }
+  if (serverEnabled && currentUser) await flushBackendSync({ beacon: false });
+  return counts;
+}
+
 export async function logoutAccount() {
   const uid = currentUser?.id;
   await flushBackendSync({ beacon: false, quit: true });
@@ -541,6 +781,8 @@ export async function logoutAccount() {
   if (serverEnabled) {
     try { await jsonReq('api/auth/logout', { method: 'POST', body: {} }); } catch {}
   }
+  try { sessionStorage.removeItem(SKIP_AUTH_KEY); } catch {}
+  saveAuthToken('');
   currentUser = null;
   clearAccountStorage();
   if (uid) localStorage.removeItem(unsyncedKey(uid));

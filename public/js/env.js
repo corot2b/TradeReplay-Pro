@@ -29,28 +29,66 @@ export const settings = {
 
 export const onSettingsChange = (fn) => listeners.add(fn);
 
-/** URL of an endpoint on the optional server. */
-export function apiUrl(path) {
-  const base = settings.apiBase.trim();
-  return base ? `${base.replace(/\/+$/, '')}/${path}` : path;
-}
-
 let mode = null;
 let detecting = null;
 let features = [];
+let detectedBase = '';
 
-/** Resolves to 'server' or 'static'. Checked once per page load. */
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+const LOCAL_CANDIDATES = ['http://127.0.0.1:5173', 'http://localhost:5173'];
+
+/** Active server URL: explicit setting override first, then auto-detected localhost server. */
+export function effectiveApiBase() {
+  return settings.apiBase.trim() || detectedBase;
+}
+
+export const isRemoteServer = () => Boolean(effectiveApiBase());
+
+/** URL of an endpoint on the optional server. */
+export function apiUrl(path) {
+  const base = effectiveApiBase();
+  return base ? `${base.replace(/\/+$/, '')}/${path}` : path;
+}
+
+async function probeHealth(url, timeoutMs = 1500) {
+  const r = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const j = await r.json().catch(() => null);
+  if (j?.app !== 'tradereplay' && j?.app !== 'tradereplay-pro') throw new Error('not tradereplay');
+  return j;
+}
+
+/** Resolves to 'server' or 'static'. Auto-discovers localhost:5173 when hosted statically (e.g. GitHub Pages). */
 export function dataMode() {
   if (!detecting) {
     detecting = (async () => {
+      const configured = settings.apiBase.trim();
       try {
-        const r = await fetch(apiUrl('api/health'), { cache: 'no-store', signal: AbortSignal.timeout(2500) });
-        const j = r.ok ? await r.json().catch(() => null) : null;
-        mode = (j?.app === 'tradereplay' || j?.app === 'tradereplay' || j?.app === 'tradereplay-pro') ? 'server' : 'static';
+        const j = await probeHealth(apiUrl('api/health'), 2200);
+        mode = 'server';
         features = Array.isArray(j?.features) ? j.features : [];
+        return mode;
       } catch {
-        mode = 'static';
+        // Fall through to local server discovery on remote static hosts (e.g. GitHub Pages)
       }
+      const onLoopback = typeof location !== 'undefined' && LOOPBACK_HOSTS.has(location.hostname);
+      if (!configured && !onLoopback) {
+        try {
+          const results = await Promise.allSettled(
+            LOCAL_CANDIDATES.map(async (base) => ({ base, j: await probeHealth(`${base}/api/health`, 1400) })),
+          );
+          const hit = results.find((r) => r.status === 'fulfilled')?.value;
+          if (!hit) throw new Error('offline');
+          detectedBase = hit.base;
+          mode = 'server';
+          features = Array.isArray(hit.j?.features) ? hit.j.features : [];
+          return mode;
+        } catch {
+          detectedBase = '';
+        }
+      }
+      mode = 'static';
+      features = [];
       return mode;
     })();
   }
@@ -59,8 +97,16 @@ export function dataMode() {
 
 export const isServerMode = () => mode === 'server';
 
+/** Re-runs server/loopback health detection (useful after starting start.sh or changing Server URL). */
+export async function reprobeDataMode() {
+  mode = null;
+  detecting = null;
+  detectedBase = '';
+  return dataMode();
+}
+
 /**
  * Whether this page's own server keeps downloaded history (js/history.js). Only for the server the
  * page came from: its history endpoints answer nothing else.
  */
-export const hasHistory = () => mode === 'server' && features.includes('history') && !settings.apiBase.trim();
+export const hasHistory = () => mode === 'server' && features.includes('history') && !isRemoteServer();

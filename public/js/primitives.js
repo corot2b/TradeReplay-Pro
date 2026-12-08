@@ -2,6 +2,7 @@
 
 import { t } from './i18n.js';
 import { multiEnd } from './timeframes.js';
+import { dateParts } from './chart-settings.js';
 
 const DAY = 86400;
 
@@ -414,6 +415,140 @@ export class SessionZones {
           ctx.restore();
         }
       }
+    });
+  }
+}
+
+export function sessionBreakDayKey(chartTimeSec, tzOffsetSec = 0, tzSetting = 'exchange') {
+  if (!tzSetting || tzSetting === 'exchange') return Math.floor(Number(chartTimeSec) / DAY);
+  if (tzSetting === 'UTC') return Math.floor((Number(chartTimeSec) - (tzOffsetSec || 0)) / DAY);
+  const p = dateParts(chartTimeSec, tzOffsetSec, tzSetting);
+  return p.y * 10000 + p.m * 100 + p.d;
+}
+
+/**
+ * Returns bar indices where a new calendar day starts (so a divider sits between idx - 1 and idx).
+ * Intraday timeframes only (< 1D), matching TradingView session breaks.
+ */
+export function computeSessionBreakIndices(bars, { tzOffset = 0, tfSec = 900, timezone = 'exchange' } = {}) {
+  if (!Array.isArray(bars) || bars.length < 2 || tfSec >= DAY) return [];
+  const out = [];
+  let prevDay = sessionBreakDayKey(bars[0].time, tzOffset, timezone);
+  for (let i = 1; i < bars.length; i++) {
+    const d = sessionBreakDayKey(bars[i].time, tzOffset, timezone);
+    if (d !== prevDay) {
+      out.push(i);
+      prevDay = d;
+    }
+  }
+  return out;
+}
+
+/**
+ * Draws TradingView-style vertical session break lines whenever the calendar day changes.
+ * getData() returns { bars, tzOffset, tfSec, timezone, enabled, color, style }.
+ */
+export class SessionBreaks {
+  constructor(getData) {
+    this.getData = getData;
+    this.chart = null;
+    this.series = null;
+    this._request = null;
+    this._cache = null;
+    this._views = [{ zOrder: () => 'bottom', renderer: () => ({ draw: (t) => this.draw(t) }) }];
+  }
+
+  attached({ chart, series, requestUpdate }) { this.chart = chart; this.series = series; this._request = requestUpdate; }
+  detached() { this.chart = null; this.series = null; this._request = null; }
+  updateAllViews() {}
+  paneViews() { return this._views; }
+  requestUpdate() { this._cache = null; this._request?.(); }
+
+  _getIndices(data) {
+    const bars = data.bars || [];
+    const n = bars.length;
+    if (n < 2 || (data.tfSec || 900) >= DAY) {
+      this._cache = null;
+      return [];
+    }
+    const tzOffset = data.tzOffset || 0;
+    const tfSec = data.tfSec || 900;
+    const timezone = data.timezone || 'exchange';
+    const firstTime = bars[0].time;
+    const lastTime = bars[n - 1].time;
+    const c = this._cache;
+
+    if (c && c.firstTime === firstTime && c.tzOffset === tzOffset && c.tfSec === tfSec && c.timezone === timezone) {
+      if (c.len === n && c.lastTime === lastTime) return c.indices;
+      if (n > c.len && bars[c.len - 1]?.time === c.lastTime) {
+        let prevDay = c.lastDayKey;
+        for (let i = c.len; i < n; i++) {
+          const d = sessionBreakDayKey(bars[i].time, tzOffset, timezone);
+          if (d !== prevDay) {
+            c.indices.push(i);
+            prevDay = d;
+          }
+        }
+        c.len = n;
+        c.lastTime = lastTime;
+        c.lastDayKey = prevDay;
+        return c.indices;
+      }
+    }
+
+    const indices = computeSessionBreakIndices(bars, { tzOffset, tfSec, timezone });
+    const lastDayKey = sessionBreakDayKey(lastTime, tzOffset, timezone);
+    this._cache = { len: n, firstTime, lastTime, lastDayKey, tzOffset, tfSec, timezone, indices };
+    return indices;
+  }
+
+  draw(target) {
+    if (!this.chart || !this.series) return;
+    const data = this.getData?.();
+    if (!data?.enabled || !data.bars?.length || data.bars.length < 2) return;
+    const indices = this._getIndices(data);
+    if (!indices.length) return;
+
+    const ts = this.chart.timeScale();
+    const range = ts.getVisibleLogicalRange();
+    if (!range) return;
+
+    const minIdx = Math.max(1, Math.floor(range.from) - 1);
+    const maxIdx = Math.min(data.bars.length - 1, Math.ceil(range.to) + 1);
+    let lo = 0, hi = indices.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (indices[mid] < minIdx) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo >= indices.length || indices[lo] > maxIdx) return;
+
+    const dash = data.style === 'solid' ? [] : data.style === 'dashed' ? [5, 4] : [2, 3];
+    const halfSpacing = (ts.options()?.barSpacing || 6) * 0.5;
+
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const h = mediaSize.height;
+      ctx.save();
+      ctx.strokeStyle = data.color || '#2B3A55';
+      ctx.lineWidth = 1;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      for (let k = lo; k < indices.length; k++) {
+        const idx = indices[k];
+        if (idx > maxIdx) break;
+        const xPrev = ts.logicalToCoordinate(idx - 1);
+        const xCurr = ts.logicalToCoordinate(idx);
+        let x;
+        if (xPrev != null && xCurr != null) x = (xPrev + xCurr) / 2;
+        else if (xCurr != null) x = xCurr - halfSpacing;
+        else if (xPrev != null) x = xPrev + halfSpacing;
+        else continue;
+        const px = Math.round(x) + 0.5;
+        ctx.moveTo(px, 0);
+        ctx.lineTo(px, h);
+      }
+      ctx.stroke();
+      ctx.restore();
     });
   }
 }

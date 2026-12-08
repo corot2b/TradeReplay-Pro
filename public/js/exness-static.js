@@ -347,11 +347,9 @@ async function ensureMonthRaw(sym, ym, interval, precision, { maxRecentDays = nu
   const entries = await listExnessDir(`${encodeURIComponent(sym)}/${y}/${m}/`, signal);
   const allDays = entries.filter((e) => e.type === 'directory' && /^\d{2}$/.test(e.name)).map((e) => e.name).sort();
   const targetDays = maxRecentDays ? allDays.slice(-maxRecentDays) : allDays;
+  const dayLists = await Promise.all(targetDays.map((dd) => fetchDay1m(sym, y, m, dd, precision, signal)));
   const byTime = new Map();
-  for (const dd of targetDays) {
-    const dayBars = await fetchDay1m(sym, y, m, dd, precision, signal);
-    for (const b of dayBars) byTime.set(b.time, b);
-  }
+  for (const dayBars of dayLists) for (const b of dayBars) byTime.set(b.time, b);
   const bars1m = [...byTime.values()].sort((a, b) => a.time - b.time);
   return interval === '1h' ? aggregateUtc(bars1m, tfById('1h')) : bars1m;
 }
@@ -364,12 +362,16 @@ export async function exnessStaticInitial(ticker, tf, signal = null) {
   const plan = basePlan(tf, 'exness');
   const nowSec = Math.floor(Date.now() / 1000);
   const ymNow = monthOf(nowSec);
-  const minYear = await exnessFirstYear(sym, signal).catch(() => 2015);
-  const minYm = `${minYear}-01`;
 
-  let raw = await ensureMonthRaw(sym, ymNow, plan.base.id, meta.precision, { maxRecentDays: tf.daily ? null : 5, signal });
+  let raw = await ensureMonthRaw(sym, ymNow, plan.base.id, meta.precision, { maxRecentDays: tf.daily ? null : 3, signal });
   let bars = aggregate(raw, tf, plan);
   const minNeeded = tf.unit === 'M' ? 12 : tf.unit === 'W' ? 24 : tf.daily ? 30 : 120;
+
+  let minYear = 2015;
+  if (bars.length < minNeeded) {
+    minYear = await exnessFirstYear(sym, signal).catch(() => 2015);
+  }
+  const minYm = `${minYear}-01`;
 
   let cursorYm = shiftMonth(ymNow, -1);
   for (let step = 0; step < 3 && bars.length < minNeeded && cursorYm >= minYm; step++) {

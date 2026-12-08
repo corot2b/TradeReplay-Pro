@@ -184,3 +184,41 @@
 .fxr-logout-btn {
   color: #f2746b !important;
 }
+.auth-server-pill {
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  color: var(--text, #E5E7EB);
+  background: color-mix(in srgb, var(--accent, #2563EB) 14%, var(--panel, #111318));
+  border: 1px solid color-mix(in srgb, var(--accent, #2563EB) 34%, transparent);
+}
+.auth-merge-chk {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-2, var(--muted));
+  cursor: pointer;
+}
+.auth-merge-chk input {
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  accent-color: var(--accent, #2563EB);
+  flex-shrink: 0;
+}
+.auth-skip-btn {
+  height: 38px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted, #8C929C);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+  background: transparent;
+  cursor: pointer;
+}
+.auth-skip-btn:hover {
+  color: var(--text-strong, #FFFFFF);
+  background: var(--hover, rgba(255, 255, 255, 0.06));
+}

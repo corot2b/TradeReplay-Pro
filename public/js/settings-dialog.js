@@ -227,7 +227,7 @@ export class SettingsDialog {
     else if (this.tab === 'canvas') this.pane.innerHTML = this.renderCanvas(d.canvas, c);
     else if (this.tab === 'trading') this.pane.innerHTML = this.renderTrading(d.trading);
     else if (this.tab === 'alerts') this.pane.innerHTML = this.renderAlerts(d.alerts);
-    else if (this.tab === 'events') this.pane.innerHTML = this.renderEvents(d.events);
+    else if (this.tab === 'events') this.pane.innerHTML = this.renderEvents(d.events, c);
   }
 
   renderSymbol(s, c) {
@@ -385,8 +385,14 @@ export class SettingsDialog {
     ].join(''));
   }
 
-  renderEvents(ev) {
-    return sec('ECONOMIC CALENDAR & NEWS', [
+  renderEvents(ev, c) {
+    return sec('SESSION BREAKS', [
+      row(chk('events.sessionBreaks', 'Session breaks', ev.sessionBreaks, {
+        note: 'Vertical line wherever the trading day changes',
+      }), `${col('events.sessionBreaksColor', c.sessionBreaksColor, !ev.sessionBreaks)}${sel('events.sessionBreaksStyle', [
+        ['dotted', 'Dotted'], ['dashed', 'Dashed'], ['solid', 'Solid'],
+      ], ev.sessionBreaksStyle || 'dotted', !ev.sessionBreaks)}`),
+    ].join('')) + sec('ECONOMIC CALENDAR & NEWS', [
       row(chk('events.highImpactOnly', 'High-impact economic events only', ev.highImpactOnly)),
       row(chk('events.nextCountdown', 'Show countdown to next economic release in News', ev.nextCountdown)),
       row(chk('events.breakingBadges', 'Highlight breaking market headlines', ev.breakingBadges)),

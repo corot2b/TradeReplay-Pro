@@ -529,17 +529,6 @@ export class OrderDrawer {
       if (this.state.useSl && !this.state.sl) this._prefillStops(false, 'sl');
       if (this.state.useTp && !this.state.tp) this._prefillStops(false, 'tp');
     }
-    const replay = !!this.opts.getView()?.replay;
-    if (replay && this.state.riskSizing && this.state.useSl) {
-      const units = this._actualUnits();
-      const entry = this._entryPrice();
-      const sl = Number(this.state.sl);
-      if (entry > 0 && sl > 0 && units > 0) {
-        const notional = units * entry;
-        const power = this._replayBuyingPower();
-        if (Number.isFinite(power) && notional > power) this._setActualUnits(units * power / notional);
-      }
-    }
     this.el.hidden = false;
     this.fab.hidden = true;
     this.opts.host.classList.add('od-open');
@@ -598,8 +587,8 @@ export class OrderDrawer {
   _replayBuyingPower() {
     const v = this.opts.getView();
     const acct = this.opts.getAccount(v);
-    if (!v?.replay || !acct) return Infinity;
-    return Math.max(0, Number(acct.equity) || 0) * Math.max(1, Number(acct.settings?.leverage) || 1);
+    if (!acct || !acct.settings?.enforceMargin) return Infinity;
+    return Math.max(0, Number(acct.equity) || 0) * Math.max(1, Number(acct.settings?.leverage) || 100);
   }
 
   _actualUnits() {
@@ -762,7 +751,7 @@ export class OrderDrawer {
     const rr = estLoss != null && estLoss < 0 && estProfit != null && estProfit > 0 ? estProfit / -estLoss : null;
     const notional = entry > 0 && units > 0 ? entry * units : null;
     const replayPower = this._replayBuyingPower();
-    const leverage = Number(this.opts.getLeverage?.()) || 1;
+    const leverage = Number(this.opts.getLeverage?.()) || 100;
     return { units, entry, estLoss, estProfit, rr, notional, replayPower, leverage };
   }
 

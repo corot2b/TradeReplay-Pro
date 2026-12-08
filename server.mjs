@@ -32,7 +32,7 @@ import { alpacaSymbol, alpacaBars, inUsSession, isBinanceProvider } from './lib/
 import { oandaKey, testOanda, clearOandaCaches, handleOanda } from './lib/oanda.mjs';
 import { exnessKey, handleExness } from './lib/exness.mjs';
 import { TradeReplayDB } from './lib/db.mjs';
-import { createBackend, isBackendPath } from './lib/backend.mjs';
+import { createBackend, isBackendPath, corsHeadersFor } from './lib/backend.mjs';
 import { createAIService } from './lib/ai.mjs';
 import os from 'node:os';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -545,8 +545,8 @@ function readJson(req, limit = 16384) {
 }
 
 /** Like sendJson, without the open CORS header: only TradeReplay Pro's own page reads these. */
-function sendPrivate(res, status, body) {
-  res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+function sendPrivate(res, status, body, extraHeaders = {}) {
+  res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store', ...extraHeaders });
   res.end(JSON.stringify(body));
 }
 
@@ -1331,7 +1331,10 @@ function handleStream(url, req, res) {
 
 // The API carries public market data only, so any site may use it (e.g. a static TradeReplay Pro
 // on GitHub Pages pointed at this server in its settings).
-const CORS = { 'Access-Control-Allow-Origin': '*' };
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Private-Network': 'true',
+};
 
 function sendJson(res, status, body) {
   res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store', ...CORS });
@@ -1340,8 +1343,17 @@ function sendJson(res, status, body) {
 
 async function handleApi(url, req, res) {
   const p = url.searchParams;
-  if (url.pathname === '/api/health') return sendJson(res, 200, { app: 'tradereplay-pro', version: VERSION, features: ['yahoo', 'stream', 'universe', 'screener', 'stock-screener', 'news', 'calendar', 'cryptocap', 'mt5-readonly', 'backend', 'auth', 'sqlite', ...(history ? ['history'] : [])] });
   if (backend && isBackendPath(url.pathname)) return backend.handle(url, req, res);
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      ...CORS,
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, X-TradeReplay, Authorization',
+      ...corsHeadersFor(req),
+    });
+    return res.end();
+  }
+  if (url.pathname === '/api/health') return sendJson(res, 200, { app: 'tradereplay-pro', version: VERSION, features: ['yahoo', 'stream', 'universe', 'screener', 'stock-screener', 'news', 'calendar', 'cryptocap', 'mt5-readonly', 'backend', 'auth', 'sqlite', ...(history ? ['history'] : [])] });
   if (url.pathname === '/api/mt5/push' && req.method === 'POST') {
     const supplied = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
     const expected = Buffer.from(mt5Token);
@@ -1533,7 +1545,7 @@ async function routeRequest(req, res) {
   const historyPost = req.method === 'POST' && url.pathname.startsWith('/api/history/');
   const mt5Any = url.pathname.startsWith('/api/mt5/');
   const backendRoute = isBackendPath(url.pathname);
-  if (req.method !== 'GET' && !historyPost && !mt5Any && !backendRoute) { res.writeHead(405); return res.end(); }
+  if (req.method !== 'GET' && req.method !== 'OPTIONS' && !historyPost && !mt5Any && !backendRoute) { res.writeHead(405); return res.end(); }
   if (url.pathname.startsWith('/api/')) return handleApi(url, req, res);
 
   let rel;

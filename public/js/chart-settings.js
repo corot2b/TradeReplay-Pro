@@ -124,6 +124,9 @@ export const DEFAULT_CHART_SETTINGS = Object.freeze({
     defaultStyle: 'dashed',
   },
   events: {
+    sessionBreaks: true,
+    sessionBreaksColor: null,
+    sessionBreaksStyle: 'dotted', // 'dotted' | 'dashed' | 'solid'
     breakingBadges: true,
     nextCountdown: true,
     highImpactOnly: true,
@@ -198,6 +201,7 @@ export function resolvedSettingColors(settings = current) {
     highLowColor: sl.highLowColor || p.accent,
     bidColor: sl.bidColor || '#3B82F6',
     askColor: sl.askColor || p.down,
+    sessionBreaksColor: settings.events?.sessionBreaksColor || (dark ? '#2B3A55' : '#CBD5E1'),
     labelBg: dark ? '#1B1F2A' : '#111827',
     separator: p.border,
     accent: p.accent,

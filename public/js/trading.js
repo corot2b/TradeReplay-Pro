@@ -257,7 +257,7 @@ export class TradingPanel {
     if (!this.evaluate || acct !== this.accountFor(view)) return;
     const scope = this.scopeFor(view);
     const snapBefore = acct.toJSON();
-    backendTradingCall(action, { scope, leverage: acct.settings.leverage, ...body }).then((res) => {
+    backendTradingCall(action, { scope, leverage: acct.settings.leverage, enforceMargin: acct.settings.enforceMargin, ...body }).then((res) => {
       if (!res || res.ok) return;
       // Server rejected (e.g. Prop drawdown breached): roll back local optimistic state.
       Object.assign(acct, new PaperAccount(snapBefore.settings, snapBefore));
@@ -273,11 +273,14 @@ export class TradingPanel {
     if (event === 'start') {
       const sid = view.session?.id;
       const saved = sid ? store.get(`replayPaper_${sid}`, null) : null;
-      const { balance, commission, slippage, leverage } = this.live.settings;
+      const { balance, commission, slippage, leverage, enforceMargin } = this.live.settings;
       const baseBal = view.session?.balance ? Number(view.session.balance) : balance;
-      // Keep the leverage saved with this replay; only a new session takes the live account's.
+      // Keep the margin settings saved with this replay; only a new session takes session/live settings.
       const config = { balance: baseBal, commission, slippage };
-      if (!saved) config.leverage = leverage;
+      if (!saved) {
+        config.leverage = view.session?.leverage != null ? Number(view.session.leverage) : leverage;
+        config.enforceMargin = view.session?.enforceMargin != null ? Boolean(view.session.enforceMargin) : Boolean(enforceMargin);
+      }
       view.replayAccount = new PaperAccount(config, saved);
       view.replayAccount.last[sym] = view.lastBar?.close;
       view.replayAccount.clock = view.replay.clock;
@@ -340,7 +343,7 @@ export class TradingPanel {
     } else this.handleFills(acct, res.fills, true);
     if (acct === this.accountFor(view)) {
       const scope = this.scopeFor(view);
-      backendTradingCall('order', { scope, order: orderIn, atPrice: at.price, time: at.time, leverage: acct.settings.leverage }).then((srv) => {
+      backendTradingCall('order', { scope, order: orderIn, atPrice: at.price, time: at.time, leverage: acct.settings.leverage, enforceMargin: acct.settings.enforceMargin }).then((srv) => {
         if (srv && srv.ok === false) {
           Object.assign(acct, new PaperAccount(snap.settings, snap));
           if (srv.error) this.toast(srv.error);
@@ -630,15 +633,17 @@ export class TradingPanel {
     // but its leverage drives the buying-power check, so it must be adjustable per replay too.
     const armed = Date.now() - this.resetArmed < 3000;
     if (replay) return `${stats}<form class="tr-settings">
-      <label><span>${esc(t('trade.leverage'))}</span><input name="leverage" type="number" min="1" max="100" step="any" value="${st.leverage}" title="${esc(t('trade.leverageTip'))}"></label>
+      <label class="tr-chk"><input name="enforceMargin" type="checkbox"${st.enforceMargin ? ' checked' : ''}><span>Enforce margin</span></label>
+      <label><span>${esc(t('trade.leverage'))}</span><input name="leverage" type="number" min="1" max="500" step="any" value="${st.leverage}" title="${esc(t('trade.leverageTip'))}"></label>
       <button class="tb-btn" type="submit">${esc(t('trade.saveSettings'))}</button>
     </form>
-    <p class="muted tr-note">${esc(t('trade.replayNote'))}</p>`;
+    <p class="muted tr-note">${esc(t('trade.replayNote'))} · ${st.enforceMargin ? `margin limit active (${st.leverage}× equity)` : 'margin limit off (FX Replay default)'}.</p>`;
     return `${stats}<form class="tr-settings">
       <label><span>${esc(t('trade.startBalance'))}</span><input name="balance" type="number" min="1" step="any" value="${st.balance}"></label>
       <label><span>${esc(t('trade.commission'))}</span><input name="commission" type="number" min="0" max="5" step="any" value="${st.commission}" title="${esc(t('trade.commissionTip'))}"></label>
       <label><span>${esc(t('trade.slippage'))}</span><input name="slippage" type="number" min="0" max="5" step="any" value="${st.slippage}" title="${esc(t('trade.slippageTip'))}"></label>
-      <label><span>${esc(t('trade.leverage'))}</span><input name="leverage" type="number" min="1" max="100" step="any" value="${st.leverage}" title="${esc(t('trade.leverageTip'))}"></label>
+      <label class="tr-chk"><input name="enforceMargin" type="checkbox"${st.enforceMargin ? ' checked' : ''}><span>Enforce margin</span></label>
+      <label><span>${esc(t('trade.leverage'))}</span><input name="leverage" type="number" min="1" max="500" step="any" value="${st.leverage}" title="${esc(t('trade.leverageTip'))}"></label>
       <button class="tb-btn" type="submit">${esc(t('trade.saveSettings'))}</button>
       <button class="tb-btn tr-reset${armed ? ' armed' : ''}" type="button" data-tr="reset">${esc(armed ? t('trade.resetConfirm') : t('trade.reset'))}</button>
     </form>
@@ -653,14 +658,21 @@ export class TradingPanel {
       const acct = this.view?.replayAccount;
       if (!acct || !f.elements.leverage) return;
       const x = Number(f.elements.leverage.value);
-      acct.settings.leverage = Number.isFinite(x) ? Math.min(100, Math.max(1, x)) : PAPER_DEFAULTS.leverage;
+      acct.settings.leverage = Number.isFinite(x) ? Math.min(500, Math.max(1, x)) : PAPER_DEFAULTS.leverage;
+      acct.settings.enforceMargin = Boolean(f.elements.enforceMargin?.checked);
       this.toast(t('trade.toast.settingsSaved'));
       document.activeElement?.blur();
       this.changed(acct);
       return;
     }
     const v = (k, min, max) => { const x = Number(f.elements[k].value); return Number.isFinite(x) ? Math.min(max, Math.max(min, x)) : PAPER_DEFAULTS[k]; };
-    const next = { balance: v('balance', 1, 1e12), commission: v('commission', 0, 5), slippage: v('slippage', 0, 5), leverage: v('leverage', 1, 100) };
+    const next = {
+      balance: v('balance', 1, 1e12),
+      commission: v('commission', 0, 5),
+      slippage: v('slippage', 0, 5),
+      leverage: v('leverage', 1, 500),
+      enforceMargin: Boolean(f.elements.enforceMargin?.checked),
+    };
     if (next.balance !== this.live.settings.balance) this.live.cash += next.balance - this.live.settings.balance;
     Object.assign(this.live.settings, next);
     this.toast(t('trade.toast.settingsSaved'));

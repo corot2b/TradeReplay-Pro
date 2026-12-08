@@ -1926,6 +1926,8 @@ input.cs-color, input.cs-color.pk-color {
 .tr-stat b { color: var(--text-strong); font-variant-numeric: tabular-nums; }
 .tr-settings { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; padding: 12px; }
 .tr-settings label { display: flex; flex-direction: column; gap: 3px; width: 130px; color: var(--muted); font-size: 11.5px; }
+.tr-settings label.tr-chk { width: auto; flex-direction: row; align-items: center; gap: 6px; height: 28px; padding: 0 4px; color: var(--text); cursor: pointer; }
+.tr-settings label.tr-chk input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .tr-settings .tb-btn { height: 28px; border: 1px solid var(--border); }
 .tr-settings .tb-btn:hover { background: var(--panel-2); }
 .tr-reset.armed { color: #fff; background: var(--down); border-color: var(--down); }
