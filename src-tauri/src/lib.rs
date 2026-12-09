@@ -50,7 +50,10 @@ pub fn run() {
             .expect("Failed to start embedded TradeReplay Rust Engine");
 
         let server_url = format!("http://127.0.0.1:{}", handle.port);
-        let init_script = format!("window.__TRADEREPLAY_API__ = '{server_url}';");
+        let init_script = format!(
+            "window.__TRADEREPLAY_API__ = '{server_url}'; window.__TRADEREPLAY_DESKTOP_VIEW__ = {};",
+            cfg!(target_os = "android")
+        );
 
         app.manage(EngineState {
             url: server_url,
