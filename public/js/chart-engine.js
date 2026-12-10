@@ -652,17 +652,24 @@ class Chart {
       if (event.defaultPrevented || event.button > 0) return;
       this.motion = null; this.rect = this.root.getBoundingClientRect();
       this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      this.root.setPointerCapture(event.pointerId);
+      try { this.root.setPointerCapture(event.pointerId); } catch { /* synthetic or stale pointer */ }
       const range = this.time.getVisibleLogicalRange(); if (!range) return;
       this.gesture = { range, x: event.clientX, y: event.clientY, time: performance.now(), lastX: event.clientX, velocity: 0, moved: false };
       if (this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()]; this.gesture.distance = Math.hypot(a.x - b.x, a.y - b.y); this.gesture.mid = (a.x + b.x) / 2 - this.rect.left - this.leftWidth();
       }
-      const localX = event.clientX - this.rect.left;
+      const localX = event.clientX - this.rect.left, localY = event.clientY - this.rect.top;
+      const pane = this.paneList.find((p) => localY >= p.top && localY < p.top + p.height);
       if (localX >= this.width - this.rightWidth() || localX < this.leftWidth()) {
-        const pane = this.paneList.find((pane) => event.clientY - this.rect.top < pane.top + pane.height);
         const scale = pane && this.scaleFor(pane, localX < this.leftWidth() ? 'left' : 'right');
         if (scale) this.gesture.axis = { scale, low: scale.low, high: scale.high };
+      } else if (pane && this.config.handleScroll !== false) {
+        const scale = pane.scales.get('right') || pane.scales.get('left') || [...pane.scales.values()][0];
+        if (scale) {
+          const margins = scale.config.scaleMargins || {};
+          this.gesture.price = { scale, low: scale.low, high: scale.high,
+            height: Math.max(1, pane.height * (1 - (margins.top ?? 0.1) - (margins.bottom ?? 0.1))) };
+        }
       }
     }, { signal });
     this.root.addEventListener('pointermove', (event) => {
@@ -683,6 +690,13 @@ class Chart {
         } else if (this.config.handleScroll !== false && this.pointers.size === 1) {
           const dx = (event.clientX - gesture.x) / this.time.width() * (gesture.range.to - gesture.range.from);
           this.time.setVisibleLogicalRange({ from: gesture.range.from - dx, to: gesture.range.to - dx });
+          const dy = event.clientY - gesture.y;
+          if (gesture.price && dy) {
+            const { scale, low, high, height } = gesture.price;
+            const shift = dy * (high - low) / height;
+            scale.config.autoScale = false; scale.low = low + shift; scale.high = high + shift;
+            this.invalidate();
+          }
           const now = performance.now(), dt = Math.max(1, now - gesture.time);
           gesture.velocity = (event.clientX - gesture.lastX) / dt; gesture.lastX = event.clientX; gesture.time = now;
         }

@@ -1,6 +1,6 @@
 {
   "name": "tradereplay-pro",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "description": "TradeReplay Pro: free, open-source charting, backtesting and market replay platform for local and static web use.",
   "license": "MIT",
   "type": "module",
