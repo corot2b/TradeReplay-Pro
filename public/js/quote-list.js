@@ -42,6 +42,9 @@ export class QuoteList {
       const name = e.target.closest('.wl-sec-name');
       if (name) this.editSection(name.closest('.wl-sec').dataset.sec);
     });
+    el.addEventListener('animationend', (e) => {
+      if (e.target.classList.contains('wl-price')) e.target.classList.remove('flash-up', 'flash-down');
+    });
     if (opts.onMove) this.enableDrag();
   }
 
@@ -219,9 +222,10 @@ export class QuoteList {
       chg.className = `wl-chg ${q.change >= 0 ? 'up' : 'down'}`;
     }
     if (flash) {
-      price.classList.remove('flash-up', 'flash-down');
-      void price.offsetWidth; // restart the animation
-      price.classList.add(flash === 'up' ? 'flash-up' : 'flash-down');
+      // Let a flash finish instead of forcing a whole-page layout for every tick.
+      const next = flash === 'up' ? 'flash-up' : 'flash-down';
+      price.classList.remove(flash === 'up' ? 'flash-down' : 'flash-up');
+      price.classList.add(next);
     }
   }
 

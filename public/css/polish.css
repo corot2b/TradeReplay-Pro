@@ -333,3 +333,9 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
     transition-duration: 0.01ms !important;
   }
 }
+
+@media (pointer: coarse) {
+  :is(button, summary, .tb-btn, .symbol-btn, .select, .fxr-seg-btn, .fxr-subnav-btn) {
+    transition-property: opacity, transform;
+  }
+}

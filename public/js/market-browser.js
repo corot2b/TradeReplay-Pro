@@ -50,6 +50,9 @@ export class MarketBrowser {
       }
       this.opts.onSelect(row.dataset.sym);
     });
+    this.inner.addEventListener('animationend', (e) => {
+      if (e.target.classList.contains('wl-price')) e.target.classList.remove('flash-up', 'flash-down');
+    });
   }
 
   /** rows: [{ full, ticker, name, price?, change?, rank?, sector? }] */
@@ -169,8 +172,7 @@ export class MarketBrowser {
     }
     const old = prev?.price ?? r?.price;
     if (Number.isFinite(old) && old !== next.price) {
-      price.classList.remove('flash-up', 'flash-down');
-      void price.offsetWidth;
+      price.classList.remove(next.price > old ? 'flash-down' : 'flash-up');
       price.classList.add(next.price > old ? 'flash-up' : 'flash-down');
     }
   }

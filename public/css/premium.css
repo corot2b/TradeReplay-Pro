@@ -783,3 +783,26 @@ button { letter-spacing: inherit; }
     scroll-behavior: auto !important;
   }
 }
+
+/* Touch screens animate each chart as one surface rather than hundreds of SVG marks. */
+@media (pointer: coarse) {
+  .dash-overlay { transition: none; }
+  .modal, .dash-modal-backdrop, .od-journal-backdrop, .fxr-chart-tip, .trade-live-hud {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .fxr-chart-tip, .trade-live-hud { background: var(--panel); }
+  .fxr-svg :is(.fxr-bar-hit, .fxr-radar-pt):is(:hover, .is-active, :focus-visible) { filter: none; }
+  .fxr-svg .fxr-donut-seg { transition-property: opacity; }
+}
+@media (pointer: coarse) and (prefers-reduced-motion: no-preference) {
+  .fxr-svg { animation: tr-fade 180ms ease-out; }
+  .fxr-equity-line, .fxr-sim-line, .fxr-equity-area, .fxr-radar-poly, .fxr-pt-pop,
+  .fxr-donut-bloom, .fxr-ring-sweep,
+  .fxr-vcol-svg rect.fxr-bar-hit, .fxr-bilateral-svg rect.fxr-bar-hit,
+  .fxr-drawdown-svg rect.fxr-bar-hit, .fxr-diverging-svg rect.fxr-bar-hit,
+  .fxr-amount-compare i b, .fxr-plot-row:not(.fxr-columns *) i,
+  .fxr-split-bar span, .fxr-rem-bar i b, .fxr-sess-counter i b, .fxr-expectancy-bar span {
+    animation: none;
+  }
+}
