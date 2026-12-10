@@ -265,9 +265,9 @@ pub async fn stream_exness_zip_1m(http: &reqwest::Client, url: &str, precision: 
     Ok(builder.finish())
 }
 
-async fn list_exness_dir(http: &reqwest::Client, subpath: &str) -> Result<Vec<Value>, ApiError> {
+async fn list_exness_dir(http: &reqwest::Client, base: &str, subpath: &str) -> Result<Vec<Value>, ApiError> {
     let res = http
-        .get(format!("{EXNESS_BASE}/{subpath}"))
+        .get(format!("{base}/{subpath}"))
         .header("User-Agent", EXNESS_UA)
         .timeout(Duration::from_secs(20))
         .send()
@@ -285,6 +285,7 @@ async fn list_exness_dir(http: &reqwest::Client, subpath: &str) -> Result<Vec<Va
 
 pub struct ExnessService {
     http: reqwest::Client,
+    base: String,
     first_bar_cache: RwLock<HashMap<String, i64>>,
     initial_top_up: RwLock<HashMap<String, i64>>,
 }
@@ -293,6 +294,7 @@ impl ExnessService {
     pub fn new(http: reqwest::Client) -> Self {
         Self {
             http,
+            base: EXNESS_BASE.to_string(),
             first_bar_cache: RwLock::new(HashMap::new()),
             initial_top_up: RwLock::new(HashMap::new()),
         }
@@ -306,7 +308,7 @@ impl ExnessService {
         if let Some(&t) = self.first_bar_cache.read().await.get(&sym) {
             return Ok(Some(t));
         }
-        let dirs = list_exness_dir(&self.http, &format!("{}/", urlencoding::encode(&sym))).await?;
+        let dirs = list_exness_dir(&self.http, &self.base, &format!("{}/", urlencoding::encode(&sym))).await?;
         let mut years: Vec<i32> = dirs
             .iter()
             .filter_map(|d| d.get("name").and_then(|v| v.as_str()).and_then(|s| s.parse::<i32>().ok()))
@@ -335,7 +337,8 @@ impl ExnessService {
 
         if !is_current && end <= now - 3600 {
             let url = format!(
-                "{EXNESS_BASE}/{}/{y}/{m}/Exness_{}_{y}_{m}.zip",
+                "{}/{}/{y}/{m}/Exness_{}_{y}_{m}.zip",
+                self.base,
                 urlencoding::encode(&sym),
                 urlencoding::encode(&sym)
             );
@@ -347,7 +350,7 @@ impl ExnessService {
             return Ok((bars, true, bytes));
         }
 
-        let entries = list_exness_dir(&self.http, &format!("{}/{y}/{m}/", urlencoding::encode(&sym))).await?;
+        let entries = list_exness_dir(&self.http, &self.base, &format!("{}/{y}/{m}/", urlencoding::encode(&sym))).await?;
         let since_day = since
             .and_then(|s| Utc.timestamp_opt(s, 0).single())
             .map(|d| d.day())
@@ -365,7 +368,8 @@ impl ExnessService {
         let mut by_time: BTreeMap<i64, Bar> = BTreeMap::new();
         for dd in days {
             let url = format!(
-                "{EXNESS_BASE}/{}/{y}/{m}/{dd}/Exness_{}_{y}_{m}_{dd}.zip",
+                "{}/{}/{y}/{m}/{dd}/Exness_{}_{y}_{m}_{dd}.zip",
+                self.base,
                 urlencoding::encode(&sym),
                 urlencoding::encode(&sym)
             );
@@ -380,6 +384,9 @@ impl ExnessService {
     }
 
     async fn ensure_recent_days(&self, history: &Arc<HistoryService>, sym: &str, tf: &Timeframe, interval_id: &str) -> Vec<Bar> {
+        if !tf.daily {
+            return self.recent_intraday(history, sym, interval_id).await.unwrap_or_default();
+        }
         let key = SeriesKey {
             provider: "exness".to_string(),
             symbol: sym.to_string(),
@@ -427,6 +434,72 @@ impl ExnessService {
         serde_json::to_value(all_exness_instruments()).unwrap_or_else(|_| json!([]))
     }
 
+    async fn recent_intraday(&self, history: &Arc<HistoryService>, sym: &str, interval_id: &str) -> Result<Vec<Bar>, ApiError> {
+        let key = SeriesKey { provider: "exness".into(), symbol: sym.into(), interval: "1m".into() };
+        let now = now_sec();
+        let cache_k = format!("{sym}|recent");
+        let cached = history.store.range(&key, now - 45 * DAY_SEC, now + DAY_SEC).await;
+        let last_fetched = self.initial_top_up.read().await.get(&cache_k).copied().unwrap_or(0);
+        let mut raw = cached;
+        if raw.is_empty() || now_ms() - last_fetched > 60_000 {
+            let mut found = false;
+            // Weekends and the first day of a month may only have data in the previous month.
+            for ym in [month_of(now), prev_month(&month_of(now))] {
+                let (y, m) = ym.split_once('-').unwrap();
+                let entries = list_exness_dir(&self.http, &self.base, &format!("{}/{y}/{m}/", urlencoding::encode(sym))).await?;
+                let mut days: Vec<&str> = entries.iter()
+                    .filter(|e| e.get("type").and_then(Value::as_str) == Some("directory"))
+                    .filter_map(|e| e.get("name").and_then(Value::as_str))
+                    .filter(|d| d.len() == 2 && d.bytes().all(|b| b.is_ascii_digit()))
+                    .collect();
+                // Exness replaces old daily folders with a single monthly ZIP.
+                if ym != month_of(now) && days.is_empty() && entries.iter().any(|e| e.get("name").and_then(Value::as_str).is_some_and(|n| n.ends_with(".zip"))) {
+                    if raw.is_empty() {
+                        history.ensure_month(&key, &ym).await?;
+                        raw = history.store.read_month(&key, &ym).await;
+                    }
+                    found = !raw.is_empty();
+                    if found { break; }
+                }
+                days.sort_unstable();
+                for dd in days.into_iter().rev().take(7) {
+                    let day = Utc.with_ymd_and_hms(y.parse().unwrap(), m.parse().unwrap(), dd.parse().unwrap(), 0, 0, 0)
+                        .single().map(|d| d.timestamp());
+                    let Some(day) = day.filter(|&d| d <= now) else { continue; };
+                    let existing = history.store.range(&key, day, day + DAY_SEC).await;
+                    let complete = history.store.index(&key).await.months.get(&ym).is_some_and(|m| m.complete);
+                    let day_cache_k = format!("{sym}|{day}");
+                    let day_cached = self.initial_top_up.read().await.contains_key(&day_cache_k);
+                    let bars = if day + DAY_SEC <= now && !existing.is_empty() && (complete || day_cached) {
+                        existing
+                    } else {
+                        let url = format!("{}/{}/{y}/{m}/{dd}/Exness_{}_{y}_{m}_{dd}.zip", self.base, urlencoding::encode(sym), urlencoding::encode(sym));
+                        let bars = stream_exness_zip_1m(&self.http, &url, exness_symbol_meta(sym).precision).await?;
+                        history.store.write_month(&key, &ym, &bars, complete).await;
+                        if day + DAY_SEC <= now && !bars.is_empty() {
+                            self.initial_top_up.write().await.insert(day_cache_k, now_ms());
+                        }
+                        bars
+                    };
+                    if !bars.is_empty() {
+                        raw = bars;
+                        found = true;
+                        break;
+                    }
+                }
+                if found { break; }
+            }
+            if found {
+                self.initial_top_up.write().await.insert(cache_k, now_ms());
+            }
+        }
+        if let Some(last) = raw.last() {
+            let day = last.time.div_euclid(DAY_SEC) * DAY_SEC;
+            raw.retain(|b| b.time >= day);
+        }
+        Ok(if interval_id == "1h" { aggregate_utc(&raw, &parse_tf("1h").unwrap()) } else { raw })
+    }
+
     pub async fn chart(&self, history: &Arc<HistoryService>, symbol: &str, tf_str: &str) -> Result<Value, ApiError> {
         let tf = parse_tf(tf_str).ok_or_else(|| ApiError::bad_request("symbol and valid tf required"))?;
         if symbol.is_empty() {
@@ -434,7 +507,11 @@ impl ExnessService {
         }
         let ticker = to_exness_symbol(symbol);
         let plan = base_plan(&tf, "exness").ok_or_else(|| ApiError::bad_request("Unsupported Exness tf"))?;
-        let raw = self.ensure_recent_days(history, &ticker, &tf, &plan.base.id).await;
+        let raw = if tf.daily {
+            self.ensure_recent_days(history, &ticker, &tf, &plan.base.id).await
+        } else {
+            self.recent_intraday(history, &ticker, &plan.base.id).await?
+        };
         let is_agg = plan.agg_sec.is_some() || plan.agg_unit.is_some();
         let mut bars = if is_agg { aggregate_utc(&raw, &tf) } else { raw };
         if bars.len() > 1500 {
@@ -537,5 +614,95 @@ impl ExnessService {
             }
         }
         Value::Array(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{body::Body, http::Uri, response::Response, routing::get, Router};
+    use std::io::Write;
+    use std::sync::Mutex;
+
+    async fn check_initial_chart(previous_month: bool) {
+        let now = now_sec();
+        let day = if previous_month {
+            month_bounds(&month_of(now)).0 - DAY_SEC
+        } else {
+            now.div_euclid(DAY_SEC) * DAY_SEC
+        };
+        let dt = Utc.timestamp_opt(day, 0).unwrap();
+        let month_path = format!("/XAUUSD/{:04}/{:02}/", dt.year(), dt.month());
+        let zip_name = if previous_month {
+            format!("Exness_XAUUSD_{:04}_{:02}.zip", dt.year(), dt.month())
+        } else {
+            format!("Exness_XAUUSD_{:04}_{:02}_{:02}.zip", dt.year(), dt.month(), dt.day())
+        };
+        let zip_path = if previous_month { format!("{month_path}{zip_name}") } else { format!("{month_path}{:02}/{zip_name}", dt.day()) };
+        let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        write!(encoder, "\"exness\",\"XAUUSD\",\"{}\",2000,2002\n\"exness\",\"XAUUSD\",\"{}\",2002,2004\n", dt.format("%Y-%m-%d %H:%M:%S"), (dt + chrono::Duration::minutes(1)).format("%Y-%m-%d %H:%M:%S")).unwrap();
+        let mut zip = vec![0; 30];
+        zip[..4].copy_from_slice(&0x04034b50u32.to_le_bytes());
+        zip[8..10].copy_from_slice(&8u16.to_le_bytes());
+        zip.extend(encoder.finish().unwrap());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let recorded = requests.clone();
+        let app = Router::new().fallback(get(move |uri: Uri| {
+            let requests = recorded.clone();
+            let month_path = month_path.clone();
+            let zip_path = zip_path.clone();
+            let zip_name = zip_name.clone();
+            let zip = zip.clone();
+            async move {
+                requests.lock().unwrap().push(uri.path().to_string());
+                if uri.path() == zip_path {
+                    Response::new(Body::from(zip))
+                } else {
+                    let rows = if uri.path() != month_path { json!([]) } else if previous_month {
+                        json!([{ "name": zip_name, "type": "file" }])
+                    } else { json!([{ "name": format!("{:02}", dt.day()), "type": "directory" }]) };
+                    Response::new(Body::from(rows.to_string()))
+                }
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+        let http = reqwest::Client::new();
+        let mut exness = ExnessService::new(http.clone());
+        exness.base = base;
+        let exness = Arc::new(exness);
+        let dir = std::env::temp_dir().join(format!("tradereplay-exness-{}", rand::random::<u64>()));
+        let history = HistoryService::open(&dir, http, exness.clone());
+        let chart = exness.chart(&history, "EXNESS:XAUUSD", "1m").await.unwrap();
+        assert_eq!(chart["bars"].as_array().unwrap().len(), 2);
+        assert_eq!(chart["bars"][0]["time"], day);
+        assert_eq!(chart["bars"][0]["close"], 2001.0);
+        let n = requests.lock().unwrap().len();
+        let again = exness.chart(&history, "EXNESS:XAUUSD", "1m").await.unwrap();
+        assert_eq!(again["bars"], chart["bars"]);
+        assert_eq!(requests.lock().unwrap().len(), n, "reopening must use cached candles");
+        if previous_month {
+            let window = exness.older(&history, "EXNESS:XAUUSD", "1m", true, Some(day), None, 2).await.unwrap();
+            assert_eq!(window["bars"], chart["bars"], "a historical session must read candles from the downloaded month");
+        }
+        let paths = requests.lock().unwrap().clone();
+        let zip_requests: Vec<_> = paths.iter().filter(|p| p.ends_with(".zip")).collect();
+        assert_eq!(zip_requests.len(), 1, "reopening and loading a cached session must not repeat the archive download");
+        if !previous_month {
+            assert!(zip_requests[0].contains(&format!("/{:02}/Exness_", dt.day())));
+        }
+        server.abort();
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn initial_intraday_downloads_one_day_and_reuses_cache() {
+        check_initial_chart(false).await;
+    }
+
+    #[tokio::test]
+    async fn initial_intraday_falls_back_to_previous_month() {
+        check_initial_chart(true).await;
     }
 }
