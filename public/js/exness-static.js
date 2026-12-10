@@ -363,9 +363,11 @@ export async function exnessStaticInitial(ticker, tf, signal = null) {
   const nowSec = Math.floor(Date.now() / 1000);
   const ymNow = monthOf(nowSec);
 
-  let raw = await ensureMonthRaw(sym, ymNow, plan.base.id, meta.precision, { maxRecentDays: tf.daily ? null : 3, signal });
+  let raw = await ensureMonthRaw(sym, ymNow, plan.base.id, meta.precision, { maxRecentDays: tf.daily ? null : 1, signal });
   let bars = aggregate(raw, tf, plan);
-  const minNeeded = tf.unit === 'M' ? 12 : tf.unit === 'W' ? 24 : tf.daily ? 30 : 120;
+  // Intraday charts show the latest available day immediately; older history is paged in later.
+  if (!tf.daily) return bars;
+  const minNeeded = tf.unit === 'M' ? 12 : tf.unit === 'W' ? 24 : 30;
 
   let minYear = 2015;
   if (bars.length < minNeeded) {

@@ -2,16 +2,29 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tradereplay_engine::{start_server, ServerHandle};
+use tradereplay_engine::workspace::WorkspaceStore;
+use serde_json::Value;
 
 struct EngineState {
     url: String,
     handle: Mutex<Option<ServerHandle>>,
     runtime: Mutex<Option<tokio::runtime::Runtime>>,
+    workspace: WorkspaceStore,
 }
 
 #[tauri::command]
 fn get_server_url(state: tauri::State<'_, EngineState>) -> String {
     state.url.clone()
+}
+
+#[tauri::command]
+fn load_workspace(state: tauri::State<'_, EngineState>) -> Result<Option<Value>, String> {
+    state.workspace.read()
+}
+
+#[tauri::command]
+fn save_workspace(state: tauri::State<'_, EngineState>, snapshot: Value) -> Result<(), String> {
+    state.workspace.write(snapshot)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -22,7 +35,7 @@ pub fn run() {
         .expect("Failed to create Tokio runtime for TradeReplay Rust Engine");
 
     let mut builder = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_server_url]);
+        .invoke_handler(tauri::generate_handler![get_server_url, load_workspace, save_workspace]);
 
     let rt_slot = Mutex::new(Some(rt));
     builder = builder.setup(move |app| {
@@ -56,6 +69,7 @@ pub fn run() {
         );
 
         app.manage(EngineState {
+            workspace: WorkspaceStore::new(app_data_dir),
             url: server_url,
             handle: Mutex::new(Some(handle)),
             runtime: Mutex::new(Some(rt)),

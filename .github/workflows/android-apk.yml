@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Test app viewport bootstrap
-        run: node --test scripts/first-paint.test.mjs
+      - name: Test app viewport bootstrap and chart math
+        run: node --test scripts/first-paint.test.mjs scripts/chart-math.test.mjs scripts/workspace-snapshot.test.mjs
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Generate lockfile for CI cache

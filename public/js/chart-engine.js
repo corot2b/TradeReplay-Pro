@@ -1,0 +1,773 @@
+// TradeReplay Charts: project-owned Canvas2D rendering, axes, panes and gestures.
+// Price data is never interpolated; only viewport motion follows the display's animation frames.
+import { mergeOptions, timestamp, lowerBound, niceStep, logPrice, expPrice, validatePoints } from './chart-math.js';
+
+export const ColorType = { Solid: 'solid', VerticalGradient: 'gradient' };
+export const LineStyle = { Solid: 0, Dotted: 1, Dashed: 2, LargeDashed: 3, SparseDotted: 4 };
+export const LineType = { Simple: 0, WithSteps: 1, Curved: 2 };
+export const CrosshairMode = { Normal: 0, Magnet: 1, Hidden: 2 };
+export const PriceScaleMode = { Normal: 0, Logarithmic: 1, Percentage: 2, IndexedTo100: 3 };
+export const CandlestickSeries = 'candles', BarSeries = 'bars', LineSeries = 'line';
+export const AreaSeries = 'area', BaselineSeries = 'baseline', HistogramSeries = 'histogram';
+const DASH = [[], [2, 3], [6, 4], [10, 5], [1, 5]];
+const finite = Number.isFinite;
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+const valueOf = (point) => point?.close ?? point?.value;
+
+class PriceScale {
+  constructor(chart, pane, id) {
+    this.chart = chart; this.pane = pane; this.id = id;
+    this.config = { autoScale: true, mode: 0, scaleMargins: { top: 0.1, bottom: 0.1 } };
+    this.low = 0; this.high = 1; this.base = 1;
+  }
+  options() { return this.config; }
+  applyOptions(options) { mergeOptions(this.config, options); this.chart.invalidate(); }
+  width() {
+    const side = this.id === 'left' ? 'leftPriceScale' : 'rightPriceScale';
+    return (this.id === 'left' || this.id === 'right') && this.chart.config[side].visible !== false ? 76 : 0;
+  }
+  transform(value) {
+    if (this.config.mode === 1) return logPrice(value);
+    if (this.config.mode === 2) return (value / this.base - 1) * 100;
+    if (this.config.mode === 3) return value / this.base * 100;
+    return value;
+  }
+  inverse(value) {
+    if (this.config.mode === 1) return expPrice(value);
+    if (this.config.mode === 2) return (value / 100 + 1) * this.base;
+    if (this.config.mode === 3) return value / 100 * this.base;
+    return value;
+  }
+  compute() {
+    if (this.config.autoScale === false && this.initialized) return;
+    let low = Infinity, high = -Infinity, base = null;
+    for (const series of this.pane.series()) {
+      if (series.priceScale() !== this || series.config.visible === false) continue;
+      const [from, to] = series.visibleIndexes();
+      let min = Infinity, max = -Infinity;
+      for (let i = from; i < to; i++) {
+        const point = series.points[i];
+        const lo = point.low ?? valueOf(point), hi = point.high ?? valueOf(point);
+        if (finite(lo) && finite(hi)) { min = Math.min(min, lo); max = Math.max(max, hi); base ??= valueOf(point); }
+      }
+      if (series.kind === HistogramSeries && finite(min)) {
+        min = Math.min(min, series.config.base ?? 0); max = Math.max(max, series.config.base ?? 0);
+      }
+      const provider = series.config.autoscaleInfoProvider;
+      if (provider && finite(min)) {
+        const info = provider(() => ({ priceRange: { minValue: min, maxValue: max } }));
+        if (info?.priceRange) { min = info.priceRange.minValue; max = info.priceRange.maxValue; }
+      }
+      if (finite(min) && finite(max)) { low = Math.min(low, min); high = Math.max(high, max); }
+    }
+    if (!finite(low)) return;
+    this.base = base || 1;
+    low = this.transform(low); high = this.transform(high);
+    if (high < low) [low, high] = [high, low];
+    if (high - low < 1e-12) { const pad = Math.max(Math.abs(low) * 0.005, 0.0001); low -= pad; high += pad; }
+    this.low = low; this.high = high; this.initialized = true;
+  }
+  priceToCoordinate(value) {
+    if (!finite(value)) return null;
+    const { top = 0.1, bottom = 0.1 } = this.config.scaleMargins;
+    const height = this.pane.height, usable = Math.max(1, height * (1 - top - bottom));
+    const ratio = (this.transform(value) - this.low) / (this.high - this.low);
+    return height * top + (this.config.invertScale ? ratio : 1 - ratio) * usable;
+  }
+  coordinateToPrice(y) {
+    const { top = 0.1, bottom = 0.1 } = this.config.scaleMargins;
+    const ratio = (y - this.pane.height * top) / Math.max(1, this.pane.height * (1 - top - bottom));
+    return this.inverse(this.low + (this.config.invertScale ? ratio : 1 - ratio) * (this.high - this.low));
+  }
+}
+
+class Pane {
+  constructor(chart) {
+    this.chart = chart; this.weight = 1; this.height = 0; this.top = 0; this.scales = new Map(); this.watermarks = new Set();
+    this.element = document.createElement('div');
+    this.element.className = 'tr-chart-pane';
+    Object.assign(this.element.style, { position: 'absolute', left: '0', width: '100%', overflow: 'hidden' });
+    this.base = document.createElement('canvas'); this.overlay = document.createElement('canvas');
+    for (const canvas of [this.base, this.overlay]) {
+      Object.assign(canvas.style, { position: 'absolute', top: '0', left: '0', width: '100%', height: '100%', pointerEvents: 'none' });
+      this.element.append(canvas);
+    }
+    chart.root.append(this.element);
+  }
+  series() { return this.chart.series.filter((series) => series.pane === this); }
+  getHTMLElement() { return this.element; }
+  getHeight() { return this.height; }
+  setHeight(height) { this.weight = Math.max(0.05, height / Math.max(1, this.chart.height)); this.chart.invalidate(); }
+  setStretchFactor(weight) { this.weight = Math.max(0.05, weight); this.chart.invalidate(); }
+  setPreserveEmptyPane(value) { this.preserve = value; }
+  paneIndex() { return this.chart.paneList.indexOf(this); }
+}
+
+class TimeScale {
+  constructor(chart) { this.chart = chart; this.listeners = new Set(); this.timeListeners = new Set(); this.range = null; }
+  options() { return this.chart.config.timeScale; }
+  applyOptions(options) { mergeOptions(this.options(), options); this.chart.invalidate(); }
+  width() { return Math.max(1, this.chart.width - this.chart.leftWidth() - this.chart.rightWidth()); }
+  height() { return 28; }
+  getVisibleLogicalRange() { this.chart.syncTimes(); this.ensureRange(); return this.range ? { ...this.range } : null; }
+  ensureRange() {
+    if (!this.range && this.chart.times.length) {
+      const to = this.chart.times.length - 1 + (this.options().rightOffset ?? 6);
+      this.range = { from: to - this.width() / (this.options().barSpacing || 8), to };
+    }
+  }
+  setVisibleLogicalRange(range) {
+    if (!range || !finite(range.from) || !finite(range.to) || range.to <= range.from) return;
+    this.chart.syncTimes();
+    this.range = { ...range }; this.chart.rangeChanged = true; this.chart.invalidate();
+  }
+  spacing() { this.ensureRange(); return this.range ? this.width() / (this.range.to - this.range.from) : (this.options().barSpacing || 8); }
+  logicalToCoordinate(logical) { this.chart.syncTimes(); this.ensureRange(); return this.range ? (logical - this.range.from) * this.spacing() : null; }
+  coordinateToLogical(x) { this.chart.syncTimes(); this.ensureRange(); return this.range ? this.range.from + x / this.spacing() : null; }
+  timeToLogical(time) {
+    this.chart.syncTimes();
+    const times = this.chart.times, t = timestamp(time), n = times.length;
+    if (!n) return null;
+    const index = lowerBound(times, t);
+    const step = n > 1 ? Math.max(1, times[n - 1] - times[n - 2]) : 60;
+    if (index === 0) return (t - times[0]) / step;
+    if (index === n) return n - 1 + (t - times[n - 1]) / step;
+    if (times[index] === t) return index;
+    return index - 1 + (t - times[index - 1]) / (times[index] - times[index - 1]);
+  }
+  logicalToTime(logical) {
+    this.chart.syncTimes();
+    const times = this.chart.times, n = times.length;
+    if (!n || logical == null) return null;
+    const step = n > 1 ? Math.max(1, times[n - 1] - times[n - 2]) : 60;
+    if (logical < 0) return times[0] + logical * step;
+    if (logical >= n - 1) return times[n - 1] + (logical - n + 1) * step;
+    const i = Math.floor(logical);
+    return times[i] + (logical - i) * (times[i + 1] - times[i]);
+  }
+  timeToCoordinate(time) { const index = this.timeToLogical(time); return index == null ? null : this.logicalToCoordinate(index); }
+  coordinateToTime(x) { return this.logicalToTime(Math.round(this.coordinateToLogical(x))); }
+  getVisibleRange() { const range = this.getVisibleLogicalRange(); return range ? { from: this.logicalToTime(range.from), to: this.logicalToTime(range.to) } : null; }
+  setVisibleRange(range) { this.setVisibleLogicalRange({ from: this.timeToLogical(range.from), to: this.timeToLogical(range.to) }); }
+  fitContent() { if (this.chart.times.length) this.setVisibleLogicalRange({ from: -1, to: Math.max(1, this.chart.times.length) }); }
+  scrollPosition() { return this.range ? this.range.to - this.chart.times.length + 1 : 0; }
+  scrollToRealTime() { this.scrollToPosition(this.options().rightOffset ?? 6); }
+  scrollToPosition(position) {
+    const range = this.getVisibleLogicalRange();
+    if (range) { const to = this.chart.times.length - 1 + position; this.setVisibleLogicalRange({ from: to - range.to + range.from, to }); }
+  }
+  subscribeVisibleLogicalRangeChange(fn) { this.listeners.add(fn); }
+  unsubscribeVisibleLogicalRangeChange(fn) { this.listeners.delete(fn); }
+  subscribeVisibleTimeRangeChange(fn) { this.timeListeners.add(fn); }
+  unsubscribeVisibleTimeRangeChange(fn) { this.timeListeners.delete(fn); }
+}
+
+class Series {
+  constructor(chart, pane, kind, options) {
+    this.chart = chart; this.pane = pane; this.kind = kind; this.points = []; this.times = [];
+    this.config = mergeOptions({ visible: true, color: '#4e8cff', upColor: '#26a69a', downColor: '#ef5350', lineWidth: 2, priceScaleId: 'right', priceFormat: { precision: 2 }, priceLineVisible: true, lastValueVisible: true }, options);
+    this.primitives = new Set(); this.lines = new Set(); this.markerLayers = new Set();
+  }
+  setData(points) {
+    validatePoints(points);
+    this.points = points.slice(); this.times = points.map((point) => timestamp(point.time));
+    this.chart.timesDirty = true; this.chart.invalidate();
+  }
+  update(point, historical = false) {
+    validatePoints([point]);
+    const time = timestamp(point.time), n = this.times.length, index = lowerBound(this.times, time);
+    if (index < n - 1 && !historical) throw new Error('Historical chart updates must be explicit');
+    if (this.times[index] === time) this.points[index] = point;
+    else { this.times.splice(index, 0, time); this.points.splice(index, 0, point); this.chart.timesDirty = true; }
+    this.chart.invalidate();
+  }
+  data() { return this.points.slice(); }
+  dataByIndex(index) { return this.points[index] || null; }
+  atTime(time) { const i = lowerBound(this.times, time); return this.times[i] === time ? this.points[i] : undefined; }
+  options() { return this.config; }
+  applyOptions(options) { mergeOptions(this.config, options); this.chart.invalidate(); }
+  priceScale() { return this.chart.scaleFor(this.pane, this.config.priceScaleId || 'right'); }
+  priceToCoordinate(price) { return this.priceScale().priceToCoordinate(price); }
+  coordinateToPrice(y) { return this.priceScale().coordinateToPrice(y); }
+  getPane() { return this.pane; }
+  moveToPane(index) { this.pane = this.chart.ensurePane(index); this.chart.invalidate(); }
+  priceFormatter() { return { format: (value) => this.format(value) }; }
+  format(value) {
+    const format = this.config.priceFormat;
+    if (format?.formatter) return format.formatter(value);
+    if (format?.type === 'volume') return Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+    return value.toFixed(clamp(format?.precision ?? 2, 0, 12));
+  }
+  visibleIndexes() {
+    const range = this.chart.time.getVisibleLogicalRange();
+    if (!range) return [0, 0];
+    return [Math.max(0, lowerBound(this.times, this.chart.time.logicalToTime(range.from)) - 1), Math.min(this.points.length, lowerBound(this.times, this.chart.time.logicalToTime(range.to)) + 2)];
+  }
+  attachPrimitive(primitive) {
+    if (this.primitives.has(primitive)) return;
+    this.primitives.add(primitive);
+    primitive.attached?.({ chart: this.chart, series: this, requestUpdate: () => {
+      const bottom = primitive.paneViews?.().some((view) => view.zOrder?.() === 'bottom');
+      this.chart.invalidate(bottom ? 'all' : 'overlay');
+    } });
+    this.chart.invalidate();
+  }
+  detachPrimitive(primitive) { if (this.primitives.delete(primitive)) primitive.detached?.(); this.chart.invalidate(); }
+  createPriceLine(options) {
+    const line = { config: { ...options }, options() { return this.config; }, applyOptions: (patch) => { mergeOptions(line.config, patch); this.chart.invalidate(); } };
+    this.lines.add(line); this.chart.invalidate(); return line;
+  }
+  removePriceLine(line) { this.lines.delete(line); this.chart.invalidate(); }
+  barsInLogicalRange(range) { return { barsBefore: range.from, barsAfter: this.points.length - range.to - 1, from: this.chart.time.logicalToTime(range.from), to: this.chart.time.logicalToTime(range.to) }; }
+}
+
+class Chart {
+  constructor(host, options) {
+    this.host = host; this.series = []; this.paneList = []; this.times = []; this.timesDirty = false;
+    this.width = host.clientWidth || 800; this.height = host.clientHeight || 400;
+    this.config = mergeOptions({
+      layout: { background: { type: 'solid', color: '#0f1012' }, textColor: '#aaa', fontSize: 12, fontFamily: 'sans-serif', panes: { separatorColor: '#25282e' } },
+      grid: { vertLines: { visible: true, color: '#22262c' }, horzLines: { visible: true, color: '#22262c' } },
+      rightPriceScale: { visible: true }, leftPriceScale: { visible: false },
+      timeScale: { rightOffset: 6, barSpacing: 8, minBarSpacing: 0.5 },
+      crosshair: { mode: 0, vertLine: { visible: true, color: '#727985', style: 2, labelBackgroundColor: '#343944' }, horzLine: { visible: true, color: '#727985', style: 2, labelBackgroundColor: '#343944' } },
+      localization: {}, handleScroll: true, handleScale: true,
+    }, options);
+    this.crosshairListeners = new Set(); this.clickListeners = new Set(); this.pointers = new Map();
+    this.root = document.createElement('div'); this.root.className = 'tr-chart-engine'; this.root.dataset.engine = 'tradereplay';
+    Object.assign(this.root.style, { position: 'relative', width: '100%', height: '100%', overflow: 'hidden', touchAction: 'none', userSelect: 'none' });
+    host.append(this.root); this.time = new TimeScale(this);
+    this.timeCanvas = document.createElement('canvas');
+    Object.assign(this.timeCanvas.style, { position: 'absolute', bottom: '0', left: '0', width: '100%', height: '28px', pointerEvents: 'none' });
+    this.root.append(this.timeCanvas);
+    this.events = new AbortController(); this.fullDirty = true; this.overlayDirty = true;
+    this.stats = { frames: 0, baseFrames: 0, lastRenderMs: 0, maxRenderMs: 0 };
+    this.bindGestures();
+    this.observer = new ResizeObserver(() => {
+      const width = host.clientWidth, height = host.clientHeight;
+      if (width > 0 && height > 0 && (width !== this.width || height !== this.height)) {
+        this.width = width; this.height = height; this.rect = null; this.invalidate();
+      }
+    });
+    this.observer.observe(host);
+    this.ensurePane(0); this.invalidate();
+  }
+  ensurePane(index) { while (this.paneList.length <= index) this.paneList.push(new Pane(this)); return this.paneList[index]; }
+  panes() { return this.paneList; }
+  options() { return this.config; }
+  timeScale() { return this.time; }
+  scaleFor(pane, id) {
+    if (!pane.scales.has(id)) {
+      const scale = new PriceScale(this, pane, id);
+      mergeOptions(scale.config, this.config[id === 'left' ? 'leftPriceScale' : 'rightPriceScale']);
+      pane.scales.set(id, scale);
+    }
+    return pane.scales.get(id);
+  }
+  priceScale(id, paneIndex = 0) { return this.scaleFor(this.ensurePane(paneIndex), id); }
+  leftWidth() { return this.config.leftPriceScale.visible ? 76 : 0; }
+  rightWidth() { return this.config.rightPriceScale.visible !== false ? 76 : 0; }
+  addSeries(kind, options = {}, paneIndex = 0) {
+    const series = new Series(this, this.ensurePane(paneIndex), kind, options);
+    this.series.push(series); this.invalidate(); return series;
+  }
+  removeSeries(series) {
+    for (const primitive of series.primitives) primitive.detached?.();
+    this.series = this.series.filter((item) => item !== series);
+    this.paneList = this.paneList.filter((pane, index) => {
+      if (index === 0 || pane.preserve || pane.series().length) return true;
+      pane.element.remove(); return false;
+    });
+    this.timesDirty = true; this.invalidate();
+  }
+  applyOptions(options) {
+    mergeOptions(this.config, options);
+    for (const pane of this.paneList) {
+      for (const side of ['left', 'right']) if (options[`${side}PriceScale`]) this.scaleFor(pane, side).applyOptions(options[`${side}PriceScale`]);
+    }
+    this.invalidate();
+  }
+  resize(width, height) { this.width = width; this.height = height; this.invalidate(); }
+  syncTimes() {
+    if (!this.timesDirty) return;
+    this.timesDirty = false;
+    const old = this.times, first = old[0], last = old.at(-1);
+    this.times = [...new Set(this.series.flatMap((series) => series.times))].sort((a, b) => a - b);
+    if (this.time.range && old.length) {
+      const shift = lowerBound(this.times, first);
+      const follow = this.time.range.to >= old.length - 2 + (this.config.timeScale.rightOffset || 0);
+      const appended = this.times.at(-1) > last ? this.times.length - old.length - shift : 0;
+      const delta = shift + (follow ? Math.max(0, appended) : 0);
+      this.time.range = { from: this.time.range.from + delta, to: this.time.range.to + delta };
+    }
+    this.rangeChanged = true;
+  }
+  invalidate(layer = 'all') {
+    if (this.removed) return;
+    if (layer === 'all') this.fullDirty = true;
+    this.overlayDirty = true;
+    if (this.frame == null) this.frame = requestAnimationFrame((time) => this.render(time));
+  }
+  context(canvas, height) {
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.round(this.width * dpr), h = Math.round(height * dpr);
+    if (canvas.width !== width || canvas.height !== h) { canvas.width = width; canvas.height = h; }
+    const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = `${this.config.layout.fontSize}px ${this.config.layout.fontFamily}`;
+    ctx.lineCap = 'butt'; ctx.textBaseline = 'middle'; return ctx;
+  }
+  layout() {
+    const total = this.paneList.reduce((sum, pane) => sum + pane.weight, 0);
+    const available = Math.max(1, this.height - this.time.height());
+    let top = 0;
+    for (const pane of this.paneList) {
+      pane.top = top; pane.height = available * pane.weight / total;
+      pane.element.style.top = `${top}px`; pane.element.style.height = `${pane.height}px`;
+      top += pane.height;
+    }
+    for (const series of this.series) series.priceScale();
+    for (const pane of this.paneList) for (const scale of pane.scales.values()) scale.compute();
+  }
+  render(frameTime) {
+    this.frame = null;
+    if (this.removed) return;
+    const started = performance.now(); this.syncTimes(); this.time.ensureRange();
+    if (this.motion) this.advanceMotion(frameTime);
+    const full = this.fullDirty; this.fullDirty = false; this.overlayDirty = false;
+    if (full) this.layout();
+    if (this.pointerEvent !== undefined) {
+      const event = this.pointerEvent; this.pointerEvent = undefined;
+      const param = this.crosshairParam(event);
+      this.crosshair = param.point ? param : null;
+      for (const fn of this.crosshairListeners) fn(param);
+    }
+    if (this.rangeChanged) {
+      this.rangeChanged = false;
+      const range = this.time.getVisibleLogicalRange();
+      for (const fn of this.time.listeners) fn(range);
+      for (const fn of this.time.timeListeners) fn(this.time.getVisibleRange());
+    }
+    for (const pane of this.paneList) {
+      if (full) this.paintBase(pane);
+      this.paintOverlay(pane);
+    }
+    this.paintTime();
+    if (full) this.stats.baseFrames++;
+    this.stats.frames++; this.stats.lastRenderMs = performance.now() - started;
+    this.stats.maxRenderMs = Math.max(this.stats.maxRenderMs, this.stats.lastRenderMs);
+    if (this.motion || this.fullDirty || this.overlayDirty) this.invalidate(this.fullDirty ? 'all' : 'overlay');
+  }
+  background(ctx, height) {
+    const bg = this.config.layout.background;
+    if (bg.type === 'gradient') {
+      const gradient = ctx.createLinearGradient(0, 0, 0, height);
+      gradient.addColorStop(0, bg.topColor || '#111'); gradient.addColorStop(1, bg.bottomColor || '#08090b'); ctx.fillStyle = gradient;
+    } else ctx.fillStyle = bg.color || '#0f1012';
+    ctx.fillRect(0, 0, this.width, height);
+  }
+  target(ctx, pane) {
+    return {
+      useMediaCoordinateSpace: (fn) => { ctx.save(); fn({ context: ctx, mediaSize: { width: this.time.width(), height: pane.height } }); ctx.restore(); },
+      useBitmapCoordinateSpace: (fn) => {
+        const dpr = window.devicePixelRatio || 1;
+        ctx.save(); ctx.scale(1 / dpr, 1 / dpr);
+        fn({ context: ctx, horizontalPixelRatio: dpr, verticalPixelRatio: dpr, bitmapSize: { width: this.time.width() * dpr, height: pane.height * dpr }, mediaSize: { width: this.time.width(), height: pane.height } }); ctx.restore();
+      },
+    };
+  }
+  paintPrimitives(ctx, pane, bottom) {
+    const target = this.target(ctx, pane);
+    for (const series of pane.series()) {
+      if (series.config.visible === false) continue;
+      for (const primitive of series.primitives) {
+        primitive.updateAllViews?.();
+        for (const view of primitive.paneViews?.() || []) {
+          if ((view.zOrder?.() === 'bottom') === bottom) view.renderer?.()?.draw?.(target);
+        }
+      }
+    }
+  }
+  paintBase(pane) {
+    const ctx = this.context(pane.base, pane.height);
+    this.background(ctx, pane.height);
+    const left = this.leftWidth(), width = this.time.width();
+    ctx.save(); ctx.translate(left, 0); ctx.beginPath(); ctx.rect(0, 0, width, pane.height); ctx.clip();
+    this.paintGrid(ctx, pane); this.paintPrimitives(ctx, pane, true);
+    for (const watermark of pane.watermarks) this.paintWatermark(ctx, pane, watermark.config);
+    for (const series of pane.series()) if (series.config.visible !== false) this.paintSeries(ctx, series);
+    ctx.restore(); this.paintAxes(ctx, pane);
+    if (pane.paneIndex()) { ctx.fillStyle = this.config.layout.panes.separatorColor; ctx.fillRect(0, 0, this.width, 1); }
+  }
+  paintGrid(ctx, pane) {
+    const width = this.time.width(), grid = this.config.grid;
+    ctx.lineWidth = 1; ctx.setLineDash([]);
+    if (grid.vertLines.visible !== false) {
+      ctx.strokeStyle = grid.vertLines.color;
+      const step = Math.max(1, Math.ceil(110 / this.time.spacing()));
+      const range = this.time.getVisibleLogicalRange();
+      if (range) for (let i = Math.ceil(range.from / step) * step; i <= range.to; i += step) {
+        const x = Math.round(this.time.logicalToCoordinate(i)) + 0.5;
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, pane.height); ctx.stroke();
+      }
+    }
+    if (grid.horzLines.visible !== false) {
+      ctx.strokeStyle = grid.horzLines.color;
+      for (let y = 45; y < pane.height; y += 65) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(width, y + 0.5); ctx.stroke(); }
+    }
+  }
+  paintSeries(ctx, series) {
+    const [from, to] = series.visibleIndexes(), options = series.config;
+    const spacing = this.time.spacing(), body = Math.max(1, Math.min(70, spacing * 0.72));
+    if (series.kind === CandlestickSeries || series.kind === BarSeries || series.kind === HistogramSeries) {
+      // At extreme zoom-out combine all candles sharing a pixel, preserving OHLC extrema.
+      let bucket = null;
+      const paint = (point, x) => {
+        if (!point || !finite(valueOf(point))) return;
+        if (series.kind === HistogramSeries) {
+          const y = series.priceToCoordinate(point.value), base = series.priceToCoordinate(options.base ?? 0);
+          ctx.fillStyle = point.color || options.color; ctx.fillRect(Math.round(x - body / 2), Math.min(y, base), body, Math.max(1, Math.abs(y - base))); return;
+        }
+        const up = point.close >= point.open;
+        const color = up ? (point.color || options.upColor) : (point.color || options.downColor);
+        const open = series.priceToCoordinate(point.open), close = series.priceToCoordinate(point.close);
+        const high = series.priceToCoordinate(point.high), low = series.priceToCoordinate(point.low);
+        ctx.lineWidth = 1; ctx.setLineDash([]);
+        ctx.strokeStyle = up ? (point.wickColor || options.wickUpColor || color) : (point.wickColor || options.wickDownColor || color);
+        if (options.wickVisible !== false || series.kind === BarSeries) { ctx.beginPath(); ctx.moveTo(x, high); ctx.lineTo(x, low); ctx.stroke(); }
+        ctx.fillStyle = color; ctx.strokeStyle = color;
+        if (series.kind === BarSeries) {
+          ctx.beginPath(); ctx.moveTo(x - body / 2, open); ctx.lineTo(x, open); ctx.moveTo(x, close); ctx.lineTo(x + body / 2, close); ctx.stroke();
+        } else {
+          const y = Math.min(open, close), h = Math.max(1, Math.abs(open - close));
+          if (color !== 'transparent') ctx.fillRect(Math.round(x - body / 2), y, Math.max(1, body), h);
+          if (options.borderVisible !== false) {
+            ctx.strokeStyle = point.borderColor || (up ? options.borderUpColor : options.borderDownColor) || color;
+            ctx.strokeRect(Math.round(x - body / 2) + 0.5, y + 0.5, Math.max(0, body - 1), Math.max(0, h - 1));
+          }
+        }
+      };
+      for (let i = from; i < to; i++) {
+        const point = series.points[i], x = this.time.timeToCoordinate(point.time);
+        if (spacing < 1 && series.kind !== HistogramSeries && finite(point.close)) {
+          const pixel = Math.round(x);
+          if (bucket?.x === pixel) { bucket.point.high = Math.max(bucket.point.high, point.high); bucket.point.low = Math.min(bucket.point.low, point.low); bucket.point.close = point.close; }
+          else { if (bucket) paint(bucket.point, bucket.x); bucket = { x: pixel, point: { ...point } }; }
+        } else paint(point, x);
+      }
+      if (bucket) paint(bucket.point, bucket.x);
+    } else {
+      const runs = []; let run = [];
+      for (let i = from; i < to; i++) {
+        const point = series.points[i], value = valueOf(point);
+        if (!finite(value)) { if (run.length) runs.push(run); run = []; continue; }
+        run.push([this.time.timeToCoordinate(point.time), series.priceToCoordinate(value), point]);
+      }
+      if (run.length) runs.push(run);
+      for (const points of runs) {
+        const path = () => {
+          ctx.beginPath();
+          points.forEach(([x, y], i) => {
+            if (!i) ctx.moveTo(x, y);
+            else { if (options.lineType === 1) ctx.lineTo(x, points[i - 1][1]); ctx.lineTo(x, y); }
+          });
+        };
+        if (series.kind === AreaSeries || series.kind === BaselineSeries) {
+          const baseline = series.kind === BaselineSeries ? series.priceToCoordinate(options.baseValue?.price ?? 0) : paneHeight(series);
+          const gradient = ctx.createLinearGradient(0, 0, 0, paneHeight(series));
+          gradient.addColorStop(0, options.topColor || options.topFillColor1 || 'rgba(78,140,255,0.35)');
+          gradient.addColorStop(1, options.bottomColor || options.bottomFillColor2 || 'rgba(78,140,255,0)');
+          if (series.kind === BaselineSeries) {
+            for (const upper of [true, false]) {
+              ctx.save(); ctx.beginPath(); ctx.rect(0, upper ? 0 : baseline, this.time.width(), upper ? baseline : paneHeight(series) - baseline); ctx.clip();
+              path(); ctx.lineTo(points.at(-1)[0], baseline); ctx.lineTo(points[0][0], baseline); ctx.closePath();
+              ctx.fillStyle = upper ? (options.topFillColor1 || 'rgba(38,166,154,0.25)') : (options.bottomFillColor1 || 'rgba(239,83,80,0.25)'); ctx.fill(); ctx.restore();
+            }
+          } else { path(); ctx.lineTo(points.at(-1)[0], baseline); ctx.lineTo(points[0][0], baseline); ctx.closePath(); ctx.fillStyle = gradient; ctx.fill(); }
+        }
+        if (options.lineVisible !== false) {
+          path(); ctx.strokeStyle = options.lineColor || options.color || options.topLineColor || '#4e8cff';
+          ctx.lineWidth = options.lineWidth || 2; ctx.setLineDash(DASH[options.lineStyle] || []); ctx.stroke(); ctx.setLineDash([]);
+        }
+        if (options.pointMarkersVisible) {
+          ctx.fillStyle = options.color;
+          for (const [x, y] of points) { ctx.beginPath(); ctx.arc(x, y, options.pointMarkersRadius || 2.5, 0, Math.PI * 2); ctx.fill(); }
+        }
+      }
+    }
+    this.paintPriceLines(ctx, series);
+    for (const layer of series.markerLayers) for (const marker of layer.markers) this.paintMarker(ctx, series, marker);
+  }
+  paintPriceLines(ctx, series) {
+    const options = series.config;
+    let last;
+    for (let i = series.points.length - 1; i >= 0; i--) if (finite(valueOf(series.points[i]))) { last = series.points[i]; break; }
+    const lines = [...series.lines].map((line) => line.config);
+    if (last && options.priceLineVisible !== false) lines.push({ price: valueOf(last), color: options.priceLineColor || options.color, lineStyle: options.priceLineStyle ?? 2, lineWidth: 1 });
+    for (const line of lines) {
+      if (line.lineVisible === false) continue;
+      const y = series.priceToCoordinate(line.price); if (!finite(y)) continue;
+      ctx.strokeStyle = line.color || options.color; ctx.lineWidth = line.lineWidth || 1; ctx.setLineDash(DASH[line.lineStyle] || []);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(this.time.width(), y); ctx.stroke(); ctx.setLineDash([]);
+      if (line.title) { ctx.fillStyle = line.color; ctx.textAlign = 'right'; ctx.fillText(line.title, this.time.width() - 6, y - 9); }
+    }
+  }
+  paintAxes(ctx, pane) {
+    const layout = this.config.layout;
+    for (const side of ['left', 'right']) {
+      const scale = this.scaleFor(pane, side), width = scale.width(); if (!width) continue;
+      const series = pane.series().find((series) => series.priceScale() === scale && series.config.visible !== false);
+      const start = side === 'left' ? 0 : this.width - width;
+      ctx.strokeStyle = this.config[`${side}PriceScale`].borderColor || '#292d34'; ctx.lineWidth = 1; ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(side === 'left' ? width - 0.5 : start + 0.5, 0); ctx.lineTo(side === 'left' ? width - 0.5 : start + 0.5, pane.height); ctx.stroke();
+      if (!series) continue;
+      const low = Math.min(scale.coordinateToPrice(20), scale.coordinateToPrice(pane.height - 20));
+      const high = Math.max(scale.coordinateToPrice(20), scale.coordinateToPrice(pane.height - 20));
+      const step = niceStep(high - low, Math.max(2, pane.height / 65));
+      ctx.fillStyle = layout.textColor; ctx.textAlign = side === 'left' ? 'right' : 'left';
+      let count = 0;
+      for (let price = Math.ceil(low / step) * step; price <= high && count++ < 100; price += step) {
+        const y = scale.priceToCoordinate(price);
+        const text = scale.config.mode === 2 ? `${scale.transform(price).toFixed(2)}%` : series.format(price);
+        ctx.fillText(text, side === 'left' ? width - 7 : start + 7, y, width - 12);
+      }
+    }
+  }
+  label(ctx, y, text, background, side = 'right', textColor = '#fff') {
+    const width = side === 'left' ? this.leftWidth() : this.rightWidth(); if (!width || !finite(y)) return;
+    const x = side === 'left' ? 0 : this.width - width;
+    y = clamp(y, 9, ctx.canvas.height / (window.devicePixelRatio || 1) - 9);
+    ctx.fillStyle = background || '#343944'; ctx.fillRect(x, y - 9, width, 18);
+    ctx.fillStyle = textColor; ctx.textAlign = side === 'left' ? 'right' : 'left';
+    ctx.fillText(String(text), side === 'left' ? width - 6 : x + 6, y, width - 10);
+  }
+  paintOverlay(pane) {
+    const ctx = this.context(pane.overlay, pane.height); ctx.clearRect(0, 0, this.width, pane.height);
+    ctx.save(); ctx.translate(this.leftWidth(), 0); ctx.beginPath(); ctx.rect(0, 0, this.time.width(), pane.height); ctx.clip();
+    this.paintPrimitives(ctx, pane, false);
+    const cross = this.crosshair;
+    if (cross?.point && this.config.crosshair.mode !== 2) {
+      const { vertLine, horzLine } = this.config.crosshair;
+      if (vertLine.visible !== false) this.stroke(ctx, cross.point.x, 0, cross.point.x, pane.height, vertLine);
+      if (cross.paneIndex === pane.paneIndex() && horzLine.visible !== false) this.stroke(ctx, 0, cross.point.y, this.time.width(), cross.point.y, horzLine);
+    }
+    ctx.restore();
+    for (const series of pane.series()) {
+      if (series.config.visible === false) continue;
+      const side = series.config.priceScaleId === 'left' ? 'left' : 'right';
+      const last = series.points.at(-1), value = valueOf(last);
+      if (finite(value) && series.config.lastValueVisible !== false) {
+        const up = last.close >= last.open;
+        this.label(ctx, series.priceToCoordinate(value), series.format(value), series.kind === CandlestickSeries || series.kind === BarSeries ? (up ? series.config.upColor : series.config.downColor) : series.config.color, side);
+      }
+      for (const line of series.lines) if (line.config.axisLabelVisible !== false) this.label(ctx, series.priceToCoordinate(line.config.price), series.format(line.config.price), line.config.color, side);
+      for (const primitive of series.primitives) for (const view of primitive.priceAxisViews?.() || []) {
+        if (view.visible?.() !== false) this.label(ctx, view.coordinate(), view.text(), view.backColor?.(), side, view.textColor?.());
+      }
+    }
+    if (cross?.point && cross.paneIndex === pane.paneIndex()) {
+      const series = pane.series().find((series) => series.config.visible !== false);
+      if (series && this.config.crosshair.horzLine.labelVisible !== false) this.label(ctx, cross.point.y, series.format(series.coordinateToPrice(cross.point.y)), this.config.crosshair.horzLine.labelBackgroundColor, series.config.priceScaleId);
+    }
+  }
+  stroke(ctx, x1, y1, x2, y2, options) {
+    ctx.strokeStyle = options.color; ctx.lineWidth = options.width || 1; ctx.setLineDash(DASH[options.style] || []);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
+  }
+  paintMarker(ctx, series, marker) {
+    const time = timestamp(marker.time), point = series.atTime(time); if (!point) return;
+    const x = this.time.timeToCoordinate(time); if (x < -20 || x > this.time.width() + 20) return;
+    const above = marker.position !== 'belowBar';
+    const value = marker.position === 'inBar' ? valueOf(point) : above ? (point.high ?? valueOf(point)) : (point.low ?? valueOf(point));
+    const y = series.priceToCoordinate(value) + (marker.position === 'inBar' ? 0 : above ? -14 : 14);
+    const r = 4 * (marker.size || 1); ctx.fillStyle = marker.color || '#4e8cff'; ctx.beginPath();
+    if (marker.shape === 'circle') ctx.arc(x, y, r, 0, Math.PI * 2);
+    else if (marker.shape === 'square') ctx.rect(x - r, y - r, r * 2, r * 2);
+    else { const direction = marker.shape === 'arrowDown' ? 1 : -1; ctx.moveTo(x, y + direction * r); ctx.lineTo(x - r, y - direction * r); ctx.lineTo(x + r, y - direction * r); ctx.closePath(); }
+    ctx.fill(); if (marker.text) { ctx.textAlign = 'center'; ctx.fillText(marker.text, x, y + (above ? -11 : 11)); }
+  }
+  paintWatermark(ctx, pane, options) {
+    if (options.visible === false) return;
+    const lines = options.lines || [], total = lines.reduce((sum, line) => sum + (line.fontSize || 30) * 1.25, 0);
+    let y = pane.height / 2 - total / 2;
+    for (const line of lines) {
+      const size = line.fontSize || 30; ctx.font = `${line.fontStyle || ''} ${size}px ${line.fontFamily || this.config.layout.fontFamily}`;
+      ctx.fillStyle = line.color || 'rgba(128,128,128,0.12)'; ctx.textAlign = 'center'; y += size * 0.625;
+      ctx.fillText(line.text, this.time.width() / 2, y); y += size * 0.625;
+    }
+    ctx.font = `${this.config.layout.fontSize}px ${this.config.layout.fontFamily}`;
+  }
+  paintTime() {
+    const ctx = this.context(this.timeCanvas, 28); this.background(ctx, 28);
+    const range = this.time.getVisibleLogicalRange(); if (!range) return;
+    ctx.fillStyle = this.config.layout.textColor; ctx.textAlign = 'center';
+    ctx.strokeStyle = this.config.timeScale.borderColor || '#292d34'; ctx.beginPath(); ctx.moveTo(0, 0.5); ctx.lineTo(this.width, 0.5); ctx.stroke();
+    const step = Math.max(1, Math.ceil(105 / this.time.spacing()));
+    for (let i = Math.max(0, Math.ceil(range.from / step) * step); i <= Math.min(this.times.length - 1, range.to); i += step) {
+      const time = this.times[i], date = new Date(time * 1000);
+      const previous = this.times[Math.max(0, i - step)], prevDate = new Date(previous * 1000);
+      const tickType = date.getUTCFullYear() !== prevDate.getUTCFullYear() ? 0 : date.getUTCMonth() !== prevDate.getUTCMonth() ? 1 : date.getUTCDate() !== prevDate.getUTCDate() || !this.config.timeScale.timeVisible ? 2 : this.config.timeScale.secondsVisible ? 4 : 3;
+      const label = this.config.timeScale.tickMarkFormatter?.(time, tickType) || (this.config.timeScale.timeVisible ? date.toISOString().slice(11, this.config.timeScale.secondsVisible ? 19 : 16) : date.toISOString().slice(0, 10));
+      const x = this.leftWidth() + this.time.logicalToCoordinate(i);
+      if (x > this.leftWidth() + 25 && x < this.width - this.rightWidth() - 25) ctx.fillText(label, x, 14);
+    }
+    const cross = this.crosshair;
+    if (cross?.time != null && this.config.crosshair.vertLine.labelVisible !== false) {
+      const x = this.leftWidth() + this.time.timeToCoordinate(cross.time);
+      if (finite(x) && x >= this.leftWidth() && x <= this.width - this.rightWidth()) {
+        const formatter = this.config.localization.timeFormatter;
+        const text = formatter ? formatter(cross.time) : new Date(cross.time * 1000).toISOString().slice(11, 16);
+        const boxWidth = Math.min(this.time.width(), ctx.measureText(text).width + 14);
+        const left = clamp(x - boxWidth / 2, this.leftWidth(), this.width - this.rightWidth() - boxWidth);
+        ctx.fillStyle = this.config.crosshair.vertLine.labelBackgroundColor || '#343944';
+        ctx.fillRect(left, 1, boxWidth, 26);
+        ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(text, left + boxWidth / 2, 14);
+      }
+    }
+  }
+  crosshairParam(event) {
+    if (!event) return { point: undefined, time: undefined, seriesData: new Map(), sourceEvent: event };
+    this.rect ||= this.root.getBoundingClientRect();
+    const x = event.clientX - this.rect.left - this.leftWidth(), y = event.clientY - this.rect.top;
+    const pane = this.paneList.find((pane) => y >= pane.top && y < pane.top + pane.height);
+    if (!pane || x < 0 || x > this.time.width()) return { point: undefined, seriesData: new Map(), sourceEvent: event };
+    const logical = Math.round(this.time.coordinateToLogical(x)), time = this.times[logical];
+    const seriesData = new Map();
+    for (const series of this.series) { const point = series.atTime(time); if (point) seriesData.set(series, point); }
+    return { point: { x, y: y - pane.top }, time, logical, paneIndex: pane.paneIndex(), seriesData, sourceEvent: event };
+  }
+  subscribeCrosshairMove(fn) { this.crosshairListeners.add(fn); }
+  unsubscribeCrosshairMove(fn) { this.crosshairListeners.delete(fn); }
+  subscribeClick(fn) { this.clickListeners.add(fn); }
+  unsubscribeClick(fn) { this.clickListeners.delete(fn); }
+  setCrosshairPosition(price, time, series) {
+    const point = { x: this.time.timeToCoordinate(time), y: series.priceToCoordinate(price) };
+    const seriesData = new Map(); for (const item of this.series) { const value = item.atTime(timestamp(time)); if (value) seriesData.set(item, value); }
+    this.crosshair = { point, time, logical: this.time.timeToLogical(time), seriesData, paneIndex: series.pane.paneIndex() };
+    for (const fn of this.crosshairListeners) fn(this.crosshair); this.invalidate('overlay');
+  }
+  clearCrosshairPosition() { this.crosshair = null; for (const fn of this.crosshairListeners) fn({ seriesData: new Map() }); this.invalidate('overlay'); }
+  bindGestures() {
+    const signal = this.events.signal;
+    this.root.addEventListener('pointerdown', (event) => {
+      if (event.defaultPrevented || event.button > 0) return;
+      this.motion = null; this.rect = this.root.getBoundingClientRect();
+      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      this.root.setPointerCapture(event.pointerId);
+      const range = this.time.getVisibleLogicalRange(); if (!range) return;
+      this.gesture = { range, x: event.clientX, y: event.clientY, time: performance.now(), lastX: event.clientX, velocity: 0, moved: false };
+      if (this.pointers.size === 2) {
+        const [a, b] = [...this.pointers.values()]; this.gesture.distance = Math.hypot(a.x - b.x, a.y - b.y); this.gesture.mid = (a.x + b.x) / 2 - this.rect.left - this.leftWidth();
+      }
+      const localX = event.clientX - this.rect.left;
+      if (localX >= this.width - this.rightWidth() || localX < this.leftWidth()) {
+        const pane = this.paneList.find((pane) => event.clientY - this.rect.top < pane.top + pane.height);
+        const scale = pane && this.scaleFor(pane, localX < this.leftWidth() ? 'left' : 'right');
+        if (scale) this.gesture.axis = { scale, low: scale.low, high: scale.high };
+      }
+    }, { signal });
+    this.root.addEventListener('pointermove', (event) => {
+      this.pointerEvent = event;
+      if (this.pointers.has(event.pointerId)) this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const gesture = this.gesture;
+      if (gesture && this.pointers.has(event.pointerId)) {
+        if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 3) gesture.moved = true;
+        if (this.pointers.size === 2 && gesture.distance && this.config.handleScale !== false) {
+          const [a, b] = [...this.pointers.values()], distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+          const span = this.limitSpan((gesture.range.to - gesture.range.from) * gesture.distance / distance);
+          const anchor = gesture.range.from + gesture.mid / this.time.width() * (gesture.range.to - gesture.range.from);
+          const mid = (a.x + b.x) / 2 - this.rect.left - this.leftWidth();
+          this.time.setVisibleLogicalRange({ from: anchor - mid / this.time.width() * span, to: anchor + (1 - mid / this.time.width()) * span });
+        } else if (gesture.axis && this.config.handleScale !== false) {
+          const { scale, low, high } = gesture.axis, factor = Math.exp((event.clientY - gesture.y) / 150), mid = (low + high) / 2;
+          scale.config.autoScale = false; scale.low = mid - (high - low) / 2 * factor; scale.high = mid + (high - low) / 2 * factor; this.invalidate();
+        } else if (this.config.handleScroll !== false && this.pointers.size === 1) {
+          const dx = (event.clientX - gesture.x) / this.time.width() * (gesture.range.to - gesture.range.from);
+          this.time.setVisibleLogicalRange({ from: gesture.range.from - dx, to: gesture.range.to - dx });
+          const now = performance.now(), dt = Math.max(1, now - gesture.time);
+          gesture.velocity = (event.clientX - gesture.lastX) / dt; gesture.lastX = event.clientX; gesture.time = now;
+        }
+      }
+      this.invalidate('overlay');
+    }, { signal });
+    const release = (event) => {
+      const gesture = this.gesture; this.pointers.delete(event.pointerId);
+      if (this.root.hasPointerCapture(event.pointerId)) this.root.releasePointerCapture(event.pointerId);
+      if (gesture && !this.pointers.size) {
+        if (!gesture.moved && event.type !== 'pointercancel') for (const fn of this.clickListeners) fn(this.crosshairParam(event));
+        if (gesture.moved && event.pointerType === 'touch' && !gesture.axis && this.config.handleScroll !== false && Math.abs(gesture.velocity) > 0.05 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          this.motion = { velocity: gesture.velocity, time: performance.now() }; this.invalidate();
+        }
+        this.gesture = null;
+      } else if (this.pointers.size === 1) this.gesture = null;
+    };
+    for (const type of ['pointerup', 'pointercancel']) this.root.addEventListener(type, release, { signal });
+    this.root.addEventListener('pointerleave', () => { if (!this.pointers.size) { this.rect = null; this.pointerEvent = null; this.invalidate('overlay'); } }, { signal });
+    this.root.addEventListener('wheel', (event) => {
+      if (this.config.handleScale === false) return;
+      event.preventDefault(); this.motion = null; this.rect = this.root.getBoundingClientRect();
+      const range = this.time.getVisibleLogicalRange(); if (!range) return;
+      const x = clamp(event.clientX - this.rect.left - this.leftWidth(), 0, this.time.width());
+      if (Math.abs(event.deltaX) > Math.abs(event.deltaY) && this.config.handleScroll !== false) {
+        const delta = event.deltaX / this.time.spacing(); this.time.setVisibleLogicalRange({ from: range.from + delta, to: range.to + delta });
+      } else {
+        const span = this.limitSpan((range.to - range.from) * Math.exp(clamp(event.deltaY, -100, 100) * 0.002));
+        const anchor = range.from + x / this.time.width() * (range.to - range.from);
+        this.time.setVisibleLogicalRange({ from: anchor - span * x / this.time.width(), to: anchor + span * (1 - x / this.time.width()) });
+      }
+    }, { signal, passive: false });
+    this.root.addEventListener('dblclick', (event) => {
+      const rect = this.root.getBoundingClientRect();
+      if (event.clientX - rect.left >= this.width - this.rightWidth()) {
+        for (const pane of this.paneList) for (const scale of pane.scales.values()) scale.config.autoScale = true;
+        this.invalidate();
+      }
+    }, { signal });
+    document.addEventListener('visibilitychange', () => {
+      this.motion = null;
+      if (document.hidden && this.frame != null) { cancelAnimationFrame(this.frame); this.frame = null; }
+      else if (!document.hidden) this.invalidate();
+    }, { signal });
+  }
+  limitSpan(span) { return clamp(span, 5, this.time.width() / Math.max(0.01, this.config.timeScale.minBarSpacing)); }
+  advanceMotion(time) {
+    const motion = this.motion, dt = Math.min(40, Math.max(0, time - motion.time)); motion.time = time;
+    const delta = motion.velocity * dt / this.time.spacing(), range = this.time.range;
+    if (range) { this.time.range = { from: range.from - delta, to: range.to - delta }; this.rangeChanged = true; this.fullDirty = true; }
+    motion.velocity *= Math.exp(-dt / 180);
+    if (Math.abs(motion.velocity) < 0.01) this.motion = null;
+  }
+  takeScreenshot(includeCrosshair = false) {
+    if (this.frame != null) { cancelAnimationFrame(this.frame); this.frame = null; }
+    this.fullDirty = true; this.render(performance.now());
+    const dpr = window.devicePixelRatio || 1, canvas = document.createElement('canvas');
+    canvas.width = Math.round(this.width * dpr); canvas.height = Math.round(this.height * dpr);
+    const ctx = canvas.getContext('2d');
+    for (const pane of this.paneList) { ctx.drawImage(pane.base, 0, pane.top * dpr); if (includeCrosshair) ctx.drawImage(pane.overlay, 0, pane.top * dpr); }
+    ctx.drawImage(this.timeCanvas, 0, (this.height - 28) * dpr); return canvas;
+  }
+  remove() {
+    this.removed = true; cancelAnimationFrame(this.frame); this.observer.disconnect(); this.events.abort();
+    for (const series of this.series) for (const primitive of series.primitives) primitive.detached?.();
+    this.root.remove(); this.series = []; this.paneList = []; this.crosshairListeners.clear();
+  }
+}
+
+const paneHeight = (series) => series.pane.height;
+export const createChart = (host, options = {}) => new Chart(host, options);
+export function createSeriesMarkers(series, markers = []) {
+  const layer = {
+    markers: markers.slice(),
+    setMarkers(markers) { this.markers = markers.slice(); series.chart.invalidate(); },
+    applyOptions(options) { this.config = { ...this.config, ...options }; series.chart.invalidate(); },
+    detach() { series.markerLayers.delete(layer); series.chart.invalidate(); },
+  };
+  series.markerLayers.add(layer); series.chart.invalidate(); return layer;
+}
+export function createTextWatermark(pane, options) {
+  const watermark = {
+    config: mergeOptions({}, options),
+    applyOptions(patch) { mergeOptions(this.config, patch); pane.chart.invalidate(); },
+    detach() { pane.watermarks.delete(watermark); pane.chart.invalidate(); },
+  };
+  pane.watermarks.add(watermark); pane.chart.invalidate(); return watermark;
+}

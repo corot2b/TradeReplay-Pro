@@ -1,7 +1,7 @@
 // The Strategy Tester panel: results of the strategy scripts on the active chart, on the chart's own
 // bars (updated live) or over a date range (From / To), whose history loads, and downloads first, for it.
 
-import * as LWC from '../vendor/lightweight-charts.mjs';
+import * as LWC from './chart-engine.js';
 import { THEMES, currentThemeName } from './chart-view.js';
 import { STRATEGY_DEFAULTS } from './backtest.js';
 import { $, esc, store, fixed } from './util.js';

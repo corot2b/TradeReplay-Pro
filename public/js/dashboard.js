@@ -9,6 +9,7 @@ import { displayTicker } from './datafeed.js';
 import { notifySync, registerFlushHook } from './util.js';
 import { getCurrentUser, logoutAccount, openLoginModal, exportWorkspaceSnapshot, importWorkspaceSnapshot, isBackendActive } from './backend-sync.js';
 import { effectiveApiBase } from './env.js';
+import { workspaceStorageStatus } from './workspace-storage.js';
 import { askConfirm } from './confirm-dialog.js';
 import {
   defaultFilters, formatHoldDuration, computeActivityStreak,
@@ -240,9 +241,7 @@ export class BacktestDashboard {
     const userHead = user
       ? `<div class="fxr-profile-user"><b>${esc(user.displayName || user.username)}</b><small>@${esc(user.username)}</small></div>`
       : '';
-    const authBtn = user
-      ? `<button type="button" class="fxr-logout-btn" data-fxr-act="logout" aria-label="Log out">Log out</button>`
-      : `<button type="button" data-fxr-act="login" aria-label="Log in or sync with local server">Log in / Sync</button>`;
+    const authBtn = '';
 
     const railBtn = (id, ico, label, current = false) => `
       <button type="button" class="fxr-rail-btn" data-rail="${id}" ${current ? 'aria-current="page"' : ''} title="${label}">
@@ -1353,23 +1352,23 @@ export class BacktestDashboard {
       const user = getCurrentUser();
       const synced = isBackendActive();
       const serverTarget = effectiveApiBase() || location.origin;
+      const storage = workspaceStorageStatus();
       main.innerHTML = `
         <h1 class="fxr-page-title">Settings</h1>
         <div class="fxr-card" style="max-width:640px;">
           <h3 class="fxr-card-title" style="margin-bottom:10px;">Account &amp; Workspace</h3>
           <p class="fxr-muted" style="margin:0 0 12px;">
             ${synced && user
-              ? `Synced as <b>${esc(user.displayName || user.username)}</b> (@${esc(user.username)}) via <b>${esc(serverTarget)}</b>`
-              : `Browser-only mode (<code>localStorage</code>). Start your local server or import a Workspace JSON backup to share data between GitHub Pages and localhost.`}
+              ? `Your existing account data is saved alongside this device's workspace.`
+              : `Your workspace saves automatically on this device. Export a backup to move it to another device.`}
           </p>
+          <p class="fxr-muted" data-storage-status>${esc(storage.location)} · ${esc(storage.state === 'error' ? storage.error : storage.state)}</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
             <button class="fxr-pill-dark" data-fxr-act="theme">Toggle Light / Dark Mode</button>
             <button class="fxr-pill-dark" id="fxr-export-all">${svgIcon('download', 14)}<span>Export Workspace JSON</span></button>
             <button class="fxr-pill-dark" id="fxr-import-all"><span>Import / Merge Backup JSON</span></button>
             <input type="file" id="fxr-import-file" accept=".json,application/json" hidden>
-            ${!synced ? `<button class="fxr-pill-blue" id="fxr-login-sync"><span>Log in / Connect Server</span></button>` : ''}
             <button class="fxr-pill-red" id="fxr-reset-paper">Reset paper account</button>
-            ${user ? `<button class="fxr-pill-dark fxr-logout-btn" data-fxr-act="logout">Log out</button>` : ''}
           </div>
           <p class="fxr-muted" id="fxr-import-status" style="margin:10px 0 0;" hidden></p>
         </div>

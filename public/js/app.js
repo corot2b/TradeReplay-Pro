@@ -47,7 +47,7 @@ import { createBackNavigation } from './nav-back.js';
 import { HeatmapPanel, groupName as sectorName } from './heatmap.js';
 import { OptionsPanel } from './options.js';
 import { $, esc, store, formatNumber, smartDecimals, fixed, registerFlushHook } from './util.js';
-import { getCurrentUser, logoutAccount, openLoginModal } from './backend-sync.js';
+import { workspaceStorageStatus } from './workspace-storage.js';
 import { getChartSettings, onChartSettingsChange } from './chart-settings.js';
 import { SettingsDialog } from './settings-dialog.js';
 import { drawingKeyAction } from './key-actions.js';
@@ -893,15 +893,8 @@ function populateDataSourcesForm() {
   $('#set-static').hidden = !isStatic;
   $('#set-adv').hidden = !isStatic;
   $('#set-test').hidden = !isStatic;
-  const user = getCurrentUser();
-  const acctHtml = user
-    ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;"><span>Signed in as <b>@${esc(user.username)}</b></span><button type="button" id="set-logout" class="btn-ghost fxr-logout-btn">Log out</button></div>`
-    : `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;"><span>Sync between GitHub &amp; localhost</span><button type="button" id="set-login" class="btn-ghost">Log in / Sync</button></div>`;
-  $('#set-mode').innerHTML = (!isStatic
-    ? (IS_DESKTOP ? t('app.set.modeDesktop') : t('app.set.modeServer'))
-    : t('app.set.modeStatic')) + acctHtml;
-  $('#set-logout')?.addEventListener('click', () => logoutAccount());
-  $('#set-login')?.addEventListener('click', () => { settingsModal.hidden = true; openLoginModal(); });
+  const storage = workspaceStorageStatus();
+  $('#set-mode').textContent = `${storage.state === 'error' ? 'Save needs attention' : 'Workspace saved on this device'} · ${storage.location}${storage.error ? ` · ${storage.error}` : ''}`;
   openProxySettings(isStatic);
 }
 

@@ -90,7 +90,7 @@ export function dataMode() {
         // Fall through to local server discovery on remote static hosts (e.g. GitHub Pages)
       }
       const onLoopback = typeof location !== 'undefined' && LOOPBACK_HOSTS.has(location.hostname);
-      if (!configured && !onLoopback) {
+      if (!configured && !onLoopback && (globalThis.__TAURI__ || globalThis.__TAURI_INTERNALS__)) {
         try {
           const results = await Promise.allSettled(
             LOCAL_CANDIDATES.map(async (base) => ({ base, j: await probeHealth(`${base}/api/health`, 1400) })),

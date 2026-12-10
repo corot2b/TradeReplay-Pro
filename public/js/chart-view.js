@@ -2,7 +2,7 @@
 // compare symbols, drawings, alerts lines and legend. The app shell creates one per layout cell.
 // Bar replay also lives here: the chart shows history up to a chosen candle and steps forward.
 
-import * as LWC from '../vendor/lightweight-charts.mjs';
+import * as LWC from './chart-engine.js';
 import { createFeed, tfById, parseSymbol, displayTicker, isCryptoSymbol, sourceName } from './datafeed.js';
 import { tfIdOf } from './timeframes.js';
 import { INDICATORS, PALETTE, UP, DOWN, defaultParams, indicatorLabel, optionLabel, heikinAshi, heikinAshiAt } from './indicators.js';
@@ -31,7 +31,7 @@ import {
 import { planFromPositionDrawing } from './order-drawer.js';
 
 const DAY = 86400;
-const FLUSH_MS = 100;        // live redraws at most ~10 times per second per chart
+const INDICATOR_MIN_MS = 50; // Batch expensive full-history calculations separately from candle motion.
 const SCRIPT_MIN_MS = 250;   // user scripts re-run at most ~4 times per second per chart
 const COMPARE_COLORS = ['#FF9800', '#E040FB', '#00BCD4', '#FFEB3B', '#4CAF50', '#F06292'];
 
@@ -2168,7 +2168,8 @@ export class ChartView {
     this.feed = null;
     for (const e of this.compareEntries.values()) e.feed?.close();
     for (const e of this.live.values()) clearTimeout(e.timer);
-    clearTimeout(this.flushTimer);
+    cancelAnimationFrame(this.flushTimer);
+    clearTimeout(this.indicatorTimer);
     this.resizeObserver.disconnect();
     if (settings.view === this) closeSettings();
     if (drawTpl.view === this) { closeDrawTemplates(); drawTpl.view = null; }
@@ -2550,7 +2551,7 @@ export class ChartView {
   // --- rendering & live updates ---------------------------------------------------
   /** newBars: the bars changed under the same view (a replay cutting or restoring the future): scripts run again, the view stays. */
   renderAll(resetView, newBars = false) {
-    clearTimeout(this.flushTimer);
+    cancelAnimationFrame(this.flushTimer);
     this.flushTimer = null;
     this.dirtyFrom = Infinity;
     if (this.state.chartType === 'heikin') this.ha = heikinAshi(this.bars);
@@ -2707,8 +2708,7 @@ export class ChartView {
     if (i < 0) return;
     this.dirtyFrom = Math.min(this.dirtyFrom, i);
     if (this.flushTimer) return;
-    const wait = Math.max(0, FLUSH_MS - (performance.now() - this.lastFlush));
-    this.flushTimer = setTimeout(() => { this.flushTimer = null; this.flush(); }, wait);
+    this.flushTimer = requestAnimationFrame(() => { this.flushTimer = null; this.flush(); });
   }
 
   flush() {
@@ -2721,15 +2721,8 @@ export class ChartView {
     try {
       if (this.state.chartType === 'heikin') for (let i = from; i < n; i++) this.ha[i] = heikinAshiAt(this.bars, this.ha, i);
       for (let i = from; i < n; i++) this.main.update(this.mainPoint(i), i < prevLen - 1);
-      for (const entry of this.live.values()) {
-        if (entry.script) { this.runScript(entry); continue; }
-        entry.out = entry.def.calc(this.bars, entry.inst.params, { tfSec: this.tf.sec });
-        entry.outLen = n;
-        for (const { plot, api } of entry.series) {
-          for (let i = from; i < n; i++) api.update(this.seriesPoint(entry, plot, i), i < prevLen - 1);
-        }
-        for (const { prim } of entry.fillPrims || []) prim.requestUpdate?.();
-      }
+      this.indicatorDirtyFrom = Math.min(this.indicatorDirtyFrom ?? Infinity, from);
+      if (!this.indicatorTimer) this.indicatorTimer = setTimeout(() => this.flushIndicators(), INDICATOR_MIN_MS);
       for (const e of this.compareEntries.values()) this.renderCompare(e);
       this.seriesLen = n;
     } catch (e) {
@@ -2741,6 +2734,28 @@ export class ChartView {
     this.updateLegend(this.lastCrosshair);
     this.positionPaperHud();
     this.hooks.onUpdate?.(this);
+  }
+
+  flushIndicators() {
+    this.indicatorTimer = null;
+    if (this.destroyed) return;
+    const from = this.indicatorDirtyFrom ?? 0;
+    this.indicatorDirtyFrom = Infinity;
+    const n = this.bars.length;
+    try {
+      for (const entry of this.live.values()) {
+        if (entry.script) { this.runScript(entry); continue; }
+        entry.out = entry.def.calc(this.bars, entry.inst.params, { tfSec: this.tf.sec });
+        entry.outLen = n;
+        for (const { plot, api } of entry.series) {
+          for (let i = from; i < n; i++) api.update(this.seriesPoint(entry, plot, i), true);
+        }
+        for (const { prim } of entry.fillPrims || []) prim.requestUpdate?.();
+      }
+    } catch (error) {
+      console.warn('Indicator update recovered with a full redraw:', error);
+      this.renderAll(false);
+    }
   }
 
   // --- bar replay ---------------------------------------------------------------

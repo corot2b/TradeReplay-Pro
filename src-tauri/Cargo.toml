@@ -19,3 +19,4 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
 tradereplay-engine = { path = "../crates/tradereplay-engine" }
+serde_json = "1"

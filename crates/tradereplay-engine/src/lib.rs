@@ -24,5 +24,6 @@ pub mod timeframes;
 pub mod trading;
 pub mod types;
 pub mod yahoo;
+pub mod workspace;
 
 pub use server::{router, start_server, AppState, ServerHandle};

@@ -633,17 +633,8 @@ export async function bootstrapBackend() {
   const me = await jsonReq('api/auth/me');
   if (!me.ok || !me.data?.authenticated) {
     if (readAuthToken()) saveAuthToken('');
-    let skipped = false;
-    try { skipped = sessionStorage.getItem(SKIP_AUTH_KEY) === '1'; } catch {}
-    if (remote && skipped) {
-      serverEnabled = false;
-      return null;
-    }
-    currentUser = await showAuthGate({ remoteServer: remote, baseUrl });
-    if (!currentUser) {
-      serverEnabled = false;
-      return null;
-    }
+    serverEnabled = false;
+    return null;
   } else {
     currentUser = me.data.user;
   }
@@ -651,20 +642,9 @@ export async function bootstrapBackend() {
   const boot = await jsonReq('api/state/bootstrap');
   if (!boot.ok && boot.status === 401) {
     saveAuthToken('');
-    currentUser = await showAuthGate({ remoteServer: remote, baseUrl });
-    if (!currentUser) {
-      serverEnabled = false;
-      return null;
-    }
-    const retryBoot = await jsonReq('api/state/bootstrap');
-    if (retryBoot.ok && retryBoot.data?.user) {
-      currentUser = retryBoot.data.user;
-      const restored = hydrateLocalFromBootstrap(retryBoot.data);
-      globalThis.__trSyncWrite = (fullKey, val) => queueKeyChange(fullKey, val);
-      attachQuitFlushListeners();
-      if (restored) flushBackendSync();
-      return currentUser;
-    }
+    currentUser = null;
+    serverEnabled = false;
+    return null;
   }
   let restoredUnsynced = false;
   if (boot.ok && boot.data?.user) {

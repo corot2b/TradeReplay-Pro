@@ -16,6 +16,7 @@ export function runFlushHooks(meta = {}) {
 export function notifySync(fullKey, value) {
   if (globalThis.__trLoggingOut) return;
   try { globalThis.__trSyncWrite?.(fullKey, value); } catch {}
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('tradereplay:storage-change', { detail: { key: fullKey } }));
 }
 
 export const store = {
