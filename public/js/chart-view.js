@@ -2314,13 +2314,21 @@ export class ChartView {
         restore('tzOffset', cached.tzOffset);
         restore('sessionOpen', cached.sessionOpen);
       } else {
-        res = await f.loadInitial();
+        // Session launch binds its date after setting the symbol/timeframe in the same turn.
+        await Promise.resolve();
+        if (gen !== this.loadGen) { f.close(); return; }
+        const session = this.session;
+        const start = utcSeconds(session?.startDate);
+        const end = utcSeconds(session?.endDate, true);
+        const clock = this.replay?.clock ?? session?.cursor?.clock;
+        const anchor = start != null && Number.isFinite(clock) && clock >= start && (end == null || clock <= end) ? clock : start;
+        res = await f.loadInitial({ from: anchor != null ? anchor - 500 * tf.sec : null });
       }
       if (gen !== this.loadGen) { f.close(); return; }
       if (!res.bars?.length) throw new Error(t('chart.err.noData'));
       this.meta = { tzOffset: 0, ...res.meta };
       let bars = res.bars;
-      let windowMore = cached ? !!cached.more : null;
+      let windowMore = cached ? !!cached.more : res.windowMore ?? null;
       if (!cached && this.replay && f.loadWindow && bars[0].time - (this.meta.tzOffset || 0) > this.replay.clock) {
         // Replaying far back (another timeframe): a window of downloaded history around that moment.
         const w = await f.loadWindow(this.replay.clock + (this.meta.tzOffset || 0) - 300 * tf.sec).catch(() => null);
@@ -2861,7 +2869,7 @@ export class ChartView {
     // Fetch historical context before the start/cursor plus bars from the session start onward.
     const anchor = resume ? cursor.clock : start;
     const tz = this.meta.tzOffset || 0;
-    const needFrom = Math.min(start, anchor) - 500 * this.tf.sec;
+    const needFrom = anchor - 500 * this.tf.sec;
     const gen = this.loadGen;
     // Same session and timeframe loaded before: its candles are still in memory, so start at once.
     const cached = this._cachedReplayData(this._replayCacheKey(), anchor);

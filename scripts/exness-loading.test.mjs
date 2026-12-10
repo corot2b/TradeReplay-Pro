@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { basePlan, tfById } from '../public/js/timeframes.js';
+import { toExnessSymbol, exnessSymbolMeta } from '../public/js/exness-instruments.js';
+
+const source = readFileSync(new URL('../public/js/datafeed.js', import.meta.url), 'utf8');
+const feedSource = source.slice(source.indexOf('class ExnessFeed {'), source.indexOf('\n/**', source.indexOf('class ExnessFeed {')));
+
+function setup(mode = 'server', response = null) {
+  const calls = [];
+  const bars = [{ time: 1704067200, open: 2000, high: 2002, low: 1999, close: 2001, volume: 12 }];
+  const ExnessFeed = runInNewContext(`${feedSource}\nExnessFeed;`, {
+    basePlan, toExnessSymbol, exnessSymbolMeta, AbortController, URLSearchParams, setTimeout, clearTimeout,
+    localOffset: () => 19800,
+    dataMode: async () => mode,
+    historyReady: async () => true,
+    apiUrl: (path) => `http://localhost/${path}`,
+    getJson: async (url) => { calls.push(url); return response?.(url) ?? { bars, more: true }; },
+    prefetchHistory: () => assert.fail('Exness startup must not download three months in the background'),
+    exnessStaticInitial: async () => { calls.push('static-initial'); return bars; },
+    exnessStaticWindow: async (...args) => { calls.push(args); return { bars, more: true }; },
+  });
+  return { feed: new ExnessFeed('XAUUSD', tfById('15m')), calls, bars };
+}
+
+test('fresh dated Exness session loads its UTC window directly and reuses it for replay setup', async () => {
+  const { feed, calls, bars } = setup();
+  const from = 1704067200;
+  const initial = await feed.loadInitial({ from });
+  assert.equal(calls.length, 1);
+  const url = new URL(calls[0]);
+  assert.equal(url.pathname, '/api/exness/older');
+  assert.equal(url.searchParams.get('from'), String(from));
+  assert.equal(url.searchParams.get('forward'), '1');
+  assert.equal(initial.bars[0].time, bars[0].time + 19800);
+  assert.equal(initial.meta.tzOffset, 19800);
+  assert.equal(initial.windowMore, true);
+  await feed.loadWindow(from + 19800);
+  assert.equal(calls.length, 1, 'replay initialization should reuse the same window');
+  await feed.loadWindow(from + 19800 + 60);
+  assert.equal(calls.length, 2, 'advancing replay must load a new window');
+});
+
+test('live Exness chart uses chart endpoint without automatic monthly prefetch', async () => {
+  const { feed, calls } = setup();
+  await feed.loadInitial();
+  assert.equal(calls.length, 1);
+  assert.equal(new URL(calls[0]).pathname, '/api/exness/chart');
+});
+
+test('static dated sessions also skip current data and preserve UTC and pagination', async () => {
+  const { feed, calls } = setup('static');
+  const from = 1704067200;
+  const initial = await feed.loadInitial({ from });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][2], from);
+  assert.equal(initial.windowMore, true);
+  await feed.loadWindow(from + 19800);
+  assert.equal(calls.length, 1);
+});
+
+test('manual download approval remains available when a dated window is missing', async () => {
+  const { feed, calls } = setup('server', (url) => new URL(url).pathname.endsWith('/older')
+    ? { bars: [], more: true, ask: { bytes: 80e6 } } : null);
+  const initial = await feed.loadInitial({ from: 1704067200 });
+  assert.equal(initial.bars.length, 1, 'keep a chart available while the session asks to download history');
+  assert.equal(feed.pendingAsk.bytes, 80e6);
+  assert.equal(calls.length, 2);
+});
+
+const chartSource = readFileSync(new URL('../public/js/chart-view.js', import.meta.url), 'utf8');
+const loadStart = chartSource.indexOf('  async load() {');
+const loadMethod = chartSource.slice(loadStart, chartSource.indexOf('\n  /**', loadStart));
+const utcStart = chartSource.indexOf('export function utcSeconds(');
+const utcFunction = chartSource.slice(utcStart, chartSource.indexOf('\n}', utcStart) + 2).replace('export ', '');
+
+async function initialRequest(session, replay = null) {
+  let view, options;
+  const feed = {
+    close() {},
+    async loadInitial(opts) {
+      options = opts;
+      view.loadGen++; // Stop after observing the request, before rendering the chart.
+      throw new Error('request captured');
+    },
+  };
+  const Harness = runInNewContext(`${utcFunction}\nclass Harness { ${loadMethod} }\nHarness;`, {
+    createFeed: () => feed,
+    settings: { view: null },
+  });
+  const noop = () => {};
+  view = Object.assign(new Harness(), {
+    loadGen: 0, tf: tfById('15m'), state: { symbol: 'EXNESS:XAUUSD' }, hooks: {}, replay,
+    _cacheReplayData: noop, pauseReplay: noop, closeReplayMicro: noop, q: () => ({}),
+    showError: noop, setStatus: noop, updateTitle: noop, _replayCacheKey: noop, _cachedReplayData: noop,
+  });
+  const loading = view.load();
+  view.session = session; // Dashboard binds the session after changing the symbol/timeframe.
+  await loading;
+  return options;
+}
+
+test('chart startup sees a session bound in the same turn and skips the latest-data detour', async () => {
+  const options = await initialRequest({ startDate: '2024-01-02' });
+  assert.equal(options.from, Date.parse('2024-01-02T00:00:00Z') / 1000 - 500 * 900);
+});
+
+test('resuming a long session requests context at its cursor rather than its original start', async () => {
+  const clock = Date.parse('2024-06-05T12:00:00Z') / 1000;
+  const session = { startDate: '2024-01-02', endDate: '2024-12-31', cursor: { clock } };
+  assert.equal((await initialRequest(session)).from, clock - 500 * 900);
+  assert.equal((await initialRequest(session, { clock: clock + 3600 })).from, clock + 3600 - 500 * 900);
+});
