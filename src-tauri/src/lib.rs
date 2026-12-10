@@ -32,7 +32,7 @@ pub fn run() {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .expect("Failed to create Tokio runtime for TradeReplay Rust Engine");
+        .expect("Failed to create Tokio runtime for Backframe Rust Engine");
 
     let mut builder = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![get_server_url, load_workspace, save_workspace]);
@@ -60,7 +60,7 @@ pub fn run() {
                 None,
                 Some(&app_data_dir),
             ))
-            .expect("Failed to start embedded TradeReplay Rust Engine");
+            .expect("Failed to start embedded Backframe Rust Engine");
 
         let server_url = format!("http://127.0.0.1:{}", handle.port);
         let init_script = format!(
@@ -81,7 +81,7 @@ pub fn run() {
         #[cfg(not(mobile))]
         {
             win_builder = win_builder
-                .title("TradeReplay Pro")
+                .title("Backframe")
                 .inner_size(1440.0, 900.0);
         }
         let _ = win_builder.build()?;
@@ -90,7 +90,7 @@ pub fn run() {
 
     let app = builder
         .build(tauri::generate_context!())
-        .expect("error while building TradeReplay Pro Tauri application");
+        .expect("error while building Backframe Tauri application");
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
