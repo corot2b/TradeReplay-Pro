@@ -1,6 +1,6 @@
 {
-  "name": "TradeReplay Pro",
-  "short_name": "TradeReplay",
+  "name": "Backframe",
+  "short_name": "Backframe",
   "description": "Free, open-source charting, backtesting, market replay and trade analytics.",
   "start_url": "./",
   "scope": "./",

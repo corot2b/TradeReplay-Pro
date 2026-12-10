@@ -1,9 +1,9 @@
-// Where stock data comes from. TradeReplay Pro is a static site; a server is optional.
+// Where stock data comes from. Backframe is a static site; a server is optional.
 //
 //  'static' (default, e.g. GitHub Pages): crypto straight from the exchanges, no keys.
 //           Stocks, ETFs, forex and indices: history from Twelve Data with the visitor's own
 //           free key (kept in their browser), live prices from Yahoo's public stream.
-//  'server': the optional TradeReplay Pro server (server.mjs) answered at <apiBase>api/health.
+//  'server': the optional Backframe server (server.mjs) answered at <apiBase>api/health.
 //           Stocks come from Yahoo through it, no key needed.
 
 import { store } from './util.js';
@@ -11,7 +11,7 @@ import { store } from './util.js';
 const listeners = new Set();
 
 export const settings = {
-  /** Base URL of an optional TradeReplay Pro server ('' = the same site the page came from). */
+  /** Base URL of an optional Backframe server ('' = the same site the page came from). */
   get apiBase() { return store.get('apiBase', ''); },
   /** The visitor's own Twelve Data API key (stored only in this browser). */
   get tdKey() { return store.get('tdKey', ''); },

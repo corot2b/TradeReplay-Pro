@@ -128,7 +128,7 @@ function findZipTrailerCompSize(tail) {
 /** Streams a single-entry Exness ZIP over CORS and parses tick rows straight into 1m OHLCV bars. */
 async function streamExnessZip1m(url, precision = 5, signal = null) {
   if (typeof DecompressionStream === 'undefined') {
-    throw new Error('Browser does not support DecompressionStream; run the local TradeReplay Pro server.');
+    throw new Error('Browser does not support DecompressionStream; run the local Backframe server.');
   }
   const res = await fetch(url, { signal });
   if (res.status === 404) return [];

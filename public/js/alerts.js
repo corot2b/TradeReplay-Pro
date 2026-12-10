@@ -1,4 +1,4 @@
-// Price alerts: checked against live prices while TradeReplay Pro is open in a browser tab.
+// Price alerts: checked against live prices while Backframe is open in a browser tab.
 
 import { QuoteStream } from './datafeed.js';
 import { store, uid } from './util.js';

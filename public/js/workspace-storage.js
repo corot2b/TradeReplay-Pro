@@ -23,7 +23,7 @@ async function fileBackend() {
     const root = await navigator.storage.getDirectory();
     const app = await root.getDirectoryHandle('TradeReplayPro', { create: true });
     const dir = await app.getDirectoryHandle('storage', { create: true });
-    status.location = 'Browser storage / TradeReplayPro/storage/workspace.json';
+    status.location = 'Browser storage / workspace.json';
     const readFile = async (name) => {
       try { return JSON.parse(await (await (await dir.getFileHandle(name)).getFile()).text()); }
       catch (e) { if (e.name === 'NotFoundError') return null; throw e; }

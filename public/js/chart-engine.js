@@ -1,4 +1,4 @@
-// TradeReplay Charts: project-owned Canvas2D rendering, axes, panes and gestures.
+// Backframe Charts: project-owned Canvas2D rendering, axes, panes and gestures.
 // Price data is never interpolated; only viewport motion follows the display's animation frames.
 import { mergeOptions, timestamp, lowerBound, niceStep, logPrice, expPrice, validatePoints } from './chart-math.js';
 

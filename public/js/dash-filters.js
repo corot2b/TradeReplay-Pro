@@ -314,7 +314,7 @@ export function buildTradesCsv(trades = [], startBalance = 50000) {
   return rows.join('\n');
 }
 
-export function buildSummaryShareText(m, title = 'TradeReplay Pro Report') {
+export function buildSummaryShareText(m, title = 'Backframe Report') {
   const wr = m.winRate == null ? '—' : `${m.winRate.toFixed(2)}%`;
   const pf = m.profitFactorLabel || '—';
   const sign = m.pnl >= 0 ? '+' : '-';

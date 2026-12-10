@@ -367,7 +367,7 @@ export class ScriptEditor {
       this.print('info', t('ed.communityCopy', { name: mine.name, author: mine.community.author }));
     }
     // The comment header a published script starts with isn't part of what the author wrote.
-    const code = this.text.value.replace(/^\/\/ .*\n\/\/ TradeReplay Pro community script by .*\n(\/\/ Discussion, updates and likes: .*\n)?\n/, '');
+    const code = this.text.value.replace(/^\/\/ .*\n\/\/ Backframe community script by .*\n(\/\/ Discussion, updates and likes: .*\n)?\n/, '');
     openPublish({ name: this.nameInput.value.trim() || res.meta.name, code }, { toast: this.toast });
   }
 

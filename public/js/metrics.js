@@ -1,4 +1,4 @@
-// TradeReplay Pro — the single source of truth for every trading statistic.
+// Backframe — the single source of truth for every trading statistic.
 //
 // Definitions follow closed-trade analytics (and FX Replay's documented behaviour):
 //   win rate      = wins / (wins + losses)            breakeven trades excluded

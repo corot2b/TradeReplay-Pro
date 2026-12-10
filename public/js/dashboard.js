@@ -1,4 +1,4 @@
-// TradeReplay Pro — Backtesting Dashboard & Analytics Suite
+// Backframe — Backtesting Dashboard & Analytics Suite
 import {
   equityAreaSvg, profitFactorRingSvg, donutSvg, radarSvg,
   bilateralBarSvg, divergingRowsSvg, multiLineSimSvg, SIM_PALETTE,
@@ -235,7 +235,7 @@ export class BacktestDashboard {
     const el = document.createElement('section');
     el.id = 'dashboard-overlay';
     el.className = 'dash-overlay';
-    el.setAttribute('aria-label', 'TradeReplay Pro Backtesting Platform');
+    el.setAttribute('aria-label', 'Backframe Backtesting Platform');
     const user = getCurrentUser();
     const avatarTxt = esc((user?.displayName || user?.username || 'T').slice(0, 1).toUpperCase());
     const userHead = user
@@ -264,7 +264,7 @@ export class BacktestDashboard {
           </details>
           <div class="fxr-brand-lockup">
             <img src="logo-mark.png" alt="" class="brand-logo" width="57" height="24">
-            <span>TradeReplay<span class="brand-pro">PRO</span></span>
+            <span>Backframe</span>
           </div>
         </div>
         <div class="fxr-top-right">
@@ -925,7 +925,7 @@ export class BacktestDashboard {
       if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || `HTTP ${r.status}`);
     } catch (e2) {
       err.hidden = false;
-      err.textContent = `Account saved on this device, but live sync needs TradeReplay Pro's local server and a connector: ${e2.message}`;
+      err.textContent = `Account saved on this device, but live sync needs Backframe's local server and a connector: ${e2.message}`;
       submit.disabled = false;
       this.render();
       return;
@@ -966,7 +966,7 @@ export class BacktestDashboard {
       }
       const secs = Math.round((Date.now() - started) / 1000);
       if (secs >= 100) {
-        status.textContent = 'No connector reached TradeReplay Pro yet. It must run on this PC: Python 3 is needed once (python.org/downloads), then press Sync broker again.';
+        status.textContent = 'No connector reached Backframe yet. It must run on this PC: Python 3 is needed once (python.org/downloads), then press Sync broker again.';
         submit.disabled = false;
         submit.textContent = 'Sync broker';
         return;
@@ -1728,8 +1728,8 @@ export class BacktestDashboard {
         }).join('')}</div>` : '<p class="fxr-muted" style="margin:0;">No account yet. Add one with its investor password and press Sync broker.</p>'}
         ${this._mt5Error() ? `<p class="fxr-account-error">${esc(this._mt5Error())}</p>` : ''}
         <div class="fxr-account-actions"><button class="fxr-pill-blue" data-fxr-act="add-account">+ Add account</button></div>
-        <p class="fxr-muted" style="margin:0;">Same computer only · read-only · TradeReplay Pro starts the connector when you press Sync broker and deletes the investor password as soon as it logs in.</p>
-        ${apiReady ? '' : '<p class="fxr-account-error">Live sync needs TradeReplay Pro\'s local server.</p>'}
+        <p class="fxr-muted" style="margin:0;">Same computer only · read-only · Backframe starts the connector when you press Sync broker and deletes the investor password as soon as it logs in.</p>
+        ${apiReady ? '' : '<p class="fxr-account-error">Live sync needs Backframe\'s local server.</p>'}
       </div>`}
     `;
   }
@@ -1886,7 +1886,7 @@ export class BacktestDashboard {
     });
 
     main.querySelector('#fxr-share-report')?.addEventListener('click', () => {
-      const txt = buildSummaryShareText(am, 'TradeReplay Pro · Analytics Snapshot');
+      const txt = buildSummaryShareText(am, 'Backframe · Analytics Snapshot');
       navigator.clipboard?.writeText(txt).catch(() => {});
       this._openPrompt({
         title: 'Share Performance Report',

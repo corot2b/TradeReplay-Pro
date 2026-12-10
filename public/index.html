@@ -9,10 +9,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="TradeReplay Pro">
+  <meta name="apple-mobile-web-app-title" content="Backframe">
   <meta name="theme-color" content="#0A0B0E">
-  <title>TradeReplay Pro</title>
-  <meta name="description" content="TradeReplay Pro: live crypto, stocks, forex, futures, 100 indicators, drawing tools, alerts and multi-chart layouts.">
+  <title>Backframe</title>
+  <meta name="description" content="Backframe: live crypto, stocks, forex, futures, 100 indicators, drawing tools, alerts and multi-chart layouts.">
   <link rel="icon" href="favicon.png" type="image/png">
   <link rel="alternate icon" href="favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="favicon.png">
@@ -31,7 +31,7 @@
   <header class="topbar">
     <div class="brand" id="dash-btn" title="Backtesting Dashboard" aria-label="Backtesting Dashboard" role="button" tabindex="0">
       <img src="logo-mark.png" alt="" class="brand-logo" width="57" height="24">
-      <span>TradeReplay<span class="brand-pro">PRO</span></span>
+      <span>Backframe</span>
     </div>
 
     <div id="chart-mode" class="chart-mode-switch" role="tablist" aria-label="Chart workspace" data-i18n-aria-label="app.mode.aria">
@@ -147,7 +147,7 @@
         <button id="ed-save" class="tb-btn" title="Save (Ctrl+S)" data-i18n-title="app.ed.saveTip" data-i18n="common.save">Save</button>
         <button id="ed-add" class="btn-primary" title="Save and add to the active chart (Ctrl+Enter)" data-i18n-title="app.ed.addTip" data-i18n="app.ed.add">Add to chart</button>
         <button id="ed-delete" class="tb-btn" title="Delete this script" data-i18n-title="app.ed.deleteTip" data-i18n="common.delete">Delete</button>
-        <button id="ed-publish" class="tb-btn" title="Share this script with TradeReplay Pro users (Community tab)" data-i18n-title="app.ed.publishTip" data-i18n="app.ed.publish">Publish</button>
+        <button id="ed-publish" class="tb-btn" title="Share this script with Backframe users (Community tab)" data-i18n-title="app.ed.publishTip" data-i18n="app.ed.publish">Publish</button>
         <span class="spacer"></span>
         <button id="ed-docs" class="tb-btn on" data-i18n="app.ed.docs">API reference</button>
         <button id="ed-close" class="tb-btn icon" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria-label="common.close">×</button>
@@ -310,7 +310,7 @@
     <span id="update" class="update-pill" hidden><a id="update-link" target="_blank" rel="noopener"></a><button id="update-dismiss" title="Not now" aria-label="Dismiss the update notice" data-i18n-title="upd.notNow" data-i18n-aria-label="upd.dismissAria">×</button></span>
     <button id="dl-btn" class="link-btn dl-btn" hidden></button>
     <span class="spacer"></span>
-    <span class="muted hide-sm">Free &amp; open source · TradeReplay Charts</span>
+    <span class="muted hide-sm">Free &amp; open source · Backframe Charts</span>
     <span id="clock" class="muted"></span>
   </footer>
   <div id="dl-pop" class="popover dl-pop" hidden></div>
@@ -358,7 +358,7 @@
           <label><span data-i18n="alert.lineStyle">Line style</span><select id="al-line-style" class="field"><option value="solid" data-i18n="draw.style.solid">Solid</option><option value="dashed" data-i18n="draw.style.dashed" selected>Dashed</option><option value="dotted" data-i18n="draw.style.dotted">Dotted</option></select></label>
         </fieldset>
         <p class="form-note" data-i18n="alert.lineNote">Hiding the line does not turn off the alert.</p>
-        <p class="form-note" data-i18n="alert.formNote">Alerts are checked against live prices while TradeReplay Pro is open in a tab. You'll get a sound, an on-screen message and notification.</p>
+        <p class="form-note" data-i18n="alert.formNote">Alerts are checked against live prices while Backframe is open in a tab. You'll get a sound, an on-screen message and notification.</p>
         <div class="pop-actions"><button type="button" class="btn-ghost close" data-i18n="common.cancel">Cancel</button><button type="submit" class="btn-primary" data-i18n="common.create">Create</button></div>
       </form>
     </div>
@@ -384,7 +384,7 @@
     <div class="modal-card publish-card" role="dialog" aria-label="Publish to the community" data-i18n-aria-label="app.pub.title">
       <div class="modal-head"><span data-i18n="app.pub.title">Publish to the community</span><button class="close" aria-label="Close" data-i18n-aria-label="common.close">×</button></div>
       <form id="publish-form" class="form">
-        <p class="form-note pub-intro" data-i18n-html="app.pub.intro">Your script will be listed in every TradeReplay Pro app's <b>Community</b> tab, where anyone can add it to a chart with one click.</p>
+        <p class="form-note pub-intro" data-i18n-html="app.pub.intro">Your script will be listed in every Backframe app's <b>Community</b> tab, where anyone can add it to a chart with one click.</p>
         <label><span data-i18n="common.name">Name</span><input id="pub-name" class="field" maxlength="60" required></label>
         <label><span data-i18n="common.description">Description</span><textarea id="pub-desc" class="field" rows="3" maxlength="400" required placeholder="What it shows or how it trades, in a sentence or two" data-i18n-placeholder="app.pub.descPh"></textarea></label>
         <label><span data-i18n="app.pub.tags">Tags</span><input id="pub-tags" class="field" maxlength="120" placeholder="Optional, e.g. trend, rsi, breakout" data-i18n-placeholder="app.pub.tagsPh"></label>
@@ -406,7 +406,7 @@
           <form id="settings-form" class="form" hidden>
         <label><span data-i18n="app.set.language">Language</span><select id="set-lang" class="field"></select></label>
         <div id="set-mode" class="set-mode"></div>
-        <label id="set-updates-row" class="set-check" hidden><input type="checkbox" id="set-updates"><span data-i18n="app.set.updates">Tell me when a new version of TradeReplay Pro is out (asks GitHub Releases now and then; nothing about you is sent)</span></label>
+        <label id="set-updates-row" class="set-check" hidden><input type="checkbox" id="set-updates"><span data-i18n="app.set.updates">Tell me when a new version of Backframe is out (asks GitHub Releases now and then; nothing about you is sent)</span></label>
         <p id="set-version" class="form-note" hidden></p>
         <!-- Desktop app only (desktop/proxy.mjs). A website uses the browser's own proxy settings. -->
         <div id="set-proxy" class="set-proxy" hidden>
@@ -454,7 +454,7 @@
           <p class="form-note set-alpaca-row"><span id="set-oanda-status"></span><span class="spacer"></span><button type="button" id="set-oanda-remove" class="btn-ghost" data-i18n="hist.set.remove" hidden>Remove key</button><button type="button" id="set-oanda-save" class="btn-ghost" data-i18n="hist.set.connect">Connect</button></p>
         </div>
         <details id="set-adv" class="set-adv" hidden>
-          <summary data-i18n="app.set.advanced">Advanced: TradeReplay Pro server settings</summary>
+          <summary data-i18n="app.set.advanced">Advanced: Backframe server settings</summary>
           <label><span data-i18n="app.set.serverUrl">Server URL</span><input id="set-api" class="field" autocomplete="off" spellcheck="false" placeholder="https://… (optional)" data-i18n-placeholder="app.set.serverUrlPh"></label>
           <p class="form-note" data-i18n-html="app.set.serverNote">Running the local server provides keyless Yahoo data, screeners and live US lists.
             Leave this empty to use the local server you are connected to.</p>

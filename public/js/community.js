@@ -1,10 +1,10 @@
-// Community scripts: indicators and strategies other TradeReplay Pro users published (the community/
+// Community scripts: indicators and strategies other Backframe users published (the community/
 // folder in the GitHub repo). Lists them in Indicators → Community, installs one into "My scripts"
 // with a click, and opens GitHub to publish your own (see community/README.md).
 //
 // Installed scripts run like your own: in the sandboxed script worker, with every result checked
 // (script-sanitize.js) before the page uses it. That worker is cut off from the internet only when
-// TradeReplay Pro's own server serves it (the desktop app, or `npm start`), so a static copy of the site
+// Backframe's own server serves it (the desktop app, or `npm start`), so a static copy of the site
 // lists community scripts but doesn't install them (canRunCommunity).
 
 import { apiUrl, dataMode, isServerMode, isEmbeddedApp } from './env.js';
@@ -28,7 +28,7 @@ async function base() {
 
 /**
  * True where community scripts can be installed: the page and its script worker come from
- * TradeReplay Pro's own server, which serves the worker with a policy that blocks all network access.
+ * Backframe's own server, which serves the worker with a policy that blocks all network access.
  * A static copy of the site (or one pointed at a server elsewhere) has no such policy.
  */
 export function canRunCommunity() {
@@ -90,12 +90,12 @@ export const communityCount = () => (state.status === 'ready' ? state.list.lengt
 export const communityEntry = (id) => state.list.find((s) => s.id === id) || null;
 
 /**
- * Official examples ship with TradeReplay Pro: the library's seed adds them without a GitHub issue.
+ * Official examples ship with Backframe: the library's seed adds them without a GitHub issue.
  * Everything else was published by a GitHub user through an issue, whatever their name is.
  */
 export const isOfficial = (entry) => !entry?.issue;
-/** Who wrote it: "TradeReplay Pro" for the official examples, "@login" for community scripts. */
-export const authorLabel = (entry) => (isOfficial(entry) ? 'TradeReplay Pro' : `@${entry?.author || 'unknown'}`);
+/** Who wrote it: "Backframe" for the official examples, "@login" for community scripts. */
+export const authorLabel = (entry) => (isOfficial(entry) ? 'Backframe' : `@${entry?.author || 'unknown'}`);
 
 // Installed copies are matched by issue (a script's id changes when it's renamed), official
 // examples by id. Works for index entries and for the `community` record kept with a copy.

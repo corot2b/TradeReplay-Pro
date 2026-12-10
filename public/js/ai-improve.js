@@ -24,7 +24,7 @@ export async function getAiStatus(force = false) {
 
 export async function sendAiImproveChat({ messages, context }) {
   if ((await dataMode()) !== 'server') {
-    throw new Error('AI Coach requires the local TradeReplay Pro server (Ollama).');
+    throw new Error('AI Coach requires the local Backframe server (Ollama).');
   }
   const r = await fetch(apiUrl('api/ai/chat'), {
     method: 'POST',

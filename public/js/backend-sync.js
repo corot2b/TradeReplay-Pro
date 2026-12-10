@@ -434,7 +434,7 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
     const wrap = document.createElement('section');
     wrap.id = 'auth-overlay';
     wrap.className = 'auth-overlay';
-    wrap.setAttribute('aria-label', 'Sign in to TradeReplay Pro');
+    wrap.setAttribute('aria-label', 'Sign in to Backframe');
     let mode = 'login';
     let offline = Boolean(serverOffline);
     let activeBase = baseUrl || settings.apiBase.trim() || 'http://127.0.0.1:5173';
@@ -446,7 +446,7 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
           <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
             <div class="auth-brand">
               <img src="logo-full.png" alt="" class="auth-logo" width="170" height="91">
-              <span id="auth-title" class="auth-title-sr">TradeReplay Pro</span>
+              <span id="auth-title" class="auth-title-sr">Backframe</span>
             </div>
             <p class="auth-sub">To log in and sync your charts, sessions, drawings and trades between GitHub and localhost, start your local server (<code>bash start.sh</code>) or enter its URL below.</p>
             <form class="auth-form auth-connect-form" novalidate>
@@ -496,7 +496,7 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
             } catch {}
             render('');
           } else {
-            cErr.textContent = `Could not reach TradeReplay server at ${activeBase}. Start it with "bash start.sh" or verify Server URL.`;
+            cErr.textContent = `Could not reach Backframe server at ${activeBase}. Start it with "bash start.sh" or verify Server URL.`;
             cErr.hidden = false;
             cBtn.disabled = false;
             cBtn.textContent = 'Connect & Log in';
@@ -509,7 +509,7 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
         <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
           <div class="auth-brand">
             <img src="logo-full.png" alt="" class="auth-logo" width="170" height="91">
-            <span id="auth-title" class="auth-title-sr">TradeReplay Pro</span>
+            <span id="auth-title" class="auth-title-sr">Backframe</span>
           </div>
           ${remoteServer ? `<div class="auth-server-pill">Server connected: <b>${esc(activeBase)}</b></div>` : ''}
           <p class="auth-sub">${mode === 'login' ? 'Sign in to sync your saved charts, drawings, sessions and trades between GitHub and localhost.' : 'Create an account to save all charts, sessions and trades to SQLite.'}</p>
@@ -597,7 +597,7 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
           wrap.remove();
           resolve(res.data.user);
         } catch {
-          errEl.textContent = 'Could not reach the TradeReplay server.';
+          errEl.textContent = 'Could not reach the Backframe server.';
           errEl.hidden = false;
           submitBtn.disabled = false;
           submitBtn.textContent = mode === 'login' ? 'Log in' : 'Create account';

@@ -1,4 +1,4 @@
-# TradeReplay Pro
+# Backframe
 
 Free, open-source charting, backtesting, market replay and trade analytics in one page. It runs on
 your machine with `node server.mjs`, and `public/` can be hosted as a plain static site.

@@ -1,4 +1,4 @@
-// TradeReplay Pro — Interactive SVG chart engine.
+// Backframe — Interactive SVG chart engine.
 // All charts embed data attributes on hit targets; interactivity wired in dashboard.js.
 
 const escAttr = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
