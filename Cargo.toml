@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/tradereplay-engine",
+  "native",
 ]
 
 [workspace.package]
