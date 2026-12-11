@@ -205,6 +205,7 @@ export class BacktestDashboard {
 
     this.el = this._buildRoot();
     document.body.appendChild(this.el);
+    document.dispatchEvent(new CustomEvent('tradereplay:dashboard-visibility', { detail: { visible: true } }));
     this.modal = this._buildModal();
     document.body.appendChild(this.modal);
     this.editModal = this._buildEditModal();
@@ -1080,10 +1081,15 @@ export class BacktestDashboard {
     this._syncRailAria();
     this.render();
     this.el.hidden = false;
+    document.dispatchEvent(new CustomEvent('tradereplay:dashboard-visibility', { detail: { visible: true } }));
     if (this.mode === 'live') this.startMt5Poll();
   }
 
-  hide() { this.el.hidden = true; if (this.mode !== 'live') this.stopMt5Poll(); }
+  hide() {
+    this.el.hidden = true;
+    document.dispatchEvent(new CustomEvent('tradereplay:dashboard-visibility', { detail: { visible: false } }));
+    if (this.mode !== 'live') this.stopMt5Poll();
+  }
 
   startMt5Poll() {
     this.stopMt5Poll();

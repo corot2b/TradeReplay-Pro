@@ -79,8 +79,8 @@ function decimalsFromTick(tick) {
   return dot < 0 ? 0 : s.length - dot - 1;
 }
 
-async function getJson(url) {
-  const r = await fetch(url);
+async function getJson(url, init) {
+  const r = await fetch(url, init);
   const body = await r.json().catch(() => null);
   if (!r.ok) {
     const err = new Error(body?.error || body?.msg || body?.message || `HTTP ${r.status}`);
@@ -1026,6 +1026,7 @@ class OandaFeed {
 // ---------------------------------------------------------------------------
 
 class ExnessFeed {
+  get initialContext() { return 0; }
   constructor(ticker, tf) {
     this.ticker = toExnessSymbol(ticker) || ticker.toUpperCase();
     this.full = `EXNESS:${this.ticker}`;
@@ -1037,6 +1038,7 @@ class ExnessFeed {
     this.closed = false;
     this.timer = null;
     this.ac = new AbortController();
+    this.windowCache = null;
   }
 
   meta(extra = {}) {
@@ -1048,33 +1050,44 @@ class ExnessFeed {
     return (bars || []).map((b) => ({ ...b, utcTime: b.utcTime ?? b.time, time: b.time + this.shift }));
   }
 
-  async loadInitial() {
+  async loadInitial({ from = null } = {}) {
     const isServer = (await dataMode()) === 'server';
     this.server = isServer;
+    if (from != null) {
+      // A dated session needs its own window, not today's ticks first.
+      const r = await this.loadWindow(from + this.shift);
+      if (r.bars.length || !this.pendingAsk) return { bars: r.bars, meta: this.meta(), windowMore: r.more };
+    }
     if (!isServer) {
       const bars = await exnessStaticInitial(this.ticker, this.tf, this.ac.signal);
       if (!bars.length) throw new Error(`No historical Exness bars found for ${this.ticker}.`);
       this.canLoadMore = true;
       return { bars: this.shiftBars(bars), meta: this.meta() };
     }
-    const res = await getJson(apiUrl(`api/exness/chart?${new URLSearchParams({ symbol: this.full, tf: this.tf.id })}`));
+    const res = await getJson(apiUrl(`api/exness/chart?${new URLSearchParams({ symbol: this.full, tf: this.tf.id })}`), { signal: this.ac.signal });
     this.canLoadMore = res.more !== false;
     this.history = await historyReady();
-    if (this.history) prefetchHistory(this.full, this.tf.id, false);
-    return { bars: this.shiftBars(res.bars), meta: this.meta(res.meta) };
+    return { bars: this.shiftBars(res.bars), meta: this.meta(res.meta), windowMore: res.loading ? true : undefined };
   }
 
-  async loadWindow(from, count = 1500) {
+  async loadWindow(from, count = 64) {
+    count = Math.max(1, Math.min(256, count));
     this.pendingAsk = null;
     const fromUtc = Math.max(0, Math.floor(from - this.shift));
+    const cached = this.windowCache;
+    if (cached?.from === fromUtc && cached.count === count && Date.now() - cached.at < 60000) return cached.result;
     if ((await dataMode()) !== 'server') {
       const r = await exnessStaticWindow(this.ticker, this.tf, fromUtc, count, this.ac.signal);
-      return { bars: this.shiftBars(r.bars), more: !!r.more };
+      const result = { bars: this.shiftBars(r.bars), more: !!r.more };
+      if (result.bars.length) this.windowCache = { from: fromUtc, count, at: Date.now(), result };
+      return result;
     }
     const q = new URLSearchParams({ symbol: this.full, tf: this.tf.id, from: String(fromUtc), count: String(count), forward: '1' });
-    const r = await getJson(apiUrl(`api/exness/older?${q}`));
+    const r = await getJson(apiUrl(`api/exness/older?${q}`), { signal: this.ac.signal });
     this.pendingAsk = r.ask || null;
-    return { bars: this.shiftBars(r.bars), more: !!r.more };
+    const result = { bars: this.shiftBars(r.bars), more: !!r.more };
+    if (result.bars.length && !r.ask) this.windowCache = { from: fromUtc, count, at: Date.now(), result };
+    return result;
   }
 
   async loadOlder(firstTime, { from = null } = {}) {
@@ -1087,9 +1100,9 @@ class ExnessFeed {
       if (r.done || !r.bars?.length) this.canLoadMore = false;
       return this.shiftBars(r.bars).filter((b) => b.time < firstTime);
     }
-    const q = new URLSearchParams({ symbol: this.full, tf: this.tf.id, before: String(beforeUtc) });
+    const q = new URLSearchParams({ symbol: this.full, tf: this.tf.id, before: String(beforeUtc), count: '64' });
     if (fromUtc != null) q.set('from', String(fromUtc));
-    const r = await getJson(apiUrl(`api/exness/older?${q}`));
+    const r = await getJson(apiUrl(`api/exness/older?${q}`), { signal: this.ac.signal });
     this.pendingAsk = r.ask || null;
     if (r.done || (!r.bars?.length && !r.ask)) this.canLoadMore = false;
     return this.shiftBars(r.bars).filter((b) => b.time < firstTime);
@@ -1144,6 +1157,7 @@ class MultiFeed {
   get alpacaHint() { return this.inner.alpacaHint; }
   get server() { return this.inner.server; }
   get shift() { return this.inner.shift; }
+  get initialContext() { return this.inner.initialContext; }
 
   grouped() {
     const out = groupMulti(this.base, this.tf, this.tradingDays);
@@ -1151,8 +1165,8 @@ class MultiFeed {
     return out;
   }
 
-  async loadInitial() {
-    const res = await this.inner.loadInitial();
+  async loadInitial(options) {
+    const res = await this.inner.loadInitial(options);
     this.base = res.bars || [];
     this.tradingDays = skipsWeekends(this.base);
     return { ...res, bars: this.grouped() };
@@ -1167,7 +1181,7 @@ class MultiFeed {
 
   get loadWindow() {
     if (!this.inner.loadWindow) return undefined;
-    return async (from, count = 5000) => {
+    return async (from, count = this.inner.initialContext === 0 ? 64 : 5000) => {
       const w = await this.inner.loadWindow(from, count);
       if (!w?.bars.length) return w;
       this.base = w.bars;

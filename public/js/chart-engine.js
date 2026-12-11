@@ -240,7 +240,7 @@ class Chart {
     this.timeCanvas = document.createElement('canvas');
     Object.assign(this.timeCanvas.style, { position: 'absolute', bottom: '0', left: '0', width: '100%', height: '28px', pointerEvents: 'none' });
     this.root.append(this.timeCanvas);
-    this.events = new AbortController(); this.fullDirty = true; this.overlayDirty = true;
+    this.events = new AbortController(); this.fullDirty = true; this.overlayDirty = true; this.visible = true;
     this.stats = { frames: 0, baseFrames: 0, lastRenderMs: 0, maxRenderMs: 0 };
     this.bindGestures();
     this.observer = new ResizeObserver(() => {
@@ -306,10 +306,19 @@ class Chart {
     if (this.removed) return;
     if (layer === 'all') this.fullDirty = true;
     this.overlayDirty = true;
-    if (this.frame == null) this.frame = requestAnimationFrame((time) => this.render(time));
+    if (this.visible && !document.hidden && this.frame == null) this.frame = requestAnimationFrame((time) => this.render(time));
+  }
+  setVisible(visible) {
+    this.visible = visible;
+    if (!visible) { cancelAnimationFrame(this.frame); this.frame = null; this.motion = null; }
+    else this.invalidate();
+  }
+  pixelRatio() {
+    // Android's desktop overview scales CSS pixels down before they reach the display.
+    return (window.devicePixelRatio || 1) * Math.min(1, window.visualViewport?.scale || 1);
   }
   context(canvas, height) {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = this.pixelRatio();
     const width = Math.round(this.width * dpr), h = Math.round(height * dpr);
     if (canvas.width !== width || canvas.height !== h) { canvas.width = width; canvas.height = h; }
     const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -322,7 +331,9 @@ class Chart {
     let top = 0;
     for (const pane of this.paneList) {
       pane.top = top; pane.height = available * pane.weight / total;
-      pane.element.style.top = `${top}px`; pane.element.style.height = `${pane.height}px`;
+      const y = `${top}px`, height = `${pane.height}px`;
+      if (pane.element.style.top !== y) pane.element.style.top = y;
+      if (pane.element.style.height !== height) pane.element.style.height = height;
       top += pane.height;
     }
     for (const series of this.series) series.priceScale();
@@ -330,7 +341,7 @@ class Chart {
   }
   render(frameTime) {
     this.frame = null;
-    if (this.removed) return;
+    if (this.removed || !this.visible || document.hidden) return;
     const started = performance.now(); this.syncTimes(); this.time.ensureRange();
     if (this.motion) this.advanceMotion(frameTime);
     const full = this.fullDirty; this.fullDirty = false; this.overlayDirty = false;
@@ -369,7 +380,7 @@ class Chart {
     return {
       useMediaCoordinateSpace: (fn) => { ctx.save(); fn({ context: ctx, mediaSize: { width: this.time.width(), height: pane.height } }); ctx.restore(); },
       useBitmapCoordinateSpace: (fn) => {
-        const dpr = window.devicePixelRatio || 1;
+        const dpr = this.pixelRatio();
         ctx.save(); ctx.scale(1 / dpr, 1 / dpr);
         fn({ context: ctx, horizontalPixelRatio: dpr, verticalPixelRatio: dpr, bitmapSize: { width: this.time.width() * dpr, height: pane.height * dpr }, mediaSize: { width: this.time.width(), height: pane.height } }); ctx.restore();
       },
@@ -417,44 +428,90 @@ class Chart {
   }
   paintSeries(ctx, series) {
     const [from, to] = series.visibleIndexes(), options = series.config;
-    const spacing = this.time.spacing(), body = Math.max(1, Math.min(70, spacing * 0.72));
+    const pixelRatio = this.pixelRatio(), pixelWidth = 1 / pixelRatio;
+    const spacing = this.time.spacing(), body = Math.max(pixelWidth, Math.min(70, spacing * 0.72));
+    const dense = spacing < pixelWidth;
     if (series.kind === CandlestickSeries || series.kind === BarSeries || series.kind === HistogramSeries) {
       // At extreme zoom-out combine all candles sharing a pixel, preserving OHLC extrema.
       let bucket = null;
+      const wicks = new Map(), bodies = new Map(), borders = new Map();
+      const pathFor = (paths, color) => {
+        let group = paths.get(color);
+        if (!group) paths.set(color, group = { paths: [], count: 0 });
+        // Bound path complexity so zoomed-out charts do not stall GPU tessellation.
+        if (group.count++ % 128 === 0) group.paths.push(new Path2D());
+        return group.paths.at(-1);
+      };
       const paint = (point, x) => {
         if (!point || !finite(valueOf(point))) return;
         if (series.kind === HistogramSeries) {
           const y = series.priceToCoordinate(point.value), base = series.priceToCoordinate(options.base ?? 0);
-          ctx.fillStyle = point.color || options.color; ctx.fillRect(Math.round(x - body / 2), Math.min(y, base), body, Math.max(1, Math.abs(y - base))); return;
+          if (dense) {
+            ctx.fillStyle = point.color || options.color;
+            ctx.fillRect(x, Math.min(y, base), pixelWidth, Math.max(pixelWidth, Math.abs(y - base)));
+          } else pathFor(bodies, point.color || options.color).rect(Math.round(x - body / 2), Math.min(y, base), body, Math.max(1, Math.abs(y - base)));
+          return;
         }
         const up = point.close >= point.open;
         const color = up ? (point.color || options.upColor) : (point.color || options.downColor);
         const open = series.priceToCoordinate(point.open), close = series.priceToCoordinate(point.close);
         const high = series.priceToCoordinate(point.high), low = series.priceToCoordinate(point.low);
-        ctx.lineWidth = 1; ctx.setLineDash([]);
-        ctx.strokeStyle = up ? (point.wickColor || options.wickUpColor || color) : (point.wickColor || options.wickDownColor || color);
-        if (options.wickVisible !== false || series.kind === BarSeries) { ctx.beginPath(); ctx.moveTo(x, high); ctx.lineTo(x, low); ctx.stroke(); }
-        ctx.fillStyle = color; ctx.strokeStyle = color;
+        const wickColor = up ? (point.wickColor || options.wickUpColor || color) : (point.wickColor || options.wickDownColor || color);
+        if (dense) {
+          // A one-pixel column needs no stroked path or border tessellation.
+          const left = Math.round(x * pixelRatio) / pixelRatio;
+          if (options.wickVisible !== false || series.kind === BarSeries) {
+            ctx.fillStyle = wickColor; ctx.fillRect(left, Math.min(high, low), pixelWidth, Math.max(pixelWidth, Math.abs(low - high)));
+          }
+          if (color !== 'transparent') {
+            ctx.fillStyle = color; ctx.fillRect(left, Math.min(open, close), pixelWidth, Math.max(pixelWidth, Math.abs(open - close)));
+          }
+          return;
+        }
+        if (options.wickVisible !== false || series.kind === BarSeries) {
+          const path = pathFor(wicks, wickColor); path.moveTo(x, high); path.lineTo(x, low);
+        }
         if (series.kind === BarSeries) {
-          ctx.beginPath(); ctx.moveTo(x - body / 2, open); ctx.lineTo(x, open); ctx.moveTo(x, close); ctx.lineTo(x + body / 2, close); ctx.stroke();
+          const path = pathFor(bodies, color);
+          path.moveTo(x - body / 2, open); path.lineTo(x, open); path.moveTo(x, close); path.lineTo(x + body / 2, close);
         } else {
           const y = Math.min(open, close), h = Math.max(1, Math.abs(open - close));
-          if (color !== 'transparent') ctx.fillRect(Math.round(x - body / 2), y, Math.max(1, body), h);
-          if (options.borderVisible !== false) {
-            ctx.strokeStyle = point.borderColor || (up ? options.borderUpColor : options.borderDownColor) || color;
-            ctx.strokeRect(Math.round(x - body / 2) + 0.5, y + 0.5, Math.max(0, body - 1), Math.max(0, h - 1));
+          if (color !== 'transparent') pathFor(bodies, color).rect(Math.round(x - body / 2), y, Math.max(1, body), h);
+          if (options.borderVisible !== false && body > 1) {
+            const border = point.borderColor || (up ? options.borderUpColor : options.borderDownColor) || color;
+            pathFor(borders, border).rect(Math.round(x - body / 2) + 0.5, y + 0.5, Math.max(0, body - 1), Math.max(0, h - 1));
           }
         }
       };
+      const paintBucket = () => {
+        if (!bucket) return;
+        if (series.kind !== HistogramSeries) { paint(bucket.point, bucket.x); return; }
+        const [first, last] = bucket.max.value <= (options.base ?? 0) ? [bucket.max, bucket.min] : [bucket.min, bucket.max];
+        paint(first, bucket.x);
+        if (last !== first) paint(last, bucket.x);
+      };
       for (let i = from; i < to; i++) {
         const point = series.points[i], x = this.time.timeToCoordinate(point.time);
-        if (spacing < 1 && series.kind !== HistogramSeries && finite(point.close)) {
-          const pixel = Math.round(x);
+        if (dense && series.kind === HistogramSeries && finite(point.value)) {
+          const pixel = Math.round(x * pixelRatio) / pixelRatio;
+          if (bucket?.x === pixel) {
+            if (point.value < bucket.min.value) bucket.min = point;
+            if (point.value > bucket.max.value) bucket.max = point;
+          } else { paintBucket(); bucket = { x: pixel, min: point, max: point }; }
+        } else if (dense && finite(point.close)) {
+          const pixel = Math.round(x * pixelRatio) / pixelRatio;
           if (bucket?.x === pixel) { bucket.point.high = Math.max(bucket.point.high, point.high); bucket.point.low = Math.min(bucket.point.low, point.low); bucket.point.close = point.close; }
-          else { if (bucket) paint(bucket.point, bucket.x); bucket = { x: pixel, point: { ...point } }; }
+          else { paintBucket(); bucket = { x: pixel, point: { ...point } }; }
         } else paint(point, x);
       }
-      if (bucket) paint(bucket.point, bucket.x);
+      paintBucket();
+      ctx.lineWidth = 1; ctx.setLineDash([]);
+      for (const [color, group] of wicks) { ctx.strokeStyle = color; for (const path of group.paths) ctx.stroke(path); }
+      for (const [color, group] of bodies) {
+        if (series.kind === BarSeries) { ctx.strokeStyle = color; for (const path of group.paths) ctx.stroke(path); }
+        else { ctx.fillStyle = color; for (const path of group.paths) ctx.fill(path); }
+      }
+      for (const [color, group] of borders) { ctx.strokeStyle = color; for (const path of group.paths) ctx.stroke(path); }
     } else {
       const runs = []; let run = [];
       for (let i = from; i < to; i++) {
@@ -535,7 +592,7 @@ class Chart {
   label(ctx, y, text, background, side = 'right', textColor = '#fff') {
     const width = side === 'left' ? this.leftWidth() : this.rightWidth(); if (!width || !finite(y)) return;
     const x = side === 'left' ? 0 : this.width - width;
-    y = clamp(y, 9, ctx.canvas.height / (window.devicePixelRatio || 1) - 9);
+    y = clamp(y, 9, ctx.canvas.height / this.pixelRatio() - 9);
     ctx.fillStyle = background || '#343944'; ctx.fillRect(x, y - 9, width, 18);
     ctx.fillStyle = textColor; ctx.textAlign = side === 'left' ? 'right' : 'left';
     ctx.fillText(String(text), side === 'left' ? width - 6 : x + 6, y, width - 10);
@@ -648,6 +705,7 @@ class Chart {
   clearCrosshairPosition() { this.crosshair = null; for (const fn of this.crosshairListeners) fn({ seriesData: new Map() }); this.invalidate('overlay'); }
   bindGestures() {
     const signal = this.events.signal;
+    window.visualViewport?.addEventListener('resize', () => { this.rect = null; this.invalidate(); }, { signal });
     this.root.addEventListener('pointerdown', (event) => {
       if (event.defaultPrevented || event.button > 0) return;
       this.motion = null; this.rect = this.root.getBoundingClientRect();
@@ -753,7 +811,7 @@ class Chart {
   takeScreenshot(includeCrosshair = false) {
     if (this.frame != null) { cancelAnimationFrame(this.frame); this.frame = null; }
     this.fullDirty = true; this.render(performance.now());
-    const dpr = window.devicePixelRatio || 1, canvas = document.createElement('canvas');
+    const dpr = this.pixelRatio(), canvas = document.createElement('canvas');
     canvas.width = Math.round(this.width * dpr); canvas.height = Math.round(this.height * dpr);
     const ctx = canvas.getContext('2d');
     for (const pane of this.paneList) { ctx.drawImage(pane.base, 0, pane.top * dpr); if (includeCrosshair) ctx.drawImage(pane.overlay, 0, pane.top * dpr); }

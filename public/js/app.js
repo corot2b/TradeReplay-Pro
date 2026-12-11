@@ -407,8 +407,13 @@ function createView(state) {
     onEditAlertLine: (x, id) => { setActive(x); openAlertLineDialog(id); },
   });
   v.setAlerts(alerts.items);
+  v.chart.setVisible(!dashboard || dashboard.el.hidden);
   return v;
 }
+
+document.addEventListener('tradereplay:dashboard-visibility', (event) => {
+  for (const view of views) view.chart.setVisible(!event.detail.visible);
+});
 
 function newChartState() {
   const base = activeView?.state || ws.charts[0] || normalizeChartState();
