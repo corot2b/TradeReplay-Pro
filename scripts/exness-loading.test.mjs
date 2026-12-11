@@ -34,13 +34,24 @@ test('fresh dated Exness session loads its UTC window directly and reuses it for
   assert.equal(url.pathname, '/api/exness/older');
   assert.equal(url.searchParams.get('from'), String(from));
   assert.equal(url.searchParams.get('forward'), '1');
+  assert.equal(url.searchParams.get('count'), '64', 'dated sessions should request a bounded candle page');
   assert.equal(initial.bars[0].time, bars[0].time + 19800);
   assert.equal(initial.meta.tzOffset, 19800);
   assert.equal(initial.windowMore, true);
+  assert.equal(feed.initialContext, 0, 'Exness should show the requested date without first fetching 500 context candles');
   await feed.loadWindow(from + 19800);
   assert.equal(calls.length, 1, 'replay initialization should reuse the same window');
   await feed.loadWindow(from + 19800 + 60);
   assert.equal(calls.length, 2, 'advancing replay must load a new window');
+  assert.equal(new URL(calls[1]).searchParams.get('count'), '64');
+});
+
+test('older Exness requests use a bounded page size', async () => {
+  const { feed, calls } = setup();
+  await feed.loadOlder(1704067200 + 19800);
+  const request = new URL(calls[0]);
+  assert.equal(request.pathname, '/api/exness/older');
+  assert.equal(request.searchParams.get('count'), '64');
 });
 
 test('live Exness chart uses chart endpoint without automatic monthly prefetch', async () => {
@@ -76,9 +87,10 @@ const loadMethod = chartSource.slice(loadStart, chartSource.indexOf('\n  /**', l
 const utcStart = chartSource.indexOf('export function utcSeconds(');
 const utcFunction = chartSource.slice(utcStart, chartSource.indexOf('\n}', utcStart) + 2).replace('export ', '');
 
-async function initialRequest(session, replay = null) {
+async function initialRequest(session, replay = null, initialContext = 500) {
   let view, options;
   const feed = {
+    initialContext,
     close() {},
     async loadInitial(opts) {
       options = opts;
@@ -112,4 +124,9 @@ test('resuming a long session requests context at its cursor rather than its ori
   const session = { startDate: '2024-01-02', endDate: '2024-12-31', cursor: { clock } };
   assert.equal((await initialRequest(session)).from, clock - 500 * 900);
   assert.equal((await initialRequest(session, { clock: clock + 3600 })).from, clock + 3600 - 500 * 900);
+});
+
+test('Exness replay first page skips the default 500-candle context detour', async () => {
+  const start = Date.parse('2024-01-02T00:00:00Z') / 1000;
+  assert.equal((await initialRequest({ startDate: '2024-01-02' }, null, 0)).from, start);
 });

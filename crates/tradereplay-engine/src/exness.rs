@@ -1,16 +1,17 @@
 use crate::history::HistoryService;
-use crate::history_store::{month_bounds, month_of, months_between, prev_month, SeriesKey};
+use crate::history_store::{month_bounds, month_of, prev_month, SeriesKey};
 use crate::instruments::{all_exness_instruments, exness_symbol_meta, to_exness_symbol};
-use crate::timeframes::{aggregate_utc, base_plan, parse_tf, make_tf, Timeframe, TfUnit};
-use crate::types::{now_ms, now_sec, round_dec, ApiError, Bar, DAY_SEC};
+use crate::timeframes::{aggregate_utc, base_plan, parse_tf, Timeframe};
+use crate::types::{now_sec, round_dec, ApiError, Bar, DAY_SEC};
 use chrono::{Datelike, TimeZone, Utc};
 use flate2::{Decompress, FlushDecompress, Status};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, Notify, RwLock, Semaphore};
 
 const EXNESS_BASE: &str = "https://ticks.ex2archive.com/ticks";
 const EXNESS_UA: &str = "TradeReplayPro/0.1 (market history reader)";
@@ -81,17 +82,29 @@ impl TickBarBuilder {
         if line.is_empty() || line.as_bytes().get(1) == Some(&b'E') {
             return; // header "Exness","Symbol","Timestamp","Bid","Ask"
         }
-        let Some(c1) = line.find(',') else { return; };
-        let Some(c2) = line[c1 + 1..].find(',').map(|x| c1 + 1 + x) else { return; };
-        let Some(ts_q) = line[c2 + 1..].find('"').map(|x| c2 + 1 + x) else { return; };
+        let Some(c1) = line.find(',') else {
+            return;
+        };
+        let Some(c2) = line[c1 + 1..].find(',').map(|x| c1 + 1 + x) else {
+            return;
+        };
+        let Some(ts_q) = line[c2 + 1..].find('"').map(|x| c2 + 1 + x) else {
+            return;
+        };
         let ts_start = ts_q + 1;
-        let Some(ts_end) = line[ts_start..].find('"').map(|x| ts_start + x) else { return; };
+        let Some(ts_end) = line[ts_start..].find('"').map(|x| ts_start + x) else {
+            return;
+        };
         if ts_end < ts_start + 16 || ts_end + 2 > line.len() {
             return;
         }
         let rest = &line[ts_end + 2..];
-        let Some(comma) = rest.find(',') else { return; };
-        let Ok(bid) = rest[..comma].trim().parse::<f64>() else { return; };
+        let Some(comma) = rest.find(',') else {
+            return;
+        };
+        let Ok(bid) = rest[..comma].trim().parse::<f64>() else {
+            return;
+        };
         if !(bid >= 0.0) {
             return;
         }
@@ -109,7 +122,9 @@ impl TickBarBuilder {
             self.c = mid;
             self.v += 1.0;
         } else {
-            let Some(min_ts) = parse_min_timestamp(min_str) else { return; };
+            let Some(min_ts) = parse_min_timestamp(min_str) else {
+                return;
+            };
             if self.has_cur {
                 self.bars.push(Bar {
                     time: self.cur_min,
@@ -168,7 +183,30 @@ fn parse_min_timestamp(s: &str) -> Option<i64> {
 }
 
 /// Streams a single-entry ZIP from `url` and aggregates tick midpoints into 1m bars on the fly.
-pub async fn stream_exness_zip_1m(http: &reqwest::Client, url: &str, precision: i32) -> Result<Vec<Bar>, ApiError> {
+pub async fn stream_exness_zip_1m(
+    http: &reqwest::Client,
+    url: &str,
+    precision: i32,
+) -> Result<Vec<Bar>, ApiError> {
+    let mut bars = Vec::new();
+    stream_exness_zip_pages(http, url, precision, |page, _| {
+        bars.extend(page);
+        std::future::ready(Ok(()))
+    })
+    .await?;
+    Ok(bars)
+}
+
+async fn stream_exness_zip_pages<F, Fut>(
+    http: &reqwest::Client,
+    url: &str,
+    precision: i32,
+    mut publish: F,
+) -> Result<(), ApiError>
+where
+    F: FnMut(Vec<Bar>, bool) -> Fut,
+    Fut: std::future::Future<Output = Result<(), ApiError>>,
+{
     let res = http
         .get(url)
         .header("User-Agent", EXNESS_UA)
@@ -177,10 +215,13 @@ pub async fn stream_exness_zip_1m(http: &reqwest::Client, url: &str, precision: 
         .await
         .map_err(|e| ApiError::bad_gateway(format!("Exness fetch failed: {e}")))?;
     if res.status().as_u16() == 404 {
-        return Ok(Vec::new());
+        return publish(Vec::new(), true).await;
     }
     if !res.status().is_success() {
-        return Err(ApiError::bad_gateway(format!("Exness HTTP {}", res.status())));
+        return Err(ApiError::bad_gateway(format!(
+            "Exness HTTP {}",
+            res.status()
+        )));
     }
     let mut stream = res.bytes_stream();
     let mut header_buf: Vec<u8> = Vec::new();
@@ -190,7 +231,12 @@ pub async fn stream_exness_zip_1m(http: &reqwest::Client, url: &str, precision: 
     let mut out_buf = vec![0u8; 64 * 1024];
     let mut builder = TickBarBuilder::new(precision);
 
-    let feed_payload = |method: u16, input: &[u8], decomp: &mut Decompress, out_buf: &mut [u8], builder: &mut TickBarBuilder| -> Result<(), ApiError> {
+    let feed_payload = |method: u16,
+                        input: &[u8],
+                        decomp: &mut Decompress,
+                        out_buf: &mut [u8],
+                        builder: &mut TickBarBuilder|
+     -> Result<(), ApiError> {
         if method == 0 {
             builder.consume_bytes(input);
             return Ok(());
@@ -219,7 +265,8 @@ pub async fn stream_exness_zip_1m(http: &reqwest::Client, url: &str, precision: 
     };
 
     while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|e| ApiError::bad_gateway(format!("Exness stream error: {e}")))?;
+        let chunk =
+            chunk_res.map_err(|e| ApiError::bad_gateway(format!("Exness stream error: {e}")))?;
         if !header_parsed {
             header_buf.extend_from_slice(&chunk);
             if header_buf.len() >= 30 {
@@ -245,6 +292,9 @@ pub async fn stream_exness_zip_1m(http: &reqwest::Client, url: &str, precision: 
         } else if !chunk.is_empty() {
             feed_payload(comp_method, &chunk, &mut decomp, &mut out_buf, &mut builder)?;
         }
+        if !builder.bars.is_empty() {
+            publish(std::mem::take(&mut builder.bars), false).await?;
+        }
     }
     if header_parsed && comp_method == 8 {
         loop {
@@ -262,10 +312,14 @@ pub async fn stream_exness_zip_1m(http: &reqwest::Client, url: &str, precision: 
             }
         }
     }
-    Ok(builder.finish())
+    publish(builder.finish(), true).await
 }
 
-async fn list_exness_dir(http: &reqwest::Client, base: &str, subpath: &str) -> Result<Vec<Value>, ApiError> {
+async fn list_exness_dir(
+    http: &reqwest::Client,
+    base: &str,
+    subpath: &str,
+) -> Result<Vec<Value>, ApiError> {
     let res = http
         .get(format!("{base}/{subpath}"))
         .header("User-Agent", EXNESS_UA)
@@ -277,17 +331,37 @@ async fn list_exness_dir(http: &reqwest::Client, base: &str, subpath: &str) -> R
         return Ok(Vec::new());
     }
     if !res.status().is_success() {
-        return Err(ApiError::bad_gateway(format!("Exness listing HTTP {}", res.status())));
+        return Err(ApiError::bad_gateway(format!(
+            "Exness listing HTTP {}",
+            res.status()
+        )));
     }
     let val: Value = res.json().await.unwrap_or_else(|_| json!([]));
     Ok(val.as_array().cloned().unwrap_or_default())
+}
+
+#[derive(Default)]
+struct ArchiveProgress {
+    bars: Vec<Bar>,
+    complete: bool,
+    error: Option<String>,
+}
+
+struct ArchiveReader {
+    progress: RwLock<ArchiveProgress>,
+    changed: Notify,
+    demand: Notify,
+    until: AtomicI64,
+    expired: AtomicBool,
+    day: Option<i64>,
 }
 
 pub struct ExnessService {
     http: reqwest::Client,
     base: String,
     first_bar_cache: RwLock<HashMap<String, i64>>,
-    initial_top_up: RwLock<HashMap<String, i64>>,
+    readers: Arc<Mutex<HashMap<String, Arc<ArchiveReader>>>>,
+    downloads: Arc<Semaphore>,
 }
 
 impl ExnessService {
@@ -296,8 +370,312 @@ impl ExnessService {
             http,
             base: EXNESS_BASE.to_string(),
             first_bar_cache: RwLock::new(HashMap::new()),
-            initial_top_up: RwLock::new(HashMap::new()),
+            readers: Arc::new(Mutex::new(HashMap::new())),
+            downloads: Arc::new(Semaphore::new(2)),
         }
+    }
+
+    // Keep the ZIP decoder alive between candle pages; later pages never restart its prefix.
+    async fn reader(
+        &self,
+        history: &Arc<HistoryService>,
+        sym: &str,
+        day: Option<i64>,
+        ym: &str,
+        until: i64,
+    ) -> Arc<ArchiveReader> {
+        let (y, m) = ym.split_once('-').unwrap();
+        let url = if let Some(day) = day {
+            let dd = Utc.timestamp_opt(day, 0).unwrap().format("%d").to_string();
+            format!(
+                "{}/{}/{y}/{m}/{dd}/Exness_{}_{y}_{m}_{dd}.zip",
+                self.base,
+                urlencoding::encode(sym),
+                urlencoding::encode(sym)
+            )
+        } else {
+            format!(
+                "{}/{}/{y}/{m}/Exness_{}_{y}_{m}.zip",
+                self.base,
+                urlencoding::encode(sym),
+                urlencoding::encode(sym)
+            )
+        };
+        let mut readers = self.readers.lock().await;
+        if let Some(reader) = readers
+            .get(&url)
+            .filter(|r| !r.expired.load(Ordering::Relaxed))
+        {
+            reader.until.fetch_max(until, Ordering::Relaxed);
+            reader.demand.notify_one();
+            return reader.clone();
+        }
+        readers.retain(|_, r| !r.expired.load(Ordering::Relaxed));
+        let reader = Arc::new(ArchiveReader {
+            progress: RwLock::new(ArchiveProgress::default()),
+            changed: Notify::new(),
+            demand: Notify::new(),
+            until: AtomicI64::new(until),
+            expired: AtomicBool::new(false),
+            day,
+        });
+        readers.insert(url.clone(), reader.clone());
+        let (reader_task, history, http, slots, ym, sym, readers) = (
+            reader.clone(),
+            history.clone(),
+            self.http.clone(),
+            self.downloads.clone(),
+            ym.to_string(),
+            sym.to_string(),
+            self.readers.clone(),
+        );
+        let key = SeriesKey {
+            provider: "exness".into(),
+            symbol: sym.to_string(),
+            interval: "1m".into(),
+        };
+        let mut existing = history.store.read_month(&key, &ym).await;
+        if let Some(day) = day {
+            existing.retain(|b| b.time >= day && b.time < day + DAY_SEC);
+        }
+        reader.progress.write().await.bars = existing;
+        let reader_url = url.clone();
+        tokio::spawn(async move {
+            let key = SeriesKey {
+                provider: "exness".into(),
+                symbol: sym.clone(),
+                interval: "1m".into(),
+            };
+            let result = async {
+                let permit = Arc::new(Mutex::new(Some(
+                    slots
+                        .clone()
+                        .acquire_owned()
+                        .await
+                        .map_err(|_| ApiError::bad_gateway("Exness download closed"))?,
+                )));
+                let current_day = reader_task.day;
+                stream_exness_zip_pages(
+                    &http,
+                    &url,
+                    exness_symbol_meta(&sym).precision,
+                    |bars, complete| {
+                        let (reader, history, key, ym, permit, slots, current_day) = (
+                            reader_task.clone(),
+                            history.clone(),
+                            key.clone(),
+                            ym.clone(),
+                            permit.clone(),
+                            slots.clone(),
+                            current_day,
+                        );
+                        async move {
+                            let last = bars.last().map(|b| b.time);
+                            {
+                                let mut progress = reader.progress.write().await;
+                                for bar in bars {
+                                    match progress.bars.binary_search_by_key(&bar.time, |b| b.time)
+                                    {
+                                        Ok(i) => progress.bars[i] = bar,
+                                        Err(i) => progress.bars.insert(i, bar),
+                                    }
+                                }
+                                progress.complete = false;
+                            }
+                            // Wake page readers before pausing; they may already have enough bars.
+                            reader.changed.notify_waiters();
+                            if complete
+                                || last.is_some_and(|t| t >= reader.until.load(Ordering::Relaxed))
+                            {
+                                let snapshot = reader.progress.read().await.bars.clone();
+                                history
+                                    .store
+                                    .write_month(
+                                        &key,
+                                        &ym,
+                                        &snapshot,
+                                        complete && current_day.is_none(),
+                                    )
+                                    .await;
+                                if complete {
+                                    reader.progress.write().await.complete = true;
+                                    reader.changed.notify_waiters();
+                                    return Ok(());
+                                }
+                                // Pause network consumption once the requested page is available.
+                                permit.lock().await.take();
+                                loop {
+                                    let notified = reader.demand.notified();
+                                    if last.is_none_or(|t| t < reader.until.load(Ordering::Relaxed))
+                                    {
+                                        break;
+                                    }
+                                    if tokio::time::timeout(Duration::from_secs(30), notified)
+                                        .await
+                                        .is_err()
+                                    {
+                                        return Err(ApiError::bad_gateway("Exness reader idle"));
+                                    }
+                                }
+                                *permit.lock().await =
+                                    Some(slots.acquire_owned().await.map_err(|_| {
+                                        ApiError::bad_gateway("Exness download closed")
+                                    })?);
+                            }
+                            reader.changed.notify_waiters();
+                            tokio::task::yield_now().await;
+                            Ok(())
+                        }
+                    },
+                )
+                .await
+            }
+            .await;
+            if let Err(error) = result {
+                // Completed minutes remain usable even if a later network chunk fails.
+                let snapshot = reader_task.progress.read().await.bars.clone();
+                if !snapshot.is_empty() {
+                    history.store.write_month(&key, &ym, &snapshot, false).await;
+                }
+                reader_task.progress.write().await.error = Some(error.message);
+                reader_task.expired.store(true, Ordering::Relaxed);
+            } else {
+                // Retain a completed day briefly for polling, then release its memory.
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                reader_task.expired.store(true, Ordering::Relaxed);
+            }
+            reader_task.changed.notify_waiters();
+            let mut readers = readers.lock().await;
+            if readers
+                .get(&reader_url)
+                .is_some_and(|r| Arc::ptr_eq(r, &reader_task))
+            {
+                readers.remove(&reader_url);
+            }
+        });
+        reader
+    }
+
+    async fn page(
+        &self,
+        history: &Arc<HistoryService>,
+        sym: &str,
+        tf: &Timeframe,
+        from: i64,
+        before: Option<i64>,
+        count: usize,
+    ) -> Result<Value, ApiError> {
+        let count = count.clamp(1, 256);
+        let key = SeriesKey {
+            provider: "exness".into(),
+            symbol: sym.into(),
+            interval: "1m".into(),
+        };
+        let now = now_sec();
+        let mut cursor = from.max(1_420_070_400); // Exness archives start in 2015.
+                                                  // A page visits at most one archive containing bars, skipping bounded market closures.
+        for _ in 0..8 {
+            if cursor > now || before.is_some_and(|b| cursor >= b) {
+                return Ok(json!({"bars": [], "more": false, "done": true}));
+            }
+            let ym = month_of(cursor);
+            let idx = history.store.index(&key).await;
+            let cached = idx.months.get(&ym).is_some_and(|m| m.complete);
+            let day = cursor.div_euclid(DAY_SEC) * DAY_SEC;
+            let archive_day = if ym == month_of(now) { Some(day) } else { None };
+            let end = archive_day
+                .map(|d| d + DAY_SEC)
+                .unwrap_or_else(|| month_bounds(&ym).1);
+            if !cached && !history.get_settings().await.auto {
+                return Ok(json!({"bars": [], "more": true, "done": false,
+                    "ask": {"from": month_bounds(&ym).0, "to": month_bounds(&ym).1, "bytes": 50_000_000, "months": 1}}));
+            }
+            let limit = before.unwrap_or(end).min(end);
+            let mut until = if before.is_some() {
+                limit
+            } else {
+                (cursor + tf.sec.max(60) * (count as i64 + 1)).min(end)
+            };
+            let reader = if cached {
+                None
+            } else {
+                Some(self.reader(history, sym, archive_day, &ym, until).await)
+            };
+            loop {
+                // Register before reading so a published page cannot be missed.
+                let mut notified = reader.as_ref().map(|r| Box::pin(r.changed.notified()));
+                if let Some(n) = &mut notified {
+                    n.as_mut().enable();
+                }
+                let (raw, complete, error) = if let Some(reader) = &reader {
+                    let progress = reader.progress.read().await;
+                    let start = progress.bars.partition_point(|b| b.time < cursor);
+                    let end = reader
+                        .day
+                        .map(|d| progress.bars.partition_point(|b| b.time < d + DAY_SEC))
+                        .unwrap_or(progress.bars.len());
+                    (
+                        progress.bars[start..end].to_vec(),
+                        progress.complete,
+                        progress.error.clone(),
+                    )
+                } else {
+                    (history.store.read_month(&key, &ym).await, true, None)
+                };
+                let watermark = raw.last().map(|b| b.time).unwrap_or(0);
+                let mut bars = aggregate_utc(&raw, tf);
+                // Do not expose a partially ingested aggregate as a completed replay candle.
+                if !complete {
+                    bars.retain(|b| b.time + tf.sec <= watermark + 60);
+                }
+                let page_ready = complete || error.is_some() || watermark >= until;
+                bars.retain(|b| b.time >= from && b.time < limit);
+                if !page_ready {
+                    bars.retain(|b| b.time + tf.sec <= watermark);
+                }
+                if before.is_some() && bars.len() > count {
+                    bars = bars[bars.len() - count..].to_vec();
+                } else {
+                    bars.truncate(count);
+                }
+                // A partial page is only worth returning once it is full; otherwise keep
+                // reading this archive until the batch (or its end) arrives.
+                let short = !complete
+                    && error.is_none()
+                    && bars.len() < count
+                    && reader.is_some()
+                    && watermark < end;
+                if !bars.is_empty() && page_ready && !short {
+                    if !complete {
+                        history.store.write_month(&key, &ym, &raw, false).await;
+                    }
+                    return Ok(
+                        json!({"bars": bars, "more": true, "done": false, "loading": !complete}),
+                    );
+                }
+                if let Some(error) = error {
+                    return Err(ApiError::bad_gateway(error));
+                }
+                if complete {
+                    break;
+                }
+                if page_ready {
+                    if let Some(reader) = &reader {
+                        // Sparse markets may need far more ticks than one page of minutes.
+                        let need = count.saturating_sub(bars.len()).max(1) as i64;
+                        until = watermark + tf.sec.max(60) * (need + 2);
+                        reader.until.fetch_max(until, Ordering::Relaxed);
+                        reader.demand.notify_one();
+                    }
+                }
+                if let Some(notified) = notified {
+                    tokio::time::timeout(Duration::from_secs(40), notified).await
+                        .map_err(|_| ApiError::bad_gateway("Exness is slow to respond. Retry to continue the current candle download."))?;
+                }
+            }
+            cursor = end;
+        }
+        Ok(json!({"bars": [], "more": false, "done": true}))
     }
 
     pub async fn first_bar(&self, symbol: &str) -> Result<Option<i64>, ApiError> {
@@ -308,10 +686,19 @@ impl ExnessService {
         if let Some(&t) = self.first_bar_cache.read().await.get(&sym) {
             return Ok(Some(t));
         }
-        let dirs = list_exness_dir(&self.http, &self.base, &format!("{}/", urlencoding::encode(&sym))).await?;
+        let dirs = list_exness_dir(
+            &self.http,
+            &self.base,
+            &format!("{}/", urlencoding::encode(&sym)),
+        )
+        .await?;
         let mut years: Vec<i32> = dirs
             .iter()
-            .filter_map(|d| d.get("name").and_then(|v| v.as_str()).and_then(|s| s.parse::<i32>().ok()))
+            .filter_map(|d| {
+                d.get("name")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.parse::<i32>().ok())
+            })
             .filter(|&y| (2005..=2100).contains(&y))
             .collect();
         years.sort();
@@ -325,7 +712,12 @@ impl ExnessService {
         Ok(first)
     }
 
-    pub async fn fetch_month(&self, symbol: &str, ym: &str, since: Option<i64>) -> Result<(Vec<Bar>, bool, usize), ApiError> {
+    pub async fn fetch_month(
+        &self,
+        symbol: &str,
+        ym: &str,
+        since: Option<i64>,
+    ) -> Result<(Vec<Bar>, bool, usize), ApiError> {
         let sym = to_exness_symbol(symbol);
         let meta = exness_symbol_meta(&sym);
         let mut parts = ym.split('-');
@@ -350,7 +742,12 @@ impl ExnessService {
             return Ok((bars, true, bytes));
         }
 
-        let entries = list_exness_dir(&self.http, &self.base, &format!("{}/{y}/{m}/", urlencoding::encode(&sym))).await?;
+        let entries = list_exness_dir(
+            &self.http,
+            &self.base,
+            &format!("{}/{y}/{m}/", urlencoding::encode(&sym)),
+        )
+        .await?;
         let since_day = since
             .and_then(|s| Utc.timestamp_opt(s, 0).single())
             .map(|d| d.day())
@@ -383,152 +780,96 @@ impl ExnessService {
         Ok((bars, end <= now - 60, bytes))
     }
 
-    async fn ensure_recent_days(&self, history: &Arc<HistoryService>, sym: &str, tf: &Timeframe, interval_id: &str) -> Vec<Bar> {
-        if !tf.daily {
-            return self.recent_intraday(history, sym, interval_id).await.unwrap_or_default();
-        }
-        let key = SeriesKey {
-            provider: "exness".to_string(),
-            symbol: sym.to_string(),
-            interval: interval_id.to_string(),
-        };
-        let now = now_sec();
-        let ym_now = month_of(now);
-        let idx = history.store.index(&key).await;
-        let cache_k = format!("{sym}|{interval_id}");
-        let last_fetched = self.initial_top_up.read().await.get(&cache_k).copied().unwrap_or(0);
-        let need_top_up = idx.months.get(&ym_now).is_none_or(|m| m.n == 0) || (now_ms() - last_fetched > 60_000);
-        if need_top_up {
-            self.initial_top_up.write().await.insert(cache_k, now_ms());
-            let _ = history.ensure_month(&key, &ym_now).await;
-        }
-        let lookback_sec = if tf.daily {
-            180 * DAY_SEC
-        } else {
-            (tf.sec * 400).clamp(7 * DAY_SEC, 45 * DAY_SEC)
-        };
-        let mut raw = history.store.range(&key, now - lookback_sec, now + DAY_SEC).await;
-        if raw.len() >= if tf.daily { 14 } else { 20 } {
-            return raw;
-        }
-        let ym_prev = prev_month(&ym_now);
-        if !idx.months.get(&ym_prev).is_some_and(|m| m.complete) {
-            let _ = history.ensure_month(&key, &ym_prev).await;
-        }
-        raw = history.store.range(&key, now - lookback_sec, now + DAY_SEC).await;
-        if raw.len() < 14 && interval_id == "1h" {
-            let start_ym = month_of(now - 365 * DAY_SEC);
-            let mut months = months_between(&start_ym, &ym_now);
-            months.reverse();
-            for m in months.into_iter().take(3) {
-                if !idx.months.get(&m).is_some_and(|x| x.complete) {
-                    let _ = history.ensure_month(&key, &m).await;
-                }
-            }
-            return history.store.range(&key, now - 120 * DAY_SEC, now + DAY_SEC).await;
-        }
-        raw
-    }
-
     pub fn instruments(&self) -> Value {
         serde_json::to_value(all_exness_instruments()).unwrap_or_else(|_| json!([]))
     }
 
-    async fn recent_intraday(&self, history: &Arc<HistoryService>, sym: &str, interval_id: &str) -> Result<Vec<Bar>, ApiError> {
-        let key = SeriesKey { provider: "exness".into(), symbol: sym.into(), interval: "1m".into() };
-        let now = now_sec();
-        let cache_k = format!("{sym}|recent");
-        let cached = history.store.range(&key, now - 45 * DAY_SEC, now + DAY_SEC).await;
-        let last_fetched = self.initial_top_up.read().await.get(&cache_k).copied().unwrap_or(0);
-        let mut raw = cached;
-        if raw.is_empty() || now_ms() - last_fetched > 60_000 {
-            let mut found = false;
-            // Weekends and the first day of a month may only have data in the previous month.
-            for ym in [month_of(now), prev_month(&month_of(now))] {
-                let (y, m) = ym.split_once('-').unwrap();
-                let entries = list_exness_dir(&self.http, &self.base, &format!("{}/{y}/{m}/", urlencoding::encode(sym))).await?;
-                let mut days: Vec<&str> = entries.iter()
-                    .filter(|e| e.get("type").and_then(Value::as_str) == Some("directory"))
-                    .filter_map(|e| e.get("name").and_then(Value::as_str))
-                    .filter(|d| d.len() == 2 && d.bytes().all(|b| b.is_ascii_digit()))
-                    .collect();
-                // Exness replaces old daily folders with a single monthly ZIP.
-                if ym != month_of(now) && days.is_empty() && entries.iter().any(|e| e.get("name").and_then(Value::as_str).is_some_and(|n| n.ends_with(".zip"))) {
-                    if raw.is_empty() {
-                        history.ensure_month(&key, &ym).await?;
-                        raw = history.store.read_month(&key, &ym).await;
-                    }
-                    found = !raw.is_empty();
-                    if found { break; }
-                }
-                days.sort_unstable();
-                for dd in days.into_iter().rev().take(7) {
-                    let day = Utc.with_ymd_and_hms(y.parse().unwrap(), m.parse().unwrap(), dd.parse().unwrap(), 0, 0, 0)
-                        .single().map(|d| d.timestamp());
-                    let Some(day) = day.filter(|&d| d <= now) else { continue; };
-                    let existing = history.store.range(&key, day, day + DAY_SEC).await;
-                    let complete = history.store.index(&key).await.months.get(&ym).is_some_and(|m| m.complete);
-                    let day_cache_k = format!("{sym}|{day}");
-                    let day_cached = self.initial_top_up.read().await.contains_key(&day_cache_k);
-                    let bars = if day + DAY_SEC <= now && !existing.is_empty() && (complete || day_cached) {
-                        existing
-                    } else {
-                        let url = format!("{}/{}/{y}/{m}/{dd}/Exness_{}_{y}_{m}_{dd}.zip", self.base, urlencoding::encode(sym), urlencoding::encode(sym));
-                        let bars = stream_exness_zip_1m(&self.http, &url, exness_symbol_meta(sym).precision).await?;
-                        history.store.write_month(&key, &ym, &bars, complete).await;
-                        if day + DAY_SEC <= now && !bars.is_empty() {
-                            self.initial_top_up.write().await.insert(day_cache_k, now_ms());
-                        }
-                        bars
-                    };
-                    if !bars.is_empty() {
-                        raw = bars;
-                        found = true;
-                        break;
-                    }
-                }
-                if found { break; }
-            }
-            if found {
-                self.initial_top_up.write().await.insert(cache_k, now_ms());
-            }
-        }
-        if let Some(last) = raw.last() {
-            let day = last.time.div_euclid(DAY_SEC) * DAY_SEC;
-            raw.retain(|b| b.time >= day);
-        }
-        Ok(if interval_id == "1h" { aggregate_utc(&raw, &parse_tf("1h").unwrap()) } else { raw })
-    }
-
-    pub async fn chart(&self, history: &Arc<HistoryService>, symbol: &str, tf_str: &str) -> Result<Value, ApiError> {
-        let tf = parse_tf(tf_str).ok_or_else(|| ApiError::bad_request("symbol and valid tf required"))?;
+    pub async fn chart(
+        &self,
+        history: &Arc<HistoryService>,
+        symbol: &str,
+        tf_str: &str,
+    ) -> Result<Value, ApiError> {
+        let tf = parse_tf(tf_str)
+            .ok_or_else(|| ApiError::bad_request("symbol and valid tf required"))?;
         if symbol.is_empty() {
             return Err(ApiError::bad_request("symbol and valid tf required"));
         }
         let ticker = to_exness_symbol(symbol);
-        let plan = base_plan(&tf, "exness").ok_or_else(|| ApiError::bad_request("Unsupported Exness tf"))?;
-        let raw = if tf.daily {
-            self.ensure_recent_days(history, &ticker, &tf, &plan.base.id).await
-        } else {
-            self.recent_intraday(history, &ticker, &plan.base.id).await?
+        let now = now_sec();
+        let key = SeriesKey {
+            provider: "exness".into(),
+            symbol: ticker.clone(),
+            interval: "1m".into(),
         };
-        let is_agg = plan.agg_sec.is_some() || plan.agg_unit.is_some();
-        let mut bars = if is_agg { aggregate_utc(&raw, &tf) } else { raw };
-        if bars.len() > 1500 {
-            bars = bars[bars.len() - 1500..].to_vec();
-        }
+        // A few weeks of cached candles start the chart instantly, even across a month boundary.
+        let raw = history
+            .store
+            .range(&key, now - 45 * DAY_SEC, now + DAY_SEC)
+            .await;
+        let mut result = if !raw.is_empty() {
+            let mut bars = aggregate_utc(&raw, &tf);
+            if bars.len() > 64 {
+                bars = bars[bars.len() - 64..].to_vec();
+            }
+            json!({"bars": bars, "more": true})
+        } else {
+            let mut starts = Vec::new();
+            for ym in [month_of(now), prev_month(&month_of(now))] {
+                let (y, m) = ym.split_once('-').unwrap();
+                let entries = list_exness_dir(
+                    &self.http,
+                    &self.base,
+                    &format!("{}/{y}/{m}/", urlencoding::encode(&ticker)),
+                )
+                .await?;
+                let mut days: Vec<i64> = entries
+                    .iter()
+                    .filter(|e| e.get("type").and_then(Value::as_str) == Some("directory"))
+                    .filter_map(|e| e.get("name").and_then(Value::as_str)?.parse::<u32>().ok())
+                    .filter_map(|d| {
+                        Utc.with_ymd_and_hms(y.parse().ok()?, m.parse().ok()?, d, 0, 0, 0)
+                            .single()
+                            .map(|t| t.timestamp())
+                    })
+                    .filter(|&d| d <= now)
+                    .collect();
+                days.sort_unstable_by(|a, b| b.cmp(a));
+                starts.extend(days.into_iter().take(7));
+                if entries.iter().any(|e| {
+                    e.get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|n| n.ends_with(".zip"))
+                }) {
+                    starts.push(month_bounds(&ym).0);
+                }
+            }
+            starts.sort_unstable_by(|a, b| b.cmp(a));
+            starts.dedup();
+            let mut result = json!({"bars": [], "more": false, "done": true});
+            for from in starts.into_iter().take(8) {
+                result = self.page(history, &ticker, &tf, from, None, 64).await?;
+                if result["bars"]
+                    .as_array()
+                    .is_some_and(|bars| !bars.is_empty())
+                {
+                    break;
+                }
+            }
+            if result["bars"].as_array().is_none_or(|bars| bars.is_empty()) {
+                result = self.page(history, &ticker, &tf, now, None, 64).await?;
+            }
+            result
+        };
         let meta = exness_symbol_meta(&ticker);
-        Ok(json!({
-            "bars": bars,
-            "more": true,
-            "meta": {
+        result["meta"] = json!({
                 "name": meta.name,
                 "exchange": "Exness",
                 "type": meta.kind,
                 "precision": meta.precision,
                 "tzOffset": 0,
-            }
-        }))
+        });
+        Ok(result)
     }
 
     pub async fn older(
@@ -541,7 +882,8 @@ impl ExnessService {
         before: Option<i64>,
         count: usize,
     ) -> Result<Value, ApiError> {
-        let tf = parse_tf(tf_str).ok_or_else(|| ApiError::bad_request("symbol and valid tf required"))?;
+        let tf = parse_tf(tf_str)
+            .ok_or_else(|| ApiError::bad_request("symbol and valid tf required"))?;
         if symbol.is_empty() {
             return Err(ApiError::bad_request("symbol and valid tf required"));
         }
@@ -551,35 +893,28 @@ impl ExnessService {
         if !forward && before.is_none() {
             return Err(ApiError::bad_request("before required"));
         }
-        let count = count.clamp(1, 50_000);
         let ticker = to_exness_symbol(symbol);
-        let plan = base_plan(&tf, "exness").ok_or_else(|| ApiError::bad_request("Unsupported Exness tf"))?;
-        let key = SeriesKey {
-            provider: "exness".to_string(),
-            symbol: ticker,
-            interval: plan.base.id.clone(),
+        let count = count.clamp(1, 256);
+        let start = if forward {
+            from.unwrap()
+        } else {
+            before
+                .unwrap()
+                .saturating_sub(tf.sec.max(60) * count as i64 * 2)
         };
-        let raw_count = (count * plan.factor.max(1) as usize).min(50_000);
-        let is_agg = plan.agg_sec.is_some() || plan.agg_unit.is_some();
-
-        if forward {
-            let r = history.window(&key, from.unwrap(), raw_count, false).await;
-            let mut bars = if is_agg { aggregate_utc(&r.bars, &tf) } else { r.bars };
-            if is_agg && r.more && bars.len() > 1 {
-                bars.pop();
-            }
-            return Ok(json!({ "bars": bars, "more": r.more, "ask": r.ask }));
-        }
-        let bef = before.unwrap();
-        let r = history.older(&key, bef, raw_count, from, false).await;
-        let mut bars = if is_agg { aggregate_utc(&r.bars, &tf) } else { r.bars };
-        bars.retain(|b| b.time < bef);
-        Ok(json!({ "bars": bars, "done": r.done, "ask": r.ask }))
+        self.page(
+            history,
+            &ticker,
+            &tf,
+            start,
+            if forward { None } else { before },
+            count,
+        )
+        .await
     }
 
     pub async fn quotes(&self, history: &Arc<HistoryService>, symbols: &[String]) -> Value {
         let mut out = Vec::new();
-        let tf_1m = make_tf(1, TfUnit::Minute).unwrap();
         for s in symbols.iter().take(25) {
             let ticker = to_exness_symbol(s);
             if ticker.is_empty() {
@@ -592,13 +927,17 @@ impl ExnessService {
                 interval: "1m".to_string(),
             };
             let now = now_sec();
-            let mut bars = history.store.range(&key_1m, now - 3 * DAY_SEC, now + DAY_SEC).await;
-            if bars.is_empty() {
-                bars = self.ensure_recent_days(history, &ticker, &tf_1m, "1m").await;
-            }
+            // Watchlist quotes must not compete with the chart for tick-archive downloads.
+            let bars = history
+                .store
+                .range(&key_1m, now - 7 * DAY_SEC, now + DAY_SEC)
+                .await;
             if let Some(last) = bars.last() {
                 let day_start = last.time.div_euclid(DAY_SEC) * DAY_SEC;
-                let open_bar = bars.iter().find(|b| b.time >= day_start).unwrap_or(&bars[0]);
+                let open_bar = bars
+                    .iter()
+                    .find(|b| b.time >= day_start)
+                    .unwrap_or(&bars[0]);
                 let change = if open_bar.open != 0.0 {
                     Some(((last.close - open_bar.open) / open_bar.open) * 100.0)
                 } else {
@@ -621,6 +960,7 @@ impl ExnessService {
 mod tests {
     use super::*;
     use axum::{body::Body, http::Uri, response::Response, routing::get, Router};
+    use std::fmt::Write as FmtWrite;
     use std::io::Write;
     use std::sync::Mutex;
 
@@ -636,11 +976,27 @@ mod tests {
         let zip_name = if previous_month {
             format!("Exness_XAUUSD_{:04}_{:02}.zip", dt.year(), dt.month())
         } else {
-            format!("Exness_XAUUSD_{:04}_{:02}_{:02}.zip", dt.year(), dt.month(), dt.day())
+            format!(
+                "Exness_XAUUSD_{:04}_{:02}_{:02}.zip",
+                dt.year(),
+                dt.month(),
+                dt.day()
+            )
         };
-        let zip_path = if previous_month { format!("{month_path}{zip_name}") } else { format!("{month_path}{:02}/{zip_name}", dt.day()) };
-        let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
-        write!(encoder, "\"exness\",\"XAUUSD\",\"{}\",2000,2002\n\"exness\",\"XAUUSD\",\"{}\",2002,2004\n", dt.format("%Y-%m-%d %H:%M:%S"), (dt + chrono::Duration::minutes(1)).format("%Y-%m-%d %H:%M:%S")).unwrap();
+        let zip_path = if previous_month {
+            format!("{month_path}{zip_name}")
+        } else {
+            format!("{month_path}{:02}/{zip_name}", dt.day())
+        };
+        let mut encoder =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        write!(
+            encoder,
+            "\"exness\",\"XAUUSD\",\"{}\",2000,2002\n\"exness\",\"XAUUSD\",\"{}\",2002,2004\n",
+            dt.format("%Y-%m-%d %H:%M:%S"),
+            (dt + chrono::Duration::minutes(1)).format("%Y-%m-%d %H:%M:%S")
+        )
+        .unwrap();
         let mut zip = vec![0; 30];
         zip[..4].copy_from_slice(&0x04034b50u32.to_le_bytes());
         zip[8..10].copy_from_slice(&8u16.to_le_bytes());
@@ -658,21 +1014,28 @@ mod tests {
                 if uri.path() == zip_path {
                     Response::new(Body::from(zip))
                 } else {
-                    let rows = if uri.path() != month_path { json!([]) } else if previous_month {
+                    let rows = if uri.path() != month_path {
+                        json!([])
+                    } else if previous_month {
                         json!([{ "name": zip_name, "type": "file" }])
-                    } else { json!([{ "name": format!("{:02}", dt.day()), "type": "directory" }]) };
+                    } else {
+                        json!([{ "name": format!("{:02}", dt.day()), "type": "directory" }])
+                    };
                     Response::new(Body::from(rows.to_string()))
                 }
             }
         }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
         let http = reqwest::Client::new();
         let mut exness = ExnessService::new(http.clone());
         exness.base = base;
         let exness = Arc::new(exness);
-        let dir = std::env::temp_dir().join(format!("tradereplay-exness-{}", rand::random::<u64>()));
+        let dir =
+            std::env::temp_dir().join(format!("tradereplay-exness-{}", rand::random::<u64>()));
         let history = HistoryService::open(&dir, http, exness.clone());
         let chart = exness.chart(&history, "EXNESS:XAUUSD", "1m").await.unwrap();
         assert_eq!(chart["bars"].as_array().unwrap().len(), 2);
@@ -681,17 +1044,154 @@ mod tests {
         let n = requests.lock().unwrap().len();
         let again = exness.chart(&history, "EXNESS:XAUUSD", "1m").await.unwrap();
         assert_eq!(again["bars"], chart["bars"]);
-        assert_eq!(requests.lock().unwrap().len(), n, "reopening must use cached candles");
+        assert_eq!(
+            requests.lock().unwrap().len(),
+            n,
+            "reopening must use cached candles"
+        );
         if previous_month {
-            let window = exness.older(&history, "EXNESS:XAUUSD", "1m", true, Some(day), None, 2).await.unwrap();
-            assert_eq!(window["bars"], chart["bars"], "a historical session must read candles from the downloaded month");
+            let window = exness
+                .older(&history, "EXNESS:XAUUSD", "1m", true, Some(day), None, 2)
+                .await
+                .unwrap();
+            assert_eq!(
+                window["bars"], chart["bars"],
+                "a historical session must read candles from the downloaded month"
+            );
         }
         let paths = requests.lock().unwrap().clone();
         let zip_requests: Vec<_> = paths.iter().filter(|p| p.ends_with(".zip")).collect();
-        assert_eq!(zip_requests.len(), 1, "reopening and loading a cached session must not repeat the archive download");
+        assert_eq!(
+            zip_requests.len(),
+            1,
+            "reopening and loading a cached session must not repeat the archive download"
+        );
         if !previous_month {
             assert!(zip_requests[0].contains(&format!("/{:02}/Exness_", dt.day())));
         }
+        server.abort();
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn historical_page_returns_before_archive_tail_and_resumes_for_next_batch() {
+        let from = Utc
+            .with_ymd_and_hms(2024, 1, 1, 0, 0, 0)
+            .unwrap()
+            .timestamp();
+        let month_path = "/XAUUSD/2024/01/".to_string();
+        let archive_path = "/XAUUSD/2024/01/Exness_XAUUSD_2024_01.zip".to_string();
+        let mut csv = String::new();
+        for i in 0..600 {
+            let t = Utc.timestamp_opt(from + i * 60, 0).unwrap();
+            writeln!(
+                &mut csv,
+                "\"exness\",\"XAUUSD\",\"{}\",{},{}",
+                t.format("%Y-%m-%d %H:%M:%S"),
+                2000 + i,
+                2002 + i
+            )
+            .unwrap();
+        }
+        let mut encoder =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(csv.as_bytes()).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let split = compressed.len() / 2;
+        let mut header = vec![0; 30];
+        header[..4].copy_from_slice(&0x04034b50u32.to_le_bytes());
+        header[8..10].copy_from_slice(&8u16.to_le_bytes());
+        header.extend_from_slice(&compressed[..split]);
+        let tail = compressed[split..].to_vec();
+        let requests = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recorded = requests.clone();
+        let zip_path_for_route = archive_path.clone();
+        let app = Router::new().fallback(get(move |uri: Uri| {
+            let requests = recorded.clone();
+            let path = uri.path().to_string();
+            let zip_path = zip_path_for_route.clone();
+            let header = header.clone();
+            let tail = tail.clone();
+            async move {
+                requests.lock().unwrap().push(path.clone());
+                if path == zip_path {
+                    let first =
+                        futures_util::stream::once(async move { Ok::<_, std::io::Error>(header) });
+                    let second = futures_util::stream::once(async move {
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        Ok::<_, std::io::Error>(tail)
+                    });
+                    Response::new(Body::from_stream(first.chain(second)))
+                } else {
+                    let rows = if path == month_path {
+                        json!([{ "name": "Exness_XAUUSD_2024_01.zip", "type": "file" }])
+                    } else {
+                        json!([])
+                    };
+                    Response::new(Body::from(rows.to_string()))
+                }
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let http = reqwest::Client::new();
+        let mut service = ExnessService::new(http.clone());
+        service.base = base;
+        let service = Arc::new(service);
+        let dir =
+            std::env::temp_dir().join(format!("tradereplay-exness-page-{}", rand::random::<u64>()));
+        let history = HistoryService::open(&dir, http, service.clone());
+        let started = std::time::Instant::now();
+        let first = service
+            .older(&history, "EXNESS:XAUUSD", "1m", true, Some(from), None, 64)
+            .await
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "first page waited for the delayed archive tail: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(first["bars"].as_array().unwrap().len(), 64);
+        assert_eq!(
+            requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| p.ends_with(".zip"))
+                .count(),
+            1
+        );
+        let started = std::time::Instant::now();
+        let second = service
+            .older(
+                &history,
+                "EXNESS:XAUUSD",
+                "1m",
+                true,
+                Some(from + 500 * 60),
+                None,
+                64,
+            )
+            .await
+            .unwrap();
+        assert!(
+            started.elapsed() >= Duration::from_secs(2),
+            "next page should resume the delayed tail"
+        );
+        assert_eq!(second["bars"].as_array().unwrap().len(), 64);
+        assert_eq!(
+            requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| p.ends_with(".zip"))
+                .count(),
+            1,
+            "page requests must share one archive reader"
+        );
         server.abort();
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }

@@ -1026,6 +1026,7 @@ class OandaFeed {
 // ---------------------------------------------------------------------------
 
 class ExnessFeed {
+  get initialContext() { return 0; }
   constructor(ticker, tf) {
     this.ticker = toExnessSymbol(ticker) || ticker.toUpperCase();
     this.full = `EXNESS:${this.ticker}`;
@@ -1066,10 +1067,11 @@ class ExnessFeed {
     const res = await getJson(apiUrl(`api/exness/chart?${new URLSearchParams({ symbol: this.full, tf: this.tf.id })}`), { signal: this.ac.signal });
     this.canLoadMore = res.more !== false;
     this.history = await historyReady();
-    return { bars: this.shiftBars(res.bars), meta: this.meta(res.meta) };
+    return { bars: this.shiftBars(res.bars), meta: this.meta(res.meta), windowMore: res.loading ? true : undefined };
   }
 
-  async loadWindow(from, count = 1500) {
+  async loadWindow(from, count = 64) {
+    count = Math.max(1, Math.min(256, count));
     this.pendingAsk = null;
     const fromUtc = Math.max(0, Math.floor(from - this.shift));
     const cached = this.windowCache;
@@ -1098,7 +1100,7 @@ class ExnessFeed {
       if (r.done || !r.bars?.length) this.canLoadMore = false;
       return this.shiftBars(r.bars).filter((b) => b.time < firstTime);
     }
-    const q = new URLSearchParams({ symbol: this.full, tf: this.tf.id, before: String(beforeUtc) });
+    const q = new URLSearchParams({ symbol: this.full, tf: this.tf.id, before: String(beforeUtc), count: '64' });
     if (fromUtc != null) q.set('from', String(fromUtc));
     const r = await getJson(apiUrl(`api/exness/older?${q}`), { signal: this.ac.signal });
     this.pendingAsk = r.ask || null;
@@ -1155,6 +1157,7 @@ class MultiFeed {
   get alpacaHint() { return this.inner.alpacaHint; }
   get server() { return this.inner.server; }
   get shift() { return this.inner.shift; }
+  get initialContext() { return this.inner.initialContext; }
 
   grouped() {
     const out = groupMulti(this.base, this.tf, this.tradingDays);
@@ -1162,8 +1165,8 @@ class MultiFeed {
     return out;
   }
 
-  async loadInitial() {
-    const res = await this.inner.loadInitial();
+  async loadInitial(options) {
+    const res = await this.inner.loadInitial(options);
     this.base = res.bars || [];
     this.tradingDays = skipsWeekends(this.base);
     return { ...res, bars: this.grouped() };
@@ -1178,7 +1181,7 @@ class MultiFeed {
 
   get loadWindow() {
     if (!this.inner.loadWindow) return undefined;
-    return async (from, count = 5000) => {
+    return async (from, count = this.inner.initialContext === 0 ? 64 : 5000) => {
       const w = await this.inner.loadWindow(from, count);
       if (!w?.bars.length) return w;
       this.base = w.bars;
