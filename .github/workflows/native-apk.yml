@@ -1,0 +1,95 @@
+name: Build Backframe Native APK (pure Rust)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'native/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/native-apk.yml'
+  workflow_dispatch:
+
+jobs:
+  test-native:
+    name: Test native crate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: backframe-native-test
+      - name: Run native chart tests
+        run: cargo test -p backframe-native
+
+  build-native-apk:
+    name: Build Backframe native APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK & NDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$SM" --licenses >/dev/null 2>&1 || true
+          set -o pipefail
+          "$SM" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125"
+          NDK="$SDK/ndk/26.1.10909125"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK" >> "$GITHUB_ENV"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Rust & Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: backframe-native-apk
+
+      - name: Install cargo-apk
+        run: cargo install cargo-apk --version 0.10.0 --locked
+
+      - name: Build signed release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Missing persistent Android signing key}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing Android signing password}"
+          KEYSTORE="$RUNNER_TEMP/backframe-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          CARGO_APK_RELEASE_KEYSTORE="$KEYSTORE" \
+          CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" \
+          cargo apk build -p backframe-native --release
+          APK=$(find target/apk -name '*.apk' | head -n 1)
+          test -n "$APK"
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
+          ls -lh "$APK"
+          cp "$APK" "Backframe-native.apk"
+
+      - name: Upload native APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: backframe-native-apk
+          path: Backframe-native.apk
