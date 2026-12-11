@@ -42,9 +42,12 @@ resources = "android/res"
 
 [package.metadata.android.sdk]
 min_sdk_version = 24
-target_sdk_version = 35
+target_sdk_version = 34
 
 [package.metadata.android.application]
 label = "Backframe"
 theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
 icon = "@mipmap/ic_launcher"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
