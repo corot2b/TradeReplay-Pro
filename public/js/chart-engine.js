@@ -650,6 +650,8 @@ class Chart {
     const signal = this.events.signal;
     this.root.addEventListener('pointerdown', (event) => {
       if (event.defaultPrevented || event.button > 0) return;
+      // Drawing tools consume pointerup, so they must not leave chart pointers captured or tracked.
+      if (this.config.handleScroll === false && this.config.handleScale === false) return;
       this.motion = null; this.rect = this.root.getBoundingClientRect();
       this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       try { this.root.setPointerCapture(event.pointerId); } catch { /* synthetic or stale pointer */ }
