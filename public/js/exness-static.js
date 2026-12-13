@@ -2,7 +2,7 @@
 // Streams daily/monthly ZIP archives directly from ticks.ex2archive.com (CORS enabled) using
 // DecompressionStream('deflate-raw'), aggregates into 1m / 1h OHLCV bars, and caches in IndexedDB.
 
-import { basePlan, aggregateUtc, tfById } from './timeframes.js';
+import { basePlan, aggregateUtc, tfById, utcBucket } from './timeframes.js';
 import { toExnessSymbol, exnessSymbolMeta } from './exness-instruments.js';
 
 const EXNESS_BASE = 'https://ticks.ex2archive.com/ticks';
@@ -126,7 +126,7 @@ function findZipTrailerCompSize(tail) {
 }
 
 /** Streams a single-entry Exness ZIP over CORS and parses tick rows straight into 1m OHLCV bars. */
-async function streamExnessZip1m(url, precision = 5, signal = null) {
+async function streamExnessZip1m(url, precision = 5, signal = null, onProgress = null) {
   if (typeof DecompressionStream === 'undefined') {
     throw new Error('Browser does not support DecompressionStream; run the local Backframe server.');
   }
@@ -152,6 +152,7 @@ async function streamExnessZip1m(url, precision = 5, signal = null) {
   let curMinStr = '';
   let curMin = -1;
   let o = 0, h = 0, l = 0, c = 0, v = 0;
+  let lastProgressLen = 0;
   const dec = new TextDecoder('latin1');
 
   const consumeText = (str) => {
@@ -184,7 +185,13 @@ async function streamExnessZip1m(url, precision = 5, signal = null) {
       } else {
         const min = Date.UTC(+minStr.slice(0, 4), +minStr.slice(5, 7) - 1, +minStr.slice(8, 10), +minStr.slice(11, 13), +minStr.slice(14, 16)) / 1000;
         if (!Number.isFinite(min)) continue;
-        if (curMin >= 0) bars.push({ time: curMin, open: o, high: h, low: l, close: c, volume: v });
+        if (curMin >= 0) {
+          bars.push({ time: curMin, open: o, high: h, low: l, close: c, volume: v });
+          if (onProgress && bars.length - lastProgressLen >= 64) {
+            lastProgressLen = bars.length;
+            onProgress(bars);
+          }
+        }
         curMinStr = minStr;
         curMin = min;
         o = h = l = c = mid;
@@ -207,7 +214,13 @@ async function streamExnessZip1m(url, precision = 5, signal = null) {
           consumeText(dec.decode(value, { stream: true }));
         }
         consumeText(`${dec.decode()}\n`);
-        if (curMin >= 0) bars.push({ time: curMin, open: o, high: h, low: l, close: c, volume: v });
+        if (curMin >= 0) {
+          bars.push({ time: curMin, open: o, high: h, low: l, close: c, volume: v });
+          if (onProgress && bars.length - lastProgressLen >= 64) {
+            lastProgressLen = bars.length;
+            onProgress(bars);
+          }
+        }
       })();
     } else if (method === 0) {
       readLoop = Promise.resolve();
@@ -321,7 +334,9 @@ async function fetchDay1m(sym, y, m, dd, precision, signal = null) {
   });
 }
 
-async function ensureMonthRaw(sym, ym, interval, precision, { maxRecentDays = null, signal = null } = {}) {
+const activeStreams = new Map();
+
+async function ensureMonthRaw(sym, ym, interval, precision, { maxRecentDays = null, sinceDay = null, untilUtc = null, minRaw = 0, signal = null } = {}) {
   const monthKey = `${sym}|${interval}|${ym}`;
   const cached = await idbGet(STORE_MONTHS, monthKey);
   if (cached?.complete) return unpackBars(cached.bars);
@@ -332,24 +347,81 @@ async function ensureMonthRaw(sym, ym, interval, precision, { maxRecentDays = nu
   const isOngoing = end > nowSec - 3600;
 
   if (!isOngoing) {
-    return dedupe(`month:${sym}|${ym}`, async () => {
-      const again = await idbGet(STORE_MONTHS, monthKey);
-      if (again?.complete) return unpackBars(again.bars);
-      const url = `${EXNESS_BASE}/${encodeURIComponent(sym)}/${y}/${m}/Exness_${encodeURIComponent(sym)}_${y}_${m}.zip`;
-      const bars1m = await streamExnessZip1m(url, precision, signal);
-      const bars1h = aggregateUtc(bars1m, tfById('1h'));
-      await idbPut(STORE_MONTHS, { k: `${sym}|1m|${ym}`, complete: true, ts: Date.now(), bars: packBars(bars1m) }, true);
-      await idbPut(STORE_MONTHS, { k: `${sym}|1h|${ym}`, complete: true, ts: Date.now(), bars: packBars(bars1h) }, true);
-      return interval === '1h' ? bars1h : bars1m;
-    });
+    const streamKey = `${sym}|${ym}`;
+    let entry = activeStreams.get(streamKey);
+    if (!entry) {
+      const listeners = new Set();
+      const entryObj = { bars1m: [], listeners, done: null };
+      entryObj.done = (async () => {
+        try {
+          const again = await idbGet(STORE_MONTHS, monthKey);
+          if (again?.complete) return unpackBars(again.bars);
+          const url = `${EXNESS_BASE}/${encodeURIComponent(sym)}/${y}/${m}/Exness_${encodeURIComponent(sym)}_${y}_${m}.zip`;
+          const bars1m = await streamExnessZip1m(url, precision, null, (partial) => {
+            entryObj.bars1m = partial.slice();
+            for (const fn of listeners) fn();
+          });
+          entryObj.bars1m = bars1m;
+          const bars1h = aggregateUtc(bars1m, tfById('1h'));
+          await idbPut(STORE_MONTHS, { k: `${sym}|1m|${ym}`, complete: true, ts: Date.now(), bars: packBars(bars1m) }, true);
+          await idbPut(STORE_MONTHS, { k: `${sym}|1h|${ym}`, complete: true, ts: Date.now(), bars: packBars(bars1h) }, true);
+          return interval === '1h' ? bars1h : bars1m;
+        } finally {
+          for (const fn of listeners) fn();
+          if (activeStreams.get(streamKey) === entryObj) activeStreams.delete(streamKey);
+        }
+      })();
+      entry = entryObj;
+      activeStreams.set(streamKey, entry);
+    }
+
+    if (untilUtc != null || minRaw > 0) {
+      const sliceRaw = () => (interval === '1h' ? aggregateUtc(entry.bars1m, tfById('1h')) : entry.bars1m.slice());
+      const readyNow = () => {
+        const len = entry.bars1m.length;
+        if (!len) return false;
+        const last = entry.bars1m[len - 1].time;
+        return (untilUtc == null || last >= untilUtc) && len >= minRaw;
+      };
+      if (readyNow()) return sliceRaw();
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = (fn, arg) => {
+          if (settled) return;
+          settled = true;
+          entry.listeners.delete(check);
+          signal?.removeEventListener('abort', onAbort);
+          fn(arg);
+        };
+        const check = () => { if (readyNow()) finish(resolve, sliceRaw()); };
+        const onAbort = () => finish(reject, signal.reason);
+        if (signal?.aborted) { onAbort(); return; }
+        signal?.addEventListener('abort', onAbort, { once: true });
+        entry.listeners.add(check);
+        entry.done.then((full) => finish(resolve, full), (err) => finish(reject, err));
+      });
+    }
+    return entry.done;
   }
 
   const entries = await listExnessDir(`${encodeURIComponent(sym)}/${y}/${m}/`, signal);
   const allDays = entries.filter((e) => e.type === 'directory' && /^\d{2}$/.test(e.name)).map((e) => e.name).sort();
-  const targetDays = maxRecentDays ? allDays.slice(-maxRecentDays) : allDays;
-  const dayLists = await Promise.all(targetDays.map((dd) => fetchDay1m(sym, y, m, dd, precision, signal)));
+  let targetDays = maxRecentDays ? allDays.slice(-maxRecentDays) : allDays;
+  if (sinceDay != null) {
+    const filtered = targetDays.filter((dd) => Number(dd) >= sinceDay);
+    targetDays = filtered.length ? filtered : targetDays.slice(-1);
+  }
   const byTime = new Map();
-  for (const dayBars of dayLists) for (const b of dayBars) byTime.set(b.time, b);
+  if (sinceDay != null || untilUtc != null) {
+    for (const dd of targetDays) {
+      const dayBars = await fetchDay1m(sym, y, m, dd, precision, signal);
+      for (const b of dayBars) byTime.set(b.time, b);
+      if (untilUtc != null && dayBars.length && dayBars[dayBars.length - 1].time >= untilUtc && byTime.size >= minRaw) break;
+    }
+  } else {
+    const dayLists = await Promise.all(targetDays.map((dd) => fetchDay1m(sym, y, m, dd, precision, signal)));
+    for (const dayBars of dayLists) for (const b of dayBars) byTime.set(b.time, b);
+  }
   const bars1m = [...byTime.values()].sort((a, b) => a.time - b.time);
   return interval === '1h' ? aggregateUtc(bars1m, tfById('1h')) : bars1m;
 }
@@ -364,6 +436,9 @@ export async function exnessStaticInitial(ticker, tf, signal = null) {
   const ymNow = monthOf(nowSec);
 
   let raw = await ensureMonthRaw(sym, ymNow, plan.base.id, meta.precision, { maxRecentDays: tf.daily ? null : 1, signal });
+  if (!tf.daily && !raw.length) {
+    raw = await ensureMonthRaw(sym, shiftMonth(ymNow, -1), plan.base.id, meta.precision, { maxRecentDays: 1, signal }).catch(() => []);
+  }
   let bars = aggregate(raw, tf, plan);
   // Intraday charts show the latest available day immediately; older history is paged in later.
   if (!tf.daily) return bars;
@@ -419,7 +494,7 @@ export async function exnessStaticOlder(ticker, tf, beforeUtc, { fromUtc = null,
   return { bars: out, done };
 }
 
-export async function exnessStaticWindow(ticker, tf, fromUtc, count = 1500, signal = null) {
+export async function exnessStaticWindow(ticker, tf, fromUtc, count = 64, signal = null) {
   const sym = toExnessSymbol(ticker) || ticker.toUpperCase();
   const meta = exnessSymbolMeta(sym);
   const plan = basePlan(tf, 'exness');
@@ -427,15 +502,23 @@ export async function exnessStaticWindow(ticker, tf, fromUtc, count = 1500, sign
   const nowYm = monthOf(nowSec);
   const minYear = await exnessFirstYear(sym, signal).catch(() => 2015);
   const minYm = `${minYear}-01`;
+  const bucketFrom = Math.min(fromUtc, utcBucket(fromUtc, tf));
 
-  let cursorYm = monthOf(Math.max(0, fromUtc));
+  let cursorYm = monthOf(Math.max(0, bucketFrom));
   if (cursorYm < minYm) cursorYm = minYm;
 
   const collected = [];
   const maxSteps = tf.daily ? 14 : 3;
   for (let i = 0; i < maxSteps && cursorYm <= nowYm; i++) {
-    const chunk = await ensureMonthRaw(sym, cursorYm, plan.base.id, meta.precision, { signal }).catch(() => []);
-    for (const b of chunk) if (b.time >= fromUtc) collected.push(b);
+    const startDay = i === 0 && cursorYm === nowYm ? new Date(bucketFrom * 1000).getUTCDate() : null;
+    const untilUtc = bucketFrom + Math.max(tf.sec, 60) * (count + 1);
+    const chunk = await ensureMonthRaw(sym, cursorYm, plan.base.id, meta.precision, {
+      sinceDay: startDay,
+      untilUtc,
+      minRaw: count * (plan.factor || 1),
+      signal,
+    }).catch(() => []);
+    for (const b of chunk) if (b.time >= bucketFrom) collected.push(b);
     const agg = aggregate(collected, tf, plan);
     if (agg.length >= count) break;
     cursorYm = shiftMonth(cursorYm, 1);

@@ -174,7 +174,10 @@ impl HistoryStore {
                 if r.len() < 5 {
                     return None;
                 }
-                let time = r[0].as_i64()?;
+                // Older caches wrote every field as f64, including the Unix timestamp.
+                let time = r[0].as_i64().or_else(|| r[0].as_f64()
+                    .filter(|t| t.is_finite() && t.fract() == 0.0)
+                    .map(|t| t as i64))?;
                 let open = r[1].as_f64()?;
                 let high = r[2].as_f64()?;
                 let low = r[3].as_f64()?;
@@ -203,9 +206,9 @@ impl HistoryStore {
             }
         }
         let merged: Vec<Bar> = by_time.into_values().collect();
-        let arrays: Vec<[f64; 6]> = merged
+        let arrays: Vec<Value> = merged
             .iter()
-            .map(|b| [b.time as f64, b.open, b.high, b.low, b.close, b.volume])
+            .map(|b| serde_json::json!([b.time, b.open, b.high, b.low, b.close, b.volume]))
             .collect();
         let Ok(json_bytes) = serde_json::to_vec(&arrays) else { return; };
         let Ok(gz) = gzip_bytes(&json_bytes) else { return; };
@@ -376,4 +379,35 @@ pub fn next_month(ym: &str) -> String {
 
 pub fn day_sec() -> i64 {
     DAY_SEC
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cache_roundtrip_merges_bars_and_reads_legacy_decimal_timestamps() {
+        let dir = std::env::temp_dir().join(format!("tradereplay-history-{}", rand::random::<u64>()));
+        let store = HistoryStore::new(dir.clone(), 0);
+        let key = SeriesKey { provider: "exness".into(), symbol: "XAUUSD".into(), interval: "1m".into() };
+        let start = month_bounds("2024-01").0;
+        let bar = Bar { time: start, utc_time: None, open: 2000.0, high: 2002.0, low: 1999.0, close: 2001.0, volume: 12.0 };
+        store.write_month(&key, "2024-01", &[bar.clone()], false).await;
+        let mut next = bar.clone();
+        next.time += 60;
+        store.write_month(&key, "2024-01", &[next], true).await;
+        let reopened = HistoryStore::new(dir.clone(), 0);
+        let bars = reopened.range(&key, start, start + 120).await;
+        assert_eq!(bars.len(), 2, "cached candles must survive merging and reopening");
+        assert_eq!(bars[0].time, start);
+        assert_eq!(bars[0].close, bar.close);
+        assert_eq!(bars[1].time, start + 60);
+
+        let legacy = serde_json::to_vec(&vec![[start as f64, 2000.0, 2002.0, 1999.0, 2001.0, 12.0]]).unwrap();
+        tokio::fs::write(store.series_dir(&key).unwrap().join("2024-01.json.gz"), gzip_bytes(&legacy).unwrap()).await.unwrap();
+        let bars = reopened.read_month(&key, "2024-01").await;
+        assert_eq!(bars.len(), 1, "existing app caches must remain readable");
+        assert_eq!(bars[0].time, start);
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
 }

@@ -2293,13 +2293,21 @@ export class ChartView {
         restore('tzOffset', cached.tzOffset);
         restore('sessionOpen', cached.sessionOpen);
       } else {
-        res = await f.loadInitial();
+        // Session launch binds its date after setting the symbol/timeframe in the same turn.
+        await Promise.resolve();
+        if (gen !== this.loadGen) { f.close(); return; }
+        const session = this.session;
+        const start = utcSeconds(session?.startDate);
+        const end = utcSeconds(session?.endDate, true);
+        const clock = this.replay?.clock ?? session?.cursor?.clock;
+        const anchor = start != null && Number.isFinite(clock) && clock >= start && (end == null || clock <= end) ? clock : start;
+        res = await f.loadInitial({ from: anchor != null ? anchor - (f.initialContext ?? 500) * tf.sec : null });
       }
       if (gen !== this.loadGen) { f.close(); return; }
       if (!res.bars?.length) throw new Error(t('chart.err.noData'));
       this.meta = { tzOffset: 0, ...res.meta };
       let bars = res.bars;
-      let windowMore = cached ? !!cached.more : null;
+      let windowMore = cached ? !!cached.more : res.windowMore ?? null;
       if (!cached && this.replay && f.loadWindow && bars[0].time - (this.meta.tzOffset || 0) > this.replay.clock) {
         // Replaying far back (another timeframe): a window of downloaded history around that moment.
         const w = await f.loadWindow(this.replay.clock + (this.meta.tzOffset || 0) - 300 * tf.sec).catch(() => null);
@@ -2342,6 +2350,8 @@ export class ChartView {
       if (this.state.chartType === 'columns') this.main.applyOptions({ base: this.columnsBase() });
       this.drawings.setContext(this.state.symbol, tf.sec);
       this.renderAll(true);
+      // The first page is usable now; replay setup must not keep a full-chart spinner on it.
+      this.q('.overlay.loading').hidden = true;
       this.updateTitle();
       this.applyAlertLines();
       this.setExtended(null); // a new symbol starts without an extended-hours price
@@ -2434,10 +2444,10 @@ export class ChartView {
    * each of their pages costs Twelve Data credits.
    */
   loadOlderAhead(range = null) {
-    if (this.destroyed || this.loadingOlder || !this.feed?.canLoadMore || !this.bars.length) return;
+    if (this.destroyed || this.loading || this.loadingOlder || !this.feed?.canLoadMore || !this.bars.length) return;
     const r = range || this.chart.timeScale().getVisibleLogicalRange();
     if (!r) return;
-    const ahead = this.feed.server === false ? 40 : Math.max(1000, 3 * (r.to - r.from));
+    const ahead = this.feed.initialContext === 0 ? 10 : this.feed.server === false ? 40 : Math.max(1000, 3 * (r.to - r.from));
     if (r.from < ahead) this.loadOlder();
   }
 
@@ -2840,7 +2850,7 @@ export class ChartView {
     // Fetch historical context before the start/cursor plus bars from the session start onward.
     const anchor = resume ? cursor.clock : start;
     const tz = this.meta.tzOffset || 0;
-    const needFrom = Math.min(start, anchor) - 500 * this.tf.sec;
+    const needFrom = anchor - (this.feed.initialContext ?? 500) * this.tf.sec;
     const gen = this.loadGen;
     // Same session and timeframe loaded before: its candles are still in memory, so start at once.
     const cached = this._cachedReplayData(this._replayCacheKey(), anchor);
@@ -3282,13 +3292,14 @@ export class ChartView {
     try {
       // loadWindow reads downloaded history; a fresh feed hasn't asked for it yet.
       if (!feed.history) feed.history = await historyReady();
-      const w = feed.loadWindow ? await feed.loadWindow(chartFrom).catch(() => null) : null;
+      const microCount = Math.min(512, Math.max(64, Math.ceil(this.tf.sec / micro.sec) + 2));
+      const w = feed.loadWindow ? await feed.loadWindow(chartFrom, microCount).catch(() => null) : null;
       let bars = w?.bars || [];
       const more = !!w?.more;
       let initMeta = null;
       const baseShift = !micro.daily && this.tf.daily ? (feed.shift ?? feed.tzOffset ?? 0) : (this.meta.tzOffset || 0);
-      if (!bars.length || bars[bars.length - 1].time - baseShift + micro.sec <= r.clock) {
-        const init = await feed.loadInitial().catch(() => null);
+      if (!feed.loadWindow && (!bars.length || bars[bars.length - 1].time - baseShift + micro.sec <= r.clock)) {
+        const init = await feed.loadInitial({ from: chartFrom }).catch(() => null);
         if (init?.bars?.length) {
           initMeta = init.meta;
           bars = mergeReplayBars(bars, init.bars);
