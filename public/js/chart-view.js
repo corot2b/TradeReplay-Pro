@@ -29,6 +29,8 @@ import {
   getChartSettings, resolvedSettingColors, chartCrosshairTimeLabel, chartTickLabel, dateParts,
 } from './chart-settings.js';
 import { planFromPositionDrawing } from './order-drawer.js';
+import { formingReplayBar } from './replay-execution.js';
+export { formingReplayBar } from './replay-execution.js';
 
 const DAY = 86400;
 const INDICATOR_MIN_MS = 50; // Batch expensive full-history calculations separately from candle motion.
@@ -292,29 +294,6 @@ export const DEFAULT_REPLAY_STEP = 60;
 // Playback multipliers for the dock's speed slider: 1 = one step per real second. The step
 // (how much market time each tick adds) is separate, so the chart's candles stay the same.
 export const REPLAY_SPEEDS = [1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20];
-
-/** Partial bar at fraction [0, 1] using deterministic intra-bar OHLC progression within true [low, high]. */
-export function formingReplayBar(bar, frac) {
-  const f = Math.min(1, Math.max(0, frac));
-  if (f >= 1) return { ...bar };
-  if (f <= 0) return { ...bar, high: bar.open, low: bar.open, close: bar.open, volume: 0 };
-  const [first, second] = bar.close >= bar.open ? [bar.low, bar.high] : [bar.high, bar.low];
-  let close, high, low;
-  if (f <= 1 / 3) {
-    close = bar.open + (first - bar.open) * (f * 3);
-    high = Math.max(bar.open, close);
-    low = Math.min(bar.open, close);
-  } else if (f <= 2 / 3) {
-    close = first + (second - first) * ((f - 1 / 3) * 3);
-    high = Math.max(bar.open, first, close);
-    low = Math.min(bar.open, first, close);
-  } else {
-    close = second + (bar.close - second) * ((f - 2 / 3) * 3);
-    high = bar.high;
-    low = bar.low;
-  }
-  return { ...bar, high, low, close, volume: (bar.volume || 0) * f };
-}
 
 function mergeReplayBars(a = [], b = []) {
   const byTime = new Map();

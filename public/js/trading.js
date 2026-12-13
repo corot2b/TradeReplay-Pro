@@ -9,6 +9,7 @@ import { t, locale } from './i18n.js';
 import { getChartSettings } from './chart-settings.js';
 import { askConfirm } from './confirm-dialog.js';
 import { backendTradingCall } from './backend-sync.js';
+import { advanceReplayAccount } from './replay-execution.js';
 
 const COLORS = { long: '#34D399', short: '#FB6B76', sl: '#FB6B76', tp: '#34D399', order: '#E3B264' };
 const REFRESH_MS = 250;
@@ -289,15 +290,13 @@ export class TradingPanel {
       const acct = view.replayAccount;
       const start = view.utcAt(payload.time);
       const end = start + view.tf.sec;
-      const fills = start < (acct.clock ?? 0) - 1 ? acct.tick(sym, payload.close, end) : acct.bar(sym, payload, start);
-      acct.clock = Math.max(acct.clock ?? 0, end);
+      const fills = advanceReplayAccount(view, acct, end);
       this.handleFills(acct, fills);
     } else if (event === 'clock' && view.replayAccount && view.lastBar) {
       const acct = view.replayAccount;
       const px = view.lastBar.close;
       if (Number.isFinite(px) && payload > (acct.clock ?? 0)) {
-        const fills = acct.tick(sym, px, payload);
-        acct.clock = payload;
+        const fills = advanceReplayAccount(view, acct, payload);
         if (fills.length) this.handleFills(acct, fills);
       } else if (Number.isFinite(px)) {
         acct.last[sym] = px;

@@ -55,7 +55,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
-html, body { height: 100%; height: 100dvh; margin: 0; }
+html, body { height: 100%; height: 100dvh; margin: 0; touch-action: manipulation; }
 
 body {
   background: var(--bg);

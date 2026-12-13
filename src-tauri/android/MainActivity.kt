@@ -50,8 +50,9 @@ class MainActivity : TauriActivity() {
             useWideViewPort = true
             loadWithOverviewMode = true
             textZoom = 100
-            setSupportZoom(true)
-            builtInZoomControls = true
+            // Chart gestures handle scaling; repeated taps must never zoom the whole WebView.
+            setSupportZoom(false)
+            builtInZoomControls = false
             displayZoomControls = false
         }
     }

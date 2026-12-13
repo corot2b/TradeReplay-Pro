@@ -28,7 +28,7 @@ function boot(desktopView, storageUnavailable = false) {
   return { viewport: viewport.content, theme: document.documentElement.dataset.theme };
 }
 
-test('Android fits the full desktop layout without locking pinch zoom', () => {
+test('Android fits the full desktop layout', () => {
   assert.equal(boot(true).viewport, 'width=1440, viewport-fit=cover');
   assert.equal(boot(true).theme, 'light');
 });
