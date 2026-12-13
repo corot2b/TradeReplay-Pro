@@ -173,3 +173,55 @@ test('lifting right after long press keeps crosshair visible until next single c
   assert.equal(chart.crosshairActive, false);
   assert.equal(chart.crosshair, null);
 });
+
+test('stale touch pointers recover via lostpointercapture and hardware touch counts so 1-finger pan never gets stuck zooming', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const chart = setup(t);
+
+  // Long press to activate crosshair, then simulate a lost pointer release leaving pointer 1 orphaned.
+  pointer(chart, 'pointerdown', 1, 250, 140, 'touch');
+  t.mock.timers.tick(400);
+  flushFrames();
+  assert.equal(chart.crosshairActive, true);
+  chart.root.dispatchEvent(Object.assign(new Event('lostpointercapture'), { pointerId: 1, pointerType: 'touch', clientX: 250, clientY: 140 }));
+  assert.equal(chart.pointers.size, 0);
+
+  // Even if another touch somehow leaks without pointerup, touchend with 0 touches + touchstart(1) recover cleanly.
+  pointer(chart, 'pointerdown', 2, 260, 150, 'touch');
+  assert.equal(chart.pointers.size, 1);
+  // Simulate a subsequent 1-finger tap while ghost pointer 2 is still in chart.pointers:
+  pointer(chart, 'pointerdown', 3, 270, 160, 'touch');
+  document.dispatchEvent(Object.assign(new Event('touchstart'), { touches: [{ identifier: 3 }] }));
+  assert.equal(chart.pointers.size, 1);
+  assert.equal(chart.gesture.distance, undefined);
+  pointer(chart, 'pointerup', 3, 275, 165, 'touch');
+  flushFrames();
+
+  // Crosshair dismisses on single tap and 1-finger pan works instead of zooming in/out.
+  assert.equal(chart.crosshairActive, false);
+  assert.equal(chart.crosshair, null);
+  const before = chart.timeScale().getVisibleLogicalRange();
+  pointer(chart, 'pointerdown', 4, 200, 150, 'touch');
+  pointer(chart, 'pointermove', 4, 300, 150, 'touch');
+  const after = chart.timeScale().getVisibleLogicalRange();
+  assert.ok(after.from < before.from);
+  assert.equal(after.to - after.from, before.to - before.from);
+  pointer(chart, 'pointerup', 4, 300, 150, 'touch');
+
+  // Empty touchend also sweeps any remaining stale touch pointers.
+  pointer(chart, 'pointerdown', 5, 220, 150, 'touch');
+  document.dispatchEvent(Object.assign(new Event('touchend'), { touches: [] }));
+  t.mock.timers.tick(0);
+  return Promise.resolve().then(() => {
+    assert.equal(chart.pointers.size, 0);
+  });
+});
+
+test('disabling scroll and scale clears active pointers so chart gestures do not lock up', (t) => {
+  const chart = setup(t);
+  pointer(chart, 'pointerdown', 1, 200, 150, 'touch');
+  assert.equal(chart.pointers.size, 1);
+  chart.applyOptions({ handleScroll: false, handleScale: false });
+  assert.equal(chart.pointers.size, 0);
+  assert.equal(chart.gesture, null);
+});
