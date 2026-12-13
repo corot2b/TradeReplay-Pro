@@ -1958,6 +1958,16 @@ $('#symbol-btn').addEventListener('click', () => search.open('open'));
 
 const isTyping = (e) => e.target instanceof Element && !!e.target.closest('input, textarea, select, [contenteditable]');
 const anyModal = () => !$('#search-modal').hidden || !indModal.hidden || !alertModal.hidden || !alertLineModal.hidden || !settingsModal.hidden;
+// Allow two-finger pinch zoom only on the chart canvas, never on the outer app shell.
+for (const type of ['touchstart', 'touchmove']) {
+  document.addEventListener(type, (e) => {
+    if (e.touches.length > 1 && !(e.target instanceof Element && e.target.closest('.chart-host, .tr-chart-engine'))) e.preventDefault();
+  }, { passive: false, capture: true });
+}
+document.addEventListener('gesturestart', (e) => {
+  if (!(e.target instanceof Element && e.target.closest('.chart-host, .tr-chart-engine'))) e.preventDefault();
+}, { passive: false, capture: true });
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (search.isOpen) { search.close(); return; }

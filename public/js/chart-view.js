@@ -798,6 +798,11 @@ export class ChartView {
         return;
       }
 
+      if (this.chart.crosshairActive && !this.drawings.drag && !this.drag) {
+        down = null;
+        return;
+      }
+
       // Triple-click (3 taps) on candles / plot area opens Chart Settings -> Symbol tab.
       if ((e.button == null || e.button === 0) && !this.drawings.drag && !this.drag && !this.dragged && dist <= 18 && elapsed <= 450
         && !e.target.closest('.legend, .pane-legends, .paper-hud, .trade-live-hud, .draw-bar, .cell-tools, .to-latest, .price-axis-actions, .scale-modes-hud, .scale-unit-badge, .lg-buy-sell')) {

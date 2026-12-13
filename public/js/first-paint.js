@@ -3,7 +3,7 @@
 // A file of its own because the page's Content-Security-Policy allows no inline scripts.
 // Android's native WebView fits this desktop layout using its overview mode.
 if (window.__TRADEREPLAY_DESKTOP_VIEW__) {
-  document.querySelector('meta[name="viewport"]').content = 'width=1440, viewport-fit=cover';
+  document.querySelector('meta[name="viewport"]').content = 'width=1440, user-scalable=no, viewport-fit=cover';
 }
 
 try {

@@ -234,8 +234,12 @@ class Chart {
       localization: {}, handleScroll: true, handleScale: true,
     }, options);
     this.crosshairListeners = new Set(); this.clickListeners = new Set(); this.pointers = new Map();
+    this.crosshair = null; this.crosshairActive = false; this.longPressTimer = null;
     this.root = document.createElement('div'); this.root.className = 'tr-chart-engine'; this.root.dataset.engine = 'tradereplay';
-    Object.assign(this.root.style, { position: 'relative', width: '100%', height: '100%', overflow: 'hidden', touchAction: 'none', userSelect: 'none' });
+    Object.assign(this.root.style, {
+      position: 'relative', width: '100%', height: '100%', overflow: 'hidden',
+      touchAction: 'none', userSelect: 'none', webkitUserSelect: 'none', webkitTouchCallout: 'none',
+    });
     host.append(this.root); this.time = new TimeScale(this);
     this.timeCanvas = document.createElement('canvas');
     Object.assign(this.timeCanvas.style, { position: 'absolute', bottom: '0', left: '0', width: '100%', height: '28px', pointerEvents: 'none' });
@@ -285,6 +289,8 @@ class Chart {
     for (const pane of this.paneList) {
       for (const side of ['left', 'right']) if (options[`${side}PriceScale`]) this.scaleFor(pane, side).applyOptions(options[`${side}PriceScale`]);
     }
+    if (this.config.crosshair.mode === 2) this.clearCrosshairPosition();
+    if (this.config.handleScroll === false) this.cancelLongPress();
     this.invalidate();
   }
   resize(width, height) { this.width = width; this.height = height; this.invalidate(); }
@@ -337,9 +343,7 @@ class Chart {
     if (full) this.layout();
     if (this.pointerEvent !== undefined) {
       const event = this.pointerEvent; this.pointerEvent = undefined;
-      const param = this.crosshairParam(event);
-      this.crosshair = param.point ? param : null;
-      for (const fn of this.crosshairListeners) fn(param);
+      if (this.crosshairActive && this.config.crosshair.mode !== 2) this.applyCrosshairEvent(event);
     }
     if (this.rangeChanged) {
       this.rangeChanged = false;
@@ -645,18 +649,37 @@ class Chart {
     this.crosshair = { point, time, logical: this.time.timeToLogical(time), seriesData, paneIndex: series.pane.paneIndex() };
     for (const fn of this.crosshairListeners) fn(this.crosshair); this.invalidate('overlay');
   }
-  clearCrosshairPosition() { this.crosshair = null; for (const fn of this.crosshairListeners) fn({ seriesData: new Map() }); this.invalidate('overlay'); }
+  cancelLongPress() {
+    if (this.longPressTimer == null) return;
+    clearTimeout(this.longPressTimer);
+    this.longPressTimer = null;
+  }
+  applyCrosshairEvent(event) {
+    const param = this.crosshairParam(event);
+    this.crosshair = param.point ? param : null;
+    for (const fn of this.crosshairListeners) fn(param);
+  }
+  clearCrosshairPosition() {
+    this.crosshairActive = false; this.pointerEvent = undefined; this.crosshair = null;
+    for (const fn of this.crosshairListeners) fn({ seriesData: new Map() }); this.invalidate('overlay');
+  }
   bindGestures() {
     const signal = this.events.signal;
+    this.root.addEventListener('contextmenu', (event) => event.preventDefault(), { signal });
     this.root.addEventListener('pointerdown', (event) => {
       if (event.defaultPrevented || event.button > 0) return;
       // Drawing tools consume pointerup, so they must not leave chart pointers captured or tracked.
       if (this.config.handleScroll === false && this.config.handleScale === false) return;
+      this.cancelLongPress();
       this.motion = null; this.rect = this.root.getBoundingClientRect();
       this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       try { this.root.setPointerCapture(event.pointerId); } catch { /* synthetic or stale pointer */ }
       const range = this.time.getVisibleLogicalRange(); if (!range) return;
-      this.gesture = { range, x: event.clientX, y: event.clientY, time: performance.now(), lastX: event.clientX, velocity: 0, moved: false };
+      const gesture = this.gesture = {
+        range, x: event.clientX, y: event.clientY, time: performance.now(), lastX: event.clientX,
+        velocity: 0, moved: false, maxDist: 0, tapSlop: event.pointerType === 'touch' ? 14 : 4,
+        crosshairLock: false, activatedCrosshair: false, event,
+      };
       if (this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()]; this.gesture.distance = Math.hypot(a.x - b.x, a.y - b.y); this.gesture.mid = (a.x + b.x) / 2 - this.rect.left - this.leftWidth();
       }
@@ -664,23 +687,52 @@ class Chart {
       const pane = this.paneList.find((p) => localY >= p.top && localY < p.top + p.height);
       if (localX >= this.width - this.rightWidth() || localX < this.leftWidth()) {
         const scale = pane && this.scaleFor(pane, localX < this.leftWidth() ? 'left' : 'right');
-        if (scale) this.gesture.axis = { scale, low: scale.low, high: scale.high };
+        if (scale) gesture.axis = { scale, low: scale.low, high: scale.high };
       } else if (pane && this.config.handleScroll !== false) {
-        const scale = pane.scales.get('right') || pane.scales.get('left') || [...pane.scales.values()][0];
-        if (scale) {
-          const margins = scale.config.scaleMargins || {};
-          this.gesture.price = { scale, low: scale.low, high: scale.high,
-            height: Math.max(1, pane.height * (1 - (margins.top ?? 0.1) - (margins.bottom ?? 0.1))) };
+        if (this.crosshairActive && this.pointers.size === 1) {
+          gesture.crosshairLock = true;
+        } else {
+          const scale = pane.scales.get('right') || pane.scales.get('left') || [...pane.scales.values()][0];
+          if (scale) {
+            const margins = scale.config.scaleMargins || {};
+            gesture.price = { scale, low: scale.low, high: scale.high, autoScale: scale.config.autoScale,
+              height: Math.max(1, pane.height * (1 - (margins.top ?? 0.1) - (margins.bottom ?? 0.1))) };
+          }
+          if (this.pointers.size === 1 && this.config.crosshair.mode !== 2) {
+            this.longPressTimer = setTimeout(() => {
+              this.longPressTimer = null;
+              if (this.removed || this.gesture !== gesture || this.pointers.size !== 1 || gesture.axis || this.config.crosshair.mode === 2) return;
+              if (gesture.maxDist > gesture.tapSlop) return;
+              // Restore any tiny sub-slop tremor so the chart freezes where long-press began.
+              this.motion = null;
+              this.time.setVisibleLogicalRange(gesture.range);
+              if (gesture.price) {
+                gesture.price.scale.config.autoScale = gesture.price.autoScale;
+                gesture.price.scale.low = gesture.price.low;
+                gesture.price.scale.high = gesture.price.high;
+              }
+              this.crosshairActive = true;
+              gesture.crosshairLock = true;
+              gesture.activatedCrosshair = true;
+              this.pointerEvent = undefined;
+              this.applyCrosshairEvent(gesture.event);
+              this.invalidate('overlay');
+            }, 380);
+          }
         }
       }
     }, { signal });
     this.root.addEventListener('pointermove', (event) => {
-      this.pointerEvent = event;
       if (this.pointers.has(event.pointerId)) this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       const gesture = this.gesture;
       if (gesture && this.pointers.has(event.pointerId)) {
-        if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 3) gesture.moved = true;
+        gesture.event = event;
+        const dist = Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y);
+        if (dist > gesture.maxDist) gesture.maxDist = dist;
+        if (dist > 3) gesture.moved = true;
+        if (dist > gesture.tapSlop) this.cancelLongPress();
         if (this.pointers.size === 2 && gesture.distance && this.config.handleScale !== false) {
+          this.cancelLongPress();
           const [a, b] = [...this.pointers.values()], distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
           const span = this.limitSpan((gesture.range.to - gesture.range.from) * gesture.distance / distance);
           const anchor = gesture.range.from + gesture.mid / this.time.width() * (gesture.range.to - gesture.range.from);
@@ -689,6 +741,9 @@ class Chart {
         } else if (gesture.axis && this.config.handleScale !== false) {
           const { scale, low, high } = gesture.axis, factor = Math.exp((event.clientY - gesture.y) / 150), mid = (low + high) / 2;
           scale.config.autoScale = false; scale.low = mid - (high - low) / 2 * factor; scale.high = mid + (high - low) / 2 * factor; this.invalidate();
+        } else if (gesture.crosshairLock && this.pointers.size === 1) {
+          this.pointerEvent = event;
+          this.invalidate('overlay');
         } else if (this.config.handleScroll !== false && this.pointers.size === 1) {
           const dx = (event.clientX - gesture.x) / this.time.width() * (gesture.range.to - gesture.range.from);
           this.time.setVisibleLogicalRange({ from: gesture.range.from - dx, to: gesture.range.to - dx });
@@ -702,22 +757,30 @@ class Chart {
           const now = performance.now(), dt = Math.max(1, now - gesture.time);
           gesture.velocity = (event.clientX - gesture.lastX) / dt; gesture.lastX = event.clientX; gesture.time = now;
         }
+      } else if (this.crosshairActive && !this.pointers.size && !gesture?.axis && event.pointerType !== 'touch') {
+        this.pointerEvent = event;
+        this.invalidate('overlay');
       }
-      this.invalidate('overlay');
     }, { signal });
     const release = (event) => {
+      this.cancelLongPress();
       const gesture = this.gesture; this.pointers.delete(event.pointerId);
       if (this.root.hasPointerCapture(event.pointerId)) this.root.releasePointerCapture(event.pointerId);
       if (gesture && !this.pointers.size) {
-        if (!gesture.moved && event.type !== 'pointercancel') for (const fn of this.clickListeners) fn(this.crosshairParam(event));
-        if (gesture.moved && event.pointerType === 'touch' && !gesture.axis && this.config.handleScroll !== false && Math.abs(gesture.velocity) > 0.05 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-          this.motion = { velocity: gesture.velocity, time: performance.now() }; this.invalidate();
+        const wasTap = gesture.maxDist <= gesture.tapSlop && event.type !== 'pointercancel';
+        if (this.crosshairActive) {
+          if (wasTap && !gesture.activatedCrosshair) this.clearCrosshairPosition();
+        } else {
+          if (!gesture.moved && event.type !== 'pointercancel') for (const fn of this.clickListeners) fn(this.crosshairParam(event));
+          if (gesture.moved && !gesture.axis && event.pointerType === 'touch' && this.config.handleScroll !== false && Math.abs(gesture.velocity) > 0.05 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            this.motion = { velocity: gesture.velocity, time: performance.now() }; this.invalidate();
+          }
         }
         this.gesture = null;
       } else if (this.pointers.size === 1) this.gesture = null;
     };
     for (const type of ['pointerup', 'pointercancel']) this.root.addEventListener(type, release, { signal });
-    this.root.addEventListener('pointerleave', () => { if (!this.pointers.size) { this.rect = null; this.pointerEvent = null; this.invalidate('overlay'); } }, { signal });
+    this.root.addEventListener('pointerleave', () => { if (!this.pointers.size) { this.cancelLongPress(); this.rect = null; this.pointerEvent = undefined; } }, { signal });
     this.root.addEventListener('wheel', (event) => {
       if (this.config.handleScale === false) return;
       event.preventDefault(); this.motion = null; this.rect = this.root.getBoundingClientRect();
@@ -762,7 +825,7 @@ class Chart {
     ctx.drawImage(this.timeCanvas, 0, (this.height - 28) * dpr); return canvas;
   }
   remove() {
-    this.removed = true; cancelAnimationFrame(this.frame); this.observer.disconnect(); this.events.abort();
+    this.removed = true; this.cancelLongPress(); cancelAnimationFrame(this.frame); this.observer.disconnect(); this.events.abort();
     for (const series of this.series) for (const primitive of series.primitives) primitive.detached?.();
     this.root.remove(); this.series = []; this.paneList = []; this.crosshairListeners.clear();
   }
