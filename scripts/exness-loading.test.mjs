@@ -29,7 +29,7 @@ test('fresh dated Exness session loads its UTC window directly and reuses it for
   const { feed, calls, bars } = setup();
   const from = 1704067200;
   const initial = await feed.loadInitial({ from });
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2, 'short mocked pages are followed until the requested page is full or exhausted');
   const url = new URL(calls[0]);
   assert.equal(url.pathname, '/api/exness/older');
   assert.equal(url.searchParams.get('from'), String(from));
@@ -40,10 +40,10 @@ test('fresh dated Exness session loads its UTC window directly and reuses it for
   assert.equal(initial.windowMore, true);
   assert.equal(feed.initialContext, 0, 'Exness should show the requested date without first fetching 500 context candles');
   await feed.loadWindow(from + 19800);
-  assert.equal(calls.length, 1, 'replay initialization should reuse the same window');
+  assert.equal(calls.length, 2, 'replay initialization should reuse the same window');
   await feed.loadWindow(from + 19800 + 60);
-  assert.equal(calls.length, 2, 'advancing replay must load a new window');
-  assert.equal(new URL(calls[1]).searchParams.get('count'), '64');
+  assert.equal(calls.length, 4, 'advancing replay must load a new window');
+  assert.equal(new URL(calls[2]).searchParams.get('count'), '64');
 });
 
 test('older Exness requests use a bounded page size', async () => {
@@ -52,6 +52,24 @@ test('older Exness requests use a bounded page size', async () => {
   const request = new URL(calls[0]);
   assert.equal(request.pathname, '/api/exness/older');
   assert.equal(request.searchParams.get('count'), '64');
+});
+
+test('large Exness replay windows page through server limits and combine in time order', async () => {
+  const requests = [];
+  const { feed } = setup('server', (url) => {
+    const q = new URL(url).searchParams;
+    const from = Number(q.get('from'));
+    const count = Number(q.get('count'));
+    requests.push({ from, count });
+    const bars = Array.from({ length: count }, (_, i) => ({ time: from + i * 900, open: 1, high: 2, low: 0, close: 1, volume: 1 }));
+    return { bars, more: true };
+  });
+  const result = await feed.loadWindow(1704067200 + 19800, 1000);
+  assert.equal(result.bars.length, 1000);
+  assert.deepEqual(requests.map((r) => r.count), [512, 488]);
+  assert.equal(requests[0].from, 1704067200);
+  assert.equal(requests[1].from, 1704067200 + 512 * 900);
+  assert.ok(result.bars.every((bar, i, bars) => i === 0 || bar.time > bars[i - 1].time));
 });
 
 test('live Exness chart uses chart endpoint without automatic monthly prefetch', async () => {
@@ -192,6 +210,7 @@ test('Node Exness server loads past-month pages without waiting for full archive
   const zip = Buffer.concat([Buffer.alloc(30), payload]);
   zip.writeUInt32LE(0x04034b50, 0);
   zip.writeUInt16LE(8, 8);
+  let archiveFetches = 0;
 
   const origFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
@@ -200,6 +219,7 @@ test('Node Exness server loads past-month pages without waiting for full archive
       return new Response(JSON.stringify([{ name: '11', type: 'directory' }]), { status: 200 });
     }
     if (s.endsWith('/XAUUSD/2026/12/11/Exness_XAUUSD_2026_12_11.zip')) {
+      archiveFetches++;
       return new Response(zip, { status: 200 });
     }
     return new Response('[]', { status: 404 });
@@ -218,6 +238,14 @@ test('Node Exness server loads past-month pages without waiting for full archive
     await handleExness(new URL(`http://localhost/api/exness/older?symbol=EXNESS:XAUUSD&tf=1m&before=${Date.UTC(2026, 11, 14, 0, 0, 0) / 1000}`), {}, {}, { history, sendJson });
     assert.equal(status, 200);
     assert.equal(body.bars.length, 2);
+
+    // Completed daily archives in the ongoing month survive a process restart too.
+    const restarted = new History({ dir, now: () => Date.UTC(2026, 11, 13, 12, 0, 0) / 1000 });
+    await restarted.ready;
+    await handleExness(new URL(`http://localhost/api/exness/older?symbol=EXNESS:XAUUSD&tf=1m&before=${Date.UTC(2026, 11, 14, 0, 0, 0) / 1000}`), {}, {}, { history: restarted, sendJson });
+    assert.equal(status, 200);
+    assert.equal(body.bars.length, 2);
+    assert.equal(archiveFetches, 1, 'the completed old day should be served from persistent history');
   } finally {
     globalThis.fetch = origFetch;
     rmSync(dir, { recursive: true, force: true });

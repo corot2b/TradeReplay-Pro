@@ -30,6 +30,8 @@ pub struct MonthMeta {
     pub last: Option<i64>,
     pub complete: bool,
     pub bytes: usize,
+    #[serde(default, rename = "completeDays")]
+    pub complete_days: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -218,16 +220,29 @@ impl HistoryStore {
             let _ = tokio::fs::rename(&tmp, &file).await;
         }
         let mut idx = self.index(key).await;
+        let old = idx.months.get(ym).cloned().unwrap_or_default();
         let meta = MonthMeta {
             n: merged.len(),
             first: merged.first().map(|b| b.time),
             last: merged.last().map(|b| b.time),
-            complete,
+            complete: complete || old.complete,
             bytes: gz.len(),
+            complete_days: old.complete_days,
         };
         idx.months.insert(ym.to_string(), meta);
         idx.used = now_ms();
         self.save_index(key, &idx).await;
+    }
+
+    pub async fn mark_day_complete(&self, key: &SeriesKey, ym: &str, day: i64) {
+        let _guard = self.write_lock.lock().await;
+        let mut idx = self.index(key).await;
+        let Some(meta) = idx.months.get_mut(ym) else { return; };
+        if !meta.complete_days.contains(&day) {
+            meta.complete_days.push(day);
+            meta.complete_days.sort_unstable();
+            self.save_index(key, &idx).await;
+        }
     }
 
     pub async fn range(&self, key: &SeriesKey, from: i64, to: i64) -> Vec<Bar> {
@@ -396,12 +411,17 @@ mod tests {
         let mut next = bar.clone();
         next.time += 60;
         store.write_month(&key, "2024-01", &[next], true).await;
+        store.mark_day_complete(&key, "2024-01", start).await;
         let reopened = HistoryStore::new(dir.clone(), 0);
         let bars = reopened.range(&key, start, start + 120).await;
         assert_eq!(bars.len(), 2, "cached candles must survive merging and reopening");
         assert_eq!(bars[0].time, start);
         assert_eq!(bars[0].close, bar.close);
         assert_eq!(bars[1].time, start + 60);
+        assert_eq!(
+            reopened.index(&key).await.months["2024-01"].complete_days,
+            vec![start]
+        );
 
         let legacy = serde_json::to_vec(&vec![[start as f64, 2000.0, 2002.0, 1999.0, 2001.0, 12.0]]).unwrap();
         tokio::fs::write(store.series_dir(&key).unwrap().join("2024-01.json.gz"), gzip_bytes(&legacy).unwrap()).await.unwrap();

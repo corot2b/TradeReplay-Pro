@@ -80,6 +80,35 @@ test('a stale timeframe resume microtask cannot update a newer replay', async ()
   assert.equal(view.replay.clock, 1705000000);
 });
 
+test('Exness timeframe switch requests the saved UTC range through the replay clock', async () => {
+  const clock = 1704110400;
+  const range = { from: clock - 900 * 900, to: clock + 12 * 3600 };
+  let request;
+  let view;
+  const feed = {
+    initialContext: 0,
+    shift: 19800,
+    meta: () => ({ tzOffset: 19800 }),
+    close: noop,
+    async loadWindow(from, count) {
+      request = { from, count };
+      view.loadGen++; // Stop after observing the request, before the chart renders.
+      throw new Error('request captured');
+    },
+  };
+  view = setup(feed);
+  view.tf = tfById('15m');
+  view.meta = { tzOffset: 19800 };
+  view.replay.clock = clock;
+  view._pendingVisibleUtc = range;
+  await view.load();
+  const expectedFrom = range.from - 2 * view.tf.sec;
+  const expectedThrough = Math.max(clock, range.to);
+  assert.equal(request.from, expectedFrom + feed.shift);
+  assert.equal(request.count, Math.max(64, Math.ceil((expectedThrough - expectedFrom) / view.tf.sec) + 4));
+  assert.equal(view.replay.clock, clock);
+});
+
 test('empty session history retains the pending session instead of reopening the live chart', async () => {
   const feed = { close: noop, initialContext: 0, loadWindow: async () => ({ bars: [], more: false }) };
   const view = setup(feed);

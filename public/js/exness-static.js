@@ -105,6 +105,10 @@ async function idbPut(storeName, record, persist = true) {
   try {
     const tx = db.transaction(storeName, 'readwrite');
     tx.objectStore(storeName).put(record);
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onabort = tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
+    });
   } catch { /* ignore quota / private browsing restrictions */ }
 }
 

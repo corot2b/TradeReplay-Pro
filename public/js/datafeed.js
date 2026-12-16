@@ -1072,7 +1072,7 @@ class ExnessFeed {
   }
 
   async loadWindow(from, count = 64) {
-    count = Math.max(1, Math.min(512, count));
+    count = Math.max(1, Math.min(5000, Math.floor(count) || 64));
     this.pendingAsk = null;
     const fromUtc = Math.max(0, Math.floor(from - this.shift));
     const cached = this.windowCache;
@@ -1083,11 +1083,24 @@ class ExnessFeed {
       if (result.bars.length) this.windowCache = { from: fromUtc, count, at: Date.now(), result };
       return result;
     }
-    const q = new URLSearchParams({ symbol: this.full, tf: this.tf.id, from: String(fromUtc), count: String(count), forward: '1' });
-    const r = await getJson(apiUrl(`api/exness/older?${q}`), { signal: this.ac.signal });
-    this.pendingAsk = r.ask || null;
-    const result = { bars: this.shiftBars(r.bars), more: !!r.more };
-    if (result.bars.length && !r.ask) this.windowCache = { from: fromUtc, count, at: Date.now(), result };
+    const collected = new Map();
+    let cursor = fromUtc;
+    let more = true;
+    while (collected.size < count && more) {
+      const pageCount = Math.min(512, count - collected.size);
+      const q = new URLSearchParams({ symbol: this.full, tf: this.tf.id, from: String(cursor), count: String(pageCount), forward: '1' });
+      const r = await getJson(apiUrl(`api/exness/older?${q}`), { signal: this.ac.signal });
+      this.pendingAsk = r.ask || null;
+      more = !!r.more;
+      for (const b of r.bars || []) collected.set(b.time, b);
+      if (this.pendingAsk || !r.bars?.length || collected.size >= count) break;
+      const next = r.bars[r.bars.length - 1].time + this.tf.sec;
+      if (!Number.isFinite(next) || next <= cursor) break;
+      cursor = next;
+    }
+    const bars = [...collected.values()].sort((a, b) => a.time - b.time).slice(0, count);
+    const result = { bars: this.shiftBars(bars), more };
+    if (result.bars.length && !this.pendingAsk) this.windowCache = { from: fromUtc, count, at: Date.now(), result };
     return result;
   }
 

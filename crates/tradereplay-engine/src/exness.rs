@@ -796,6 +796,7 @@ impl ExnessService {
                                         .write_month(&key, &ym, &snapshot, current_day.is_none())
                                         .await;
                                     if let Some(d) = current_day.filter(|&d| d + DAY_SEC <= now_sec() - 3600) {
+                                        history.store.mark_day_complete(&key, &ym, d).await;
                                         completed_days.write().await.insert((sym_name, d));
                                     }
                                 }
@@ -898,6 +899,9 @@ impl ExnessService {
                     cursor = cursor.max(next_day);
                     archive_day = Some(next_day);
                     end = next_day + DAY_SEC;
+                    if idx.months.get(&ym).is_some_and(|m| m.complete_days.contains(&next_day)) {
+                        cached = true;
+                    }
                     if end <= now - 3600 && self.completed_days.read().await.contains(&(sym.to_string(), next_day)) {
                         cached = true;
                     }

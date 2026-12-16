@@ -2310,8 +2310,26 @@ export class ChartView {
         const end = utcSeconds(session?.endDate, true);
         const clock = this.replay?.clock ?? session?.cursor?.clock;
         const anchor = Number.isFinite(clock) && (start == null || clock >= start) && (end == null || clock <= end) ? clock : start;
-        const context = this.replay ? Math.max(2, f.initialContext ?? 500) : f.initialContext ?? 500;
-        res = await f.loadInitial({ from: anchor != null ? anchor - context * tf.sec : null });
+        const context = f.initialContext ?? 500;
+        if (this.replay && f.initialContext === 0 && typeof f.meta === 'function' && f.loadWindow) {
+          // Exness starts live charts with just the latest page. During replay, load from the
+          // preserved calendar window through the replay clock so a timeframe switch has enough
+          // candles to restore both the same date range and the same replay position.
+          const range = this._pendingVisibleUtc;
+          const fromUtc = Math.min(range?.from ?? Infinity, anchor ?? Infinity) - 2 * tf.sec;
+          const start = Number.isFinite(fromUtc) ? Math.max(0, fromUtc) : Math.max(0, anchor - 500 * tf.sec);
+          const through = Math.max(anchor ?? start, range?.to ?? start);
+          const count = Math.max(64, Math.min(5000, Math.ceil((through - start) / tf.sec) + 4));
+          const w = await f.loadWindow(start + (f.shift || 0), count);
+          if (gen !== this.loadGen) { f.close(); return; }
+          if (w?.bars?.length) {
+            res = { bars: w.bars, meta: f.meta?.() || {}, windowMore: w.more };
+          } else {
+            res = await f.loadInitial({ from: anchor != null ? anchor - Math.max(2, context) * tf.sec : null });
+          }
+        } else {
+          res = await f.loadInitial({ from: anchor != null ? anchor - context * tf.sec : null });
+        }
       }
       if (gen !== this.loadGen) { f.close(); return; }
       if (!res.bars?.length) throw new Error(t('chart.err.noData'));
@@ -2587,7 +2605,6 @@ export class ChartView {
   restoreTimeframeRange() {
     const range = this._pendingVisibleUtc;
     if (!range || !this.bars.length) return false;
-    this._pendingVisibleUtc = null;
     const tz = this.meta?.tzOffset || 0;
     const first = this.bars[0].time - tz;
     const last = this.bars[this.bars.length - 1].time - tz + this.tf.sec;
@@ -2596,6 +2613,7 @@ export class ChartView {
       try { series.priceScale().applyOptions({ autoScale: true }); } catch { /* series without a scale */ }
     }
     if (!restoreVisibleUtcRange(this.chart.timeScale(), range, tz)) return false;
+    this._pendingVisibleUtc = null;
     const r = this.chart.timeScale().getVisibleLogicalRange();
     if (r && r.to - r.from < 20) this.chart.timeScale().setVisibleLogicalRange({ from: r.to - 20, to: r.to });
     const visible = this.chart.timeScale().getVisibleLogicalRange();
@@ -2852,7 +2870,7 @@ export class ChartView {
     if (!session || !this.feed) return;
     const start = utcSeconds(session.startDate);
     if (start == null) return;
-    this._pendingVisibleUtc = null;
+    const visibleRange = this._pendingVisibleUtc;
     this._fillRestoredWindow = false;
     const end = utcSeconds(session.endDate, true);
     this.sessionStart = start;
@@ -2877,12 +2895,18 @@ export class ChartView {
     // Fetch historical context before the start/cursor plus bars from the session start onward.
     const anchor = resume ? cursor.clock : start;
     const tz = this.meta.tzOffset || 0;
-    const needFrom = anchor - (this.feed.initialContext ?? 500) * this.tf.sec;
+    const replayContext = this.feed.initialContext === 0 ? 500 : this.feed.initialContext ?? 500;
+    const needFrom = Math.min(
+      anchor - replayContext * this.tf.sec,
+      visibleRange?.from ?? Infinity,
+    );
     const gen = this.loadGen;
     // Same session and timeframe loaded before: its candles are still in memory, so start at once.
     const cached = this._cachedReplayData(this._replayCacheKey(), anchor);
     const cachedSource = cached && cached.meta.tzOffset === (this.meta.tzOffset || 0)
-      && cached.bars[0].time - (cached.meta.tzOffset || 0) <= needFrom ? cached.bars.slice() : null;
+      && cached.bars[0].time - (cached.meta.tzOffset || 0) <= needFrom
+      && cached.bars[cached.bars.length - 1].time - (cached.meta.tzOffset || 0) + this.tf.sec >= (visibleRange?.to ?? anchor)
+      ? cached.bars.slice() : null;
     let w = null;
     let contiguous = true;
     let source;
@@ -2892,8 +2916,10 @@ export class ChartView {
     } else {
       this.q('.overlay.loading').hidden = false;
       try {
+        const through = Math.max(anchor, visibleRange?.to ?? anchor);
+        const windowCount = Math.max(64, Math.min(5000, Math.ceil((through - needFrom) / this.tf.sec) + 4));
         w = this.feed.loadWindow
-          ? await this.feed.loadWindow(needFrom + tz).catch(() => null)
+          ? await this.feed.loadWindow(needFrom + tz, windowCount).catch(() => null)
           : null;
         if (gen !== this.loadGen || this.session !== session) return;
         if (this.feed.pendingAsk && !this.histDeclined && (!w?.bars?.length || this.utcAt(w.bars[0].time) > start)) {
@@ -2937,6 +2963,10 @@ export class ChartView {
     this.bars = all.slice(0, i + 1);
     this.renderAll(true);
     this.startReplay(i, all, { clock: resume ? cursor.clock : null, step: session.replayStep });
+    if (visibleRange) {
+      this._pendingVisibleUtc = visibleRange;
+      this.restoreTimeframeRange();
+    }
     this.replay.more = cachedSource
       ? !!cached.more
       : !!w?.more && (!contiguous || source[source.length - 1].time <= w.bars[w.bars.length - 1].time);
