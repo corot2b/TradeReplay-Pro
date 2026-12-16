@@ -342,6 +342,11 @@ class Chart {
     if (this.motion) this.advanceMotion(frameTime);
     const full = this.fullDirty; this.fullDirty = false; this.overlayDirty = false;
     if (full) this.layout();
+    if (full && this.crosshair?.price != null) {
+      const cross = this.crosshair, pane = this.paneList[cross.paneIndex];
+      const series = pane?.series().find((item) => item.config.visible !== false);
+      if (series) cross.point = { x: this.time.timeToCoordinate(cross.time), y: series.priceToCoordinate(cross.price) };
+    }
     if (this.pointerEvent !== undefined) {
       const event = this.pointerEvent; this.pointerEvent = undefined;
       if (this.crosshairActive && this.config.crosshair.mode !== 2) this.applyCrosshairEvent(event);
@@ -552,8 +557,15 @@ class Chart {
     const cross = this.crosshair;
     if (cross?.point && this.config.crosshair.mode !== 2) {
       const { vertLine, horzLine } = this.config.crosshair;
-      if (vertLine.visible !== false) this.stroke(ctx, cross.point.x, 0, cross.point.x, pane.height, vertLine);
-      if (cross.paneIndex === pane.paneIndex() && horzLine.visible !== false) this.stroke(ctx, 0, cross.point.y, this.time.width(), cross.point.y, horzLine);
+      if (vertLine.visible !== false) this.stroke(ctx, cross.point.x, 0, cross.point.x, pane.height, this.crosshairActive ? { ...vertLine, style: LineStyle.Dotted } : vertLine);
+      if (cross.paneIndex === pane.paneIndex() && horzLine.visible !== false) this.stroke(ctx, 0, cross.point.y, this.time.width(), cross.point.y, this.crosshairActive ? { ...horzLine, style: LineStyle.Dotted } : horzLine);
+      if (cross.paneIndex === pane.paneIndex() && this.crosshairActive) {
+        ctx.beginPath(); ctx.arc(cross.point.x, cross.point.y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = this.config.crosshair.horzLine.labelBackgroundColor || '#343944'; ctx.fill();
+        ctx.strokeStyle = this.config.layout.textColor; ctx.lineWidth = 1; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cross.point.x - 2, cross.point.y); ctx.lineTo(cross.point.x + 2, cross.point.y);
+        ctx.moveTo(cross.point.x, cross.point.y - 2); ctx.lineTo(cross.point.x, cross.point.y + 2); ctx.stroke();
+      }
     }
     ctx.restore();
     for (const series of pane.series()) {
@@ -617,10 +629,10 @@ class Chart {
     }
     const cross = this.crosshair;
     if (cross?.time != null && this.config.crosshair.vertLine.labelVisible !== false) {
-      const x = this.leftWidth() + this.time.timeToCoordinate(cross.time);
+      const x = this.leftWidth() + cross.point.x;
       if (finite(x) && x >= this.leftWidth() && x <= this.width - this.rightWidth()) {
         const formatter = this.config.localization.timeFormatter;
-        const text = formatter ? formatter(cross.time) : new Date(cross.time * 1000).toISOString().slice(11, 16);
+        const text = formatter ? formatter(cross.time) : new Date(cross.time * 1000).toISOString().slice(0, 16).replace('T', ' ');
         const boxWidth = Math.min(this.time.width(), ctx.measureText(text).width + 14);
         const left = clamp(x - boxWidth / 2, this.leftWidth(), this.width - this.rightWidth() - boxWidth);
         ctx.fillStyle = this.config.crosshair.vertLine.labelBackgroundColor || '#343944';
@@ -635,10 +647,11 @@ class Chart {
     const x = event.clientX - this.rect.left - this.leftWidth(), y = event.clientY - this.rect.top;
     const pane = this.paneList.find((pane) => y >= pane.top && y < pane.top + pane.height);
     if (!pane || x < 0 || x > this.time.width()) return { point: undefined, seriesData: new Map(), sourceEvent: event };
-    const logical = Math.round(this.time.coordinateToLogical(x)), time = this.times[logical];
+    const logical = Math.round(this.time.coordinateToLogical(x)), time = this.time.logicalToTime(logical);
     const seriesData = new Map();
     for (const series of this.series) { const point = series.atTime(time); if (point) seriesData.set(series, point); }
-    return { point: { x, y: y - pane.top }, time, logical, paneIndex: pane.paneIndex(), seriesData, sourceEvent: event };
+    const series = pane.series().find((item) => item.config.visible !== false);
+    return { point: { x, y: y - pane.top }, price: series?.coordinateToPrice(y - pane.top), time, logical, paneIndex: pane.paneIndex(), seriesData, sourceEvent: event.sourceEvent || event };
   }
   subscribeCrosshairMove(fn) { this.crosshairListeners.add(fn); }
   unsubscribeCrosshairMove(fn) { this.crosshairListeners.delete(fn); }
@@ -647,14 +660,47 @@ class Chart {
   setCrosshairPosition(price, time, series) {
     const point = { x: this.time.timeToCoordinate(time), y: series.priceToCoordinate(price) };
     const seriesData = new Map(); for (const item of this.series) { const value = item.atTime(timestamp(time)); if (value) seriesData.set(item, value); }
-    this.crosshair = { point, time, logical: this.time.timeToLogical(time), seriesData, paneIndex: series.pane.paneIndex() };
+    this.crosshair = { point, price, time, logical: this.time.timeToLogical(time), seriesData, paneIndex: series.pane.paneIndex() };
     for (const fn of this.crosshairListeners) fn(this.crosshair); this.invalidate('overlay');
+  }
+  setDrawingCrosshair(active) {
+    this.drawingCrosshair = active;
+    this.motion = null;
+    this.clearPointers();
+    if (active) {
+      this.crosshairActive = true;
+      const pane = this.paneList[0];
+      if (!this.crosshair?.point || this.crosshair.paneIndex !== 0) {
+        this.moveCrosshair({ x: this.time.width() / 2, y: (pane?.height || this.height - 28) / 2 }, 0);
+      }
+    } else {
+      this.clearCrosshairPosition();
+    }
+    this.invalidate('overlay');
+  }
+  moveCrosshair(point, paneIndex = 0, sourceEvent = null) {
+    const pane = this.paneList[paneIndex];
+    if (!pane) return;
+    this.rect ||= this.root.getBoundingClientRect();
+    this.applyCrosshairEvent({
+      clientX: this.rect.left + this.leftWidth() + clamp(point.x, 0, this.time.width()),
+      clientY: this.rect.top + pane.top + clamp(point.y, 0, Math.max(0, pane.height - 1)),
+      sourceEvent,
+    });
+    this.invalidate('overlay');
+  }
+  flushCrosshair() {
+    if (this.pointerEvent === undefined) return;
+    const event = this.pointerEvent; this.pointerEvent = undefined;
+    this.applyCrosshairEvent(event);
   }
   clearPointers() {
     this.cancelLongPress();
+    const ids = [...this.pointers.keys()];
     this.pointers.clear();
     this.gesture = null;
     this.lastTouchId = null;
+    for (const id of ids) if (this.root.hasPointerCapture(id)) this.root.releasePointerCapture(id);
   }
   pruneTouchPointers(keepId = null) {
     for (const [id, ptr] of this.pointers) {
@@ -674,6 +720,8 @@ class Chart {
         this.gesture.x = p.x; this.gesture.y = p.y; this.gesture.lastX = p.x;
       }
       this.gesture.crosshairLock = this.crosshairActive && !this.gesture.axis;
+      this.gesture.multi = false;
+      if (this.crosshair?.point && p) this.gesture.cursor = { ...this.crosshair.point, paneIndex: this.crosshair.paneIndex, x0: p.x, y0: p.y };
     }
   }
   cancelLongPress() {
@@ -706,10 +754,11 @@ class Chart {
       const gesture = this.gesture = {
         range, x: event.clientX, y: event.clientY, time: performance.now(), lastX: event.clientX,
         velocity: 0, moved: false, maxDist: 0, tapSlop: event.pointerType === 'touch' ? 20 : 4,
-        crosshairLock: false, activatedCrosshair: false, event,
+        crosshairLock: false, activatedCrosshair: false, event, startEvent: event,
       };
       if (this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()]; this.gesture.distance = Math.hypot(a.x - b.x, a.y - b.y); this.gesture.mid = (a.x + b.x) / 2 - this.rect.left - this.leftWidth();
+        gesture.multi = true;
       }
       const localX = event.clientX - this.rect.left, localY = event.clientY - this.rect.top;
       const pane = this.paneList.find((p) => localY >= p.top && localY < p.top + p.height);
@@ -718,7 +767,9 @@ class Chart {
         if (scale) gesture.axis = { scale, low: scale.low, high: scale.high };
       } else if (pane && this.config.handleScroll !== false) {
         if (this.crosshairActive && this.pointers.size === 1) {
+          this.flushCrosshair();
           gesture.crosshairLock = true;
+          if (this.crosshair?.point) gesture.cursor = { ...this.crosshair.point, paneIndex: this.crosshair.paneIndex, x0: event.clientX, y0: event.clientY };
         } else {
           const scale = pane.scales.get('right') || pane.scales.get('left') || [...pane.scales.values()][0];
           if (scale) {
@@ -743,7 +794,8 @@ class Chart {
               gesture.crosshairLock = true;
               gesture.activatedCrosshair = true;
               this.pointerEvent = undefined;
-              this.applyCrosshairEvent(gesture.event);
+              this.applyCrosshairEvent(gesture.startEvent);
+              if (this.crosshair?.point) gesture.cursor = { ...this.crosshair.point, paneIndex: this.crosshair.paneIndex, x0: gesture.startEvent.clientX, y0: gesture.startEvent.clientY };
               this.invalidate('overlay');
             }, 380);
           }
@@ -761,6 +813,9 @@ class Chart {
         if (dist > gesture.tapSlop) this.cancelLongPress();
         if (this.pointers.size === 2 && gesture.distance && this.config.handleScale !== false) {
           this.cancelLongPress();
+          this.pointerEvent = undefined;
+          // Auto-fit during a pinch shifts the candle under the fingers; keep its price scale fixed.
+          for (const pane of this.paneList) for (const scale of pane.scales.values()) scale.config.autoScale = false;
           const [a, b] = [...this.pointers.values()], distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
           const span = this.limitSpan((gesture.range.to - gesture.range.from) * gesture.distance / distance);
           const anchor = gesture.range.from + gesture.mid / this.time.width() * (gesture.range.to - gesture.range.from);
@@ -770,9 +825,16 @@ class Chart {
           const { scale, low, high } = gesture.axis, factor = Math.exp((event.clientY - gesture.y) / 150), mid = (low + high) / 2;
           scale.config.autoScale = false; scale.low = mid - (high - low) / 2 * factor; scale.high = mid + (high - low) / 2 * factor; this.invalidate();
         } else if (gesture.crosshairLock && this.pointers.size === 1) {
-          this.pointerEvent = event;
+          if (event.pointerType === 'touch' && gesture.cursor) {
+            const cursor = gesture.cursor, pane = this.paneList[cursor.paneIndex];
+            this.pointerEvent = {
+              clientX: this.rect.left + this.leftWidth() + clamp(cursor.x + event.clientX - cursor.x0, 0, this.time.width()),
+              clientY: this.rect.top + pane.top + clamp(cursor.y + event.clientY - cursor.y0, 0, Math.max(0, pane.height - 1)),
+              sourceEvent: event,
+            };
+          } else this.pointerEvent = event;
           this.invalidate('overlay');
-        } else if (this.config.handleScroll !== false && this.pointers.size === 1) {
+        } else if (this.config.handleScroll !== false && this.pointers.size === 1 && dist > gesture.tapSlop) {
           const dx = (event.clientX - gesture.x) / this.time.width() * (gesture.range.to - gesture.range.from);
           this.time.setVisibleLogicalRange({ from: gesture.range.from - dx, to: gesture.range.to - dx });
           const dy = event.clientY - gesture.y;
@@ -793,20 +855,25 @@ class Chart {
     const release = (event) => {
       if (!this.pointers.has(event.pointerId)) return;
       this.cancelLongPress();
+      this.flushCrosshair();
       const gesture = this.gesture; this.pointers.delete(event.pointerId);
       if (this.root.hasPointerCapture(event.pointerId)) this.root.releasePointerCapture(event.pointerId);
       if (gesture && !this.pointers.size) {
-        const wasTap = gesture.maxDist <= gesture.tapSlop && event.type !== 'pointercancel';
+        const wasTap = !gesture.multi && gesture.maxDist <= gesture.tapSlop && event.type !== 'pointercancel';
         if (this.crosshairActive) {
-          if (wasTap && !gesture.activatedCrosshair) this.clearCrosshairPosition();
+          if (wasTap && !gesture.activatedCrosshair && !this.drawingCrosshair) this.clearCrosshairPosition();
         } else {
-          if (!gesture.moved && event.type !== 'pointercancel') for (const fn of this.clickListeners) fn(this.crosshairParam(event));
-          if (gesture.moved && !gesture.axis && event.pointerType === 'touch' && this.config.handleScroll !== false && Math.abs(gesture.velocity) > 0.05 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          if (!gesture.multi && !gesture.moved && event.type !== 'pointercancel') for (const fn of this.clickListeners) fn(this.crosshairParam(event));
+          if (!gesture.multi && gesture.moved && !gesture.axis && event.pointerType === 'touch' && this.config.handleScroll !== false && Math.abs(gesture.velocity) > 0.05 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
             this.motion = { velocity: gesture.velocity, time: performance.now() }; this.invalidate();
           }
         }
         this.gesture = null;
-      } else if (this.pointers.size === 1) this.gesture = null;
+      } else if (this.pointers.size === 1) {
+        const [id] = [...this.pointers.entries()][0];
+        this.pruneTouchPointers(id);
+        if (this.gesture) this.gesture.multi = true;
+      }
     };
     const cancelPointer = (event) => release({ pointerId: event.pointerId, pointerType: event.pointerType, clientX: event.clientX, clientY: event.clientY, type: 'pointercancel' });
     const touchCount = () => {
@@ -842,6 +909,7 @@ class Chart {
       if (Math.abs(event.deltaX) > Math.abs(event.deltaY) && this.config.handleScroll !== false) {
         const delta = event.deltaX / this.time.spacing(); this.time.setVisibleLogicalRange({ from: range.from + delta, to: range.to + delta });
       } else {
+        for (const pane of this.paneList) for (const scale of pane.scales.values()) scale.config.autoScale = false;
         const span = this.limitSpan((range.to - range.from) * Math.exp(clamp(event.deltaY, -100, 100) * 0.002));
         const anchor = range.from + x / this.time.width() * (range.to - range.from);
         this.time.setVisibleLogicalRange({ from: anchor - span * x / this.time.width(), to: anchor + span * (1 - x / this.time.width()) });

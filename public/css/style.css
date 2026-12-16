@@ -1812,18 +1812,17 @@ input.cs-color, input.cs-color.pk-color {
 .paper-pill {
   position: absolute; right: 74px; transform: translateY(-50%); pointer-events: auto;
   display: inline-flex; align-items: center; gap: 5px;
-  height: 24px; padding: 0 4px 0 7px; border-radius: 6px;
-  background: color-mix(in srgb, var(--panel) 94%, transparent); border: 1px solid var(--border);
+  height: 24px; padding: 0 4px 0 7px; border-radius: 3px;
+  background: var(--panel); border: 1px solid var(--border);
   color: var(--text-strong); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.5);
   touch-action: none; user-select: none; white-space: nowrap;
 }
 .paper-pill[data-paper-drag] { cursor: ns-resize; }
 .paper-pill-pos.is-long { border-color: var(--up); }
 .paper-pill-pos.is-short { border-color: var(--down); }
-.paper-pill-sl { border-color: var(--down); background: color-mix(in srgb, var(--down) 14%, var(--bg)); }
-.paper-pill-tp { border-color: var(--up); background: color-mix(in srgb, var(--up) 14%, var(--bg)); }
-.paper-pill-ord { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
+.paper-pill-sl { border-color: color-mix(in srgb, var(--down) 55%, var(--border)); }
+.paper-pill-tp { border-color: color-mix(in srgb, var(--up) 55%, var(--border)); }
+.paper-pill-ord { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .paper-pill.is-preview { border-style: dashed; opacity: 0.95; }
 .pp-grip { color: var(--muted); font-size: 11px; letter-spacing: -1px; padding-right: 1px; }
 .pp-side { color: var(--up); font-weight: 700; }

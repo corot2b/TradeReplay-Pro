@@ -637,7 +637,7 @@ export class ChartView {
     const pane = this.chart.panes()[0];
     const paneEl = pane?.getHTMLElement();
     if (!paneEl) return null;
-    const x = e.clientX - this.chartEl.getBoundingClientRect().left;
+    const x = e.clientX - this.chartEl.getBoundingClientRect().left - this.chart.leftWidth();
     const y = e.clientY - paneEl.getBoundingClientRect().top;
     if (!allowOutside && !(x >= 0 && x <= this.chart.timeScale().width() && y >= 0 && y <= pane.getHeight())) return null;
     return { x, y };
@@ -699,7 +699,8 @@ export class ChartView {
       return t && t !== 'cursor' && t !== 'pointer' && t !== 'dot';
     };
     this.chartEl.addEventListener('pointerdown', (e) => {
-      down = { x: e.clientX, y: e.clientY, time: Date.now(), pointerId: e.pointerId };
+      if (down && down.pointerId !== e.pointerId && this.chart.pointers.has(down.pointerId)) { down.multi = true; return; }
+      down = { x: e.clientX, y: e.clientY, time: Date.now(), pointerId: e.pointerId, maxDist: 0 };
       this.dragged = false;
       if (e.button !== 0) return;
       if (this.alertLineHit(e)?.label) return; // a title click must not begin a co-located drawing drag
@@ -709,12 +710,11 @@ export class ChartView {
         this.chart.applyOptions({ handleScroll: false, handleScale: false });
         return;
       }
-      if (this.beginPaperDrag(p, e)) return;
       if (isDrawingTool()) {
-        // Prevent chart pan/zoom from consuming drawing taps/clicks
-        this.chart.applyOptions({ handleScroll: false, handleScale: false });
         return;
       }
+      if (e.pointerType === 'touch' && this.chart.crosshairActive) return;
+      if (this.beginPaperDrag(p, e)) return;
       const isTouch = e.pointerType === 'touch';
       if (!this.drawings.beginDrag(p.x, p.y, isTouch)) return;
       e.preventDefault();
@@ -766,7 +766,7 @@ export class ChartView {
       if (!start) return;
       // Only process if this is the same pointer and it was a quick tap (not a drag)
       if (e.pointerId !== start.pointerId) return;
-      const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+      const dist = Math.max(start.maxDist, Math.hypot(e.clientX - start.x, e.clientY - start.y));
       const elapsed = Date.now() - start.time;
 
       if (this.bracketPick) {
@@ -785,15 +785,13 @@ export class ChartView {
       }
 
       if (isDrawingTool()) {
-        // Restore chart scrolling/scaling
-        this.chart.applyOptions({ handleScroll: true, handleScale: true });
-        // Accept as a tap: moved < 20px and held < 500ms
-        if (dist > 20 || elapsed > 500) { down = null; return; }
+        if (start.multi || dist > 4 || elapsed > 500 || !this.paneCoords(e)) { down = null; return; }
         down = null;
         e.preventDefault();
-        e.stopPropagation();
-        const p = this.paneCoords(e);
+        this.chart.flushCrosshair();
+        const p = e.pointerType === 'touch' ? this.chart.crosshair?.point : this.paneCoords(e);
         if (!p) return;
+        this.drawings.handleMove({ point: p, sourceEvent: e });
         this.drawings.handleClick({ point: p, shift: e.shiftKey ?? false });
         return;
       }
@@ -849,9 +847,14 @@ export class ChartView {
     }, true);
 
     this.chartEl.addEventListener('pointermove', (e) => {
+      if (down && down.pointerId === e.pointerId) down.maxDist = Math.max(down.maxDist, Math.hypot(e.clientX - down.x, e.clientY - down.y));
       if (!isDrawingTool() || this.replayPick) return;
+      if (e.pointerType === 'touch') return; // the chart crosshair owns the relative touch position
       const p = this.paneCoords(e, true);
-      if (p) this.drawings.handleMove({ point: p, sourceEvent: e });
+      if (p) {
+        this.drawings.handleMove({ point: p, sourceEvent: e });
+        this.chart.moveCrosshair(p, 0, e);
+      }
     }, true);
     // Prevent Android/iOS browsers or chart's kinetic touch handler from hijacking drag (~0.2in in)
     this.chartEl.addEventListener('touchstart', (e) => {
@@ -888,7 +891,7 @@ export class ChartView {
         const id = param.hoveredObjectId;
         this.hoveredAlertId = typeof id === 'string' && id.startsWith(ALERT_LINE_ID_PREFIX) ? id.slice(ALERT_LINE_ID_PREFIX.length) : null;
       }
-      if (real) this.drawings.handleMove(param);
+      if (real || this.chart.drawingCrosshair) this.drawings.handleMove(param);
       if (real && !this.drag) {
         this.chartEl.style.cursor = this.bracketPick ? 'crosshair' : (param.point && this.paperHit(param.point.y, 8) ? 'ns-resize' : (!param.sourceEvent.buttons && this.alertLineHit(param.sourceEvent) ? 'pointer' : ''));
       }
@@ -2261,6 +2264,7 @@ export class ChartView {
 
   async load() {
     this._cacheReplayData();
+    const previousMeta = this.meta;
     this.hoveredAlertId = null;
     this.priceAxisActions?.close();
     this.shiftMeasure?.cancel();
@@ -2305,8 +2309,9 @@ export class ChartView {
         const start = utcSeconds(session?.startDate);
         const end = utcSeconds(session?.endDate, true);
         const clock = this.replay?.clock ?? session?.cursor?.clock;
-        const anchor = start != null && Number.isFinite(clock) && clock >= start && (end == null || clock <= end) ? clock : start;
-        res = await f.loadInitial({ from: anchor != null ? anchor - (f.initialContext ?? 500) * tf.sec : null });
+        const anchor = Number.isFinite(clock) && (start == null || clock >= start) && (end == null || clock <= end) ? clock : start;
+        const context = this.replay ? Math.max(2, f.initialContext ?? 500) : f.initialContext ?? 500;
+        res = await f.loadInitial({ from: anchor != null ? anchor - context * tf.sec : null });
       }
       if (gen !== this.loadGen) { f.close(); return; }
       if (!res.bars?.length) throw new Error(t('chart.err.noData'));
@@ -2377,7 +2382,8 @@ export class ChartView {
     } catch (e) {
       if (gen !== this.loadGen) return;
       f.close();
-      if (this.replay) this.endReplay();
+      if (this.feed === f) this.feed = null;
+      if (this.replay) this.meta = previousMeta;
       this.bars = [];
       this.main.setData([]);
       for (const entry of this.live.values()) for (const { api } of entry.series) api.setData([]);
@@ -2898,15 +2904,12 @@ export class ChartView {
     const all = source.filter((b) => end == null || this.utcAt(b.time) < end);
     const firstSession = all.findIndex((b) => this.utcAt(b.time) >= start);
     if (!all.length || firstSession < 0) {
-      this.session = null;
-      this.pendingSession = null;
-      this.sessionPool = null;
-      this.sessionTailTime = null;
-      this.sessionStart = null;
-      this.sessionEnd = null;
-      this.replayEnd = null;
-      this.hooks.onReplay?.(this, 'notice', t('chart.replay.noCandles', { tf: this.tf.label }));
-      this.load();
+      this.pendingSession = session;
+      this.bars = [];
+      this.renderAll(false, true);
+      const notice = t('chart.replay.noCandles', { tf: this.tf.label });
+      this.showError(notice);
+      this.hooks.onReplay?.(this, 'notice', notice);
       return;
     }
     let i = firstSession;
@@ -3409,8 +3412,7 @@ export class ChartView {
     let i = bars.length - 1;
     while (i >= 0 && bars[i].time - tz + this.tf.sec > clock + 1) i--;
     if (i < 0) {
-      this.endReplay(t('chart.replay.noCandles', { tf: this.tf.label }));
-      return;
+      throw new Error(t('chart.replay.noCandles', { tf: this.tf.label }));
     }
     this.pauseReplay();
     this.closeReplayMicro(this.replay);
@@ -3418,8 +3420,9 @@ export class ChartView {
     this.replay.idx = i;
     this.replay.key = this._replayCacheKey();
     this.bars = bars.slice(0, i + 1);
+    const replay = this.replay, gen = this.loadGen;
     queueMicrotask(() => {
-      if (!this.replay) return;
+      if (this.replay !== replay || this.loadGen !== gen) return;
       this.replay.clock = clock;
       this.setStatus('replay');
       if (this.replay.step < this.tf.sec) {
@@ -3472,10 +3475,10 @@ export class ChartView {
         if (x.line) { try { this.main.removePriceLine(x.line); } catch {} x.line = null; }
         continue;
       }
-      const { price, color, title, style } = x.spec;
+      const { price, color } = x.spec;
       const opts = {
-        price, color, title, lineWidth: style === 'solid' ? 2 : 1, axisLabelVisible: true,
-        lineStyle: style === 'solid' ? LWC.LineStyle.Solid : LWC.LineStyle.Dashed,
+        price, color, title: '', lineWidth: 1, axisLabelVisible: true,
+        lineStyle: LWC.LineStyle.Dotted,
       };
       if (x.line) x.line.applyOptions(opts);
       else x.line = this.main.createPriceLine(opts);
@@ -3574,7 +3577,7 @@ export class ChartView {
         this.chartEl.style.touchAction = 'none';
         this.chart.applyOptions({ handleScroll: false, handleScale: false });
         if (this.main) {
-          tempLine = this.main.createPriceLine({ price: this.lastBar?.close || 0, color, lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: kind.toUpperCase() });
+          tempLine = this.main.createPriceLine({ price: this.lastBar?.close || 0, color, lineWidth: 1, lineStyle: LWC.LineStyle.Dotted, axisLabelVisible: true, title: '' });
         }
         tempPill = document.createElement('div');
         tempPill.className = `paper-pill paper-pill-${kind}`;

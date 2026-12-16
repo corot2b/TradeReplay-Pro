@@ -133,9 +133,10 @@ test('long press shows crosshair, drag moves only crosshair, and single tap dism
   assert.deepEqual(chart.crosshair?.point, { x: 360, y: 190 });
 
   // A subsequent drag moves only the crosshair and still does not pan the chart.
-  pointer(chart, 'pointerdown', 2, 360, 190, 'touch');
-  pointer(chart, 'pointermove', 2, 420, 120, 'touch');
-  pointer(chart, 'pointerup', 2, 420, 120, 'touch');
+  pointer(chart, 'pointerdown', 2, 100, 260, 'touch');
+  assert.deepEqual(chart.crosshair?.point, { x: 360, y: 190 }, 'new touch must not relocate the cursor');
+  pointer(chart, 'pointermove', 2, 160, 190, 'touch');
+  pointer(chart, 'pointerup', 2, 160, 190, 'touch');
   flushFrames();
   assert.equal(chart.crosshairActive, true);
   assert.deepEqual(chart.crosshair?.point, { x: 420, y: 120 });
@@ -224,4 +225,57 @@ test('disabling scroll and scale clears active pointers so chart gestures do not
   chart.applyOptions({ handleScroll: false, handleScale: false });
   assert.equal(chart.pointers.size, 0);
   assert.equal(chart.gesture, null);
+});
+
+test('drawing crosshair appears on selection and uses relative drags without moving the chart', (t) => {
+  const chart = setup(t);
+  chart.setDrawingCrosshair(true);
+  const start = { ...chart.crosshair.point }, range = chart.timeScale().getVisibleLogicalRange();
+  assert.equal(chart.crosshairActive, true);
+  pointer(chart, 'pointerdown', 1, 90, 80);
+  pointer(chart, 'pointermove', 1, 130, 110);
+  pointer(chart, 'pointerup', 1, 130, 110);
+  assert.deepEqual(chart.crosshair.point, { x: start.x + 40, y: start.y + 30 });
+  pointer(chart, 'pointerdown', 2, 600, 70);
+  pointer(chart, 'pointermove', 2, 620, 60);
+  pointer(chart, 'pointerup', 2, 620, 60);
+  assert.deepEqual(chart.crosshair.point, { x: start.x + 60, y: start.y + 20 });
+  pointer(chart, 'pointerdown', 3, 90, 80);
+  pointer(chart, 'pointerup', 3, 90, 80);
+  assert.equal(chart.crosshairActive, true, 'placement tap keeps the drawing cursor');
+  assert.deepEqual(chart.timeScale().getVisibleLogicalRange(), range);
+  assert.equal(chart.pointers.size, 0);
+  chart.setDrawingCrosshair(false);
+  assert.equal(chart.crosshair, null);
+});
+
+test('pinch preserves its logical midpoint and price coordinates and continues smoothly after one finger lifts', (t) => {
+  const chart = setup(t);
+  const scale = chart.priceScale('right');
+  scale.low = 90; scale.high = 110; scale.initialized = true;
+  const anchor = chart.timeScale().coordinateToLogical(300);
+  const priceY = scale.priceToCoordinate(100);
+  pointer(chart, 'pointerdown', 1, 200);
+  pointer(chart, 'pointerdown', 2, 400);
+  pointer(chart, 'pointermove', 2, 500);
+  assert.ok(Math.abs(chart.timeScale().coordinateToLogical(350) - anchor) < 1e-10);
+  flushFrames();
+  assert.equal(scale.priceToCoordinate(100), priceY);
+  pointer(chart, 'pointerup', 2, 500);
+  const range = chart.timeScale().getVisibleLogicalRange();
+  pointer(chart, 'pointermove', 1, 240);
+  assert.ok(chart.timeScale().getVisibleLogicalRange().from < range.from);
+  assert.equal(chart.timeScale().getVisibleLogicalRange().to - chart.timeScale().getVisibleLogicalRange().from, range.to - range.from);
+  pointer(chart, 'pointerup', 1, 240);
+});
+
+test('crosshair in right-side whitespace still supplies a date/time', (t) => {
+  const chart = setup(t), series = chart.addSeries('candles');
+  series.setData([{ time: 1700000000, open: 100, high: 110, low: 90, close: 101 },
+    { time: 1700000060, open: 101, high: 110, low: 90, close: 102 }]);
+  chart.timeScale().setVisibleLogicalRange({ from: 0, to: 10 });
+  chart.layout();
+  const param = chart.crosshairParam({ clientX: 400, clientY: 100 });
+  assert.ok(param.time > 1700000060);
+  assert.ok(Number.isFinite(param.price));
 });

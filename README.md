@@ -18,6 +18,30 @@ Then open <http://127.0.0.1:5173>. Set `PORT` and `HOST` to change the address (
 Your work (sessions, replay progress, theme, layout) is saved in the browser's local storage. With
 `npm start` the server also keeps its data in `~/.tradereplay` (`TRADEREPLAY_DATA_DIR` to change it).
 
+### AI Coach (OpenRouter)
+
+AI Coach uses OpenRouter's `openrouter/free` router. Start the server with your own key:
+
+```sh
+OPENROUTER_API_KEY=your-key npm start
+```
+
+Alternatively, copy `.env.example` to `.env`, set your replacement key, and run
+`node --env-file=.env server.mjs` (Node.js 22+).
+
+The Rust server accepts the same environment variable. Keys stay on the server; never put them in
+`public/` or commit them. No local model is started; the app always calls the OpenRouter free router.
+The static site needs a connection to a configured Backframe server for AI coaching.
+
+### Touch drawing controls
+
+Choosing a drawing tool shows a dotted crosshair with price and date/time labels. Drag anywhere
+in the chart to move it relative to its last position, then tap to place an anchor there. Lifting
+and dragging somewhere else continues from the last crosshair position. The first anchor keeps a
+horizontal dotted guide until the drawing is finished. In cursor mode, long-press to inspect with
+the same relative controls; tap once to dismiss. Pinch to zoom around the midpoint of your fingers.
+The price scale stays fixed during pinch zoom; double-click its axis to restore automatic fitting.
+
 ## Put it online
 
 The `public/` folder is a complete static site: charts, replay, the dashboard and session analytics
@@ -116,6 +140,17 @@ its position is stored per workspace, like the favorite drawing tools bar.
 | `mt5/` | The read-only MetaTrader connector (`connector.py`, `boot.mjs`, manual launcher). |
 | `community/` | The bundled community script library. |
 | `scripts/update-data.mjs` | Refreshes the US stock and ETF lists used by the static site. |
+
+## Checks
+
+```sh
+node --test scripts/*.test.mjs
+node scripts/chart-browser-check.mjs # Chromium on PATH, or set CHROMIUM=/path/to/chromium
+cargo check -p tradereplay-engine
+```
+
+The browser check covers all drawing tools with mouse and relative touch input, anchor guides,
+and dotted trade levels.
 
 ## License
 

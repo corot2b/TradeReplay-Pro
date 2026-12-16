@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-const DEFAULT_AI_URL: &str = "http://127.0.0.1:11434";
-const DEFAULT_AI_MODEL: &str = "gemma3:270m";
+const DEFAULT_AI_URL: &str = "https://openrouter.ai/api";
+const DEFAULT_AI_MODEL: &str = "openrouter/free";
 const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 const MAX_MESSAGE_CHARS: usize = 3000;
 const MAX_CONTEXT_CHARS: usize = 14000;
@@ -38,8 +38,16 @@ fn fmt_num(v: Option<f64>, digits: usize) -> String {
 }
 
 fn fmt_signed_money(v: Option<f64>) -> String {
-    let Some(n) = v.filter(|x| x.is_finite()) else { return "—".to_string(); };
-    let sign = if n < 0.0 { "-" } else if n > 0.0 { "+" } else { "" };
+    let Some(n) = v.filter(|x| x.is_finite()) else {
+        return "—".to_string();
+    };
+    let sign = if n < 0.0 {
+        "-"
+    } else if n > 0.0 {
+        "+"
+    } else {
+        ""
+    };
     format!("{sign}${:.2}", n.abs())
 }
 
@@ -67,12 +75,19 @@ pub fn derive_observations(ctx: Option<&Value>) -> Vec<String> {
         return Vec::new();
     };
     let s = c.get("summary").and_then(|v| v.as_object());
-    let total = s.and_then(|o| o.get("totalTrades")).and_then(|v| v.as_u64()).unwrap_or(0);
+    let total = s
+        .and_then(|o| o.get("totalTrades"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
     let losses = s
         .and_then(|o| o.get("losses"))
         .and_then(|v| v.as_u64())
         .unwrap_or_else(|| {
-            if s.and_then(|o| o.get("avgLoss")).and_then(|v| v.as_f64()).unwrap_or(0.0) > 0.0 {
+            if s.and_then(|o| o.get("avgLoss"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                > 0.0
+            {
                 1
             } else {
                 0
@@ -84,33 +99,53 @@ pub fn derive_observations(ctx: Option<&Value>) -> Vec<String> {
         return notes;
     }
     if total < 10 {
-        notes.push(format!("Small sample size ({total} trades < 10) limits statistical confidence."));
+        notes.push(format!(
+            "Small sample size ({total} trades < 10) limits statistical confidence."
+        ));
     }
     if losses == 0 {
-        notes.push("Zero losing trades recorded in this scope yet; loss/drawdown edge is untested.".to_string());
+        notes.push(
+            "Zero losing trades recorded in this scope yet; loss/drawdown edge is untested."
+                .to_string(),
+        );
     }
-    let avg_loss = s.and_then(|o| o.get("avgLoss")).and_then(|v| v.as_f64()).unwrap_or(0.0);
-    let avg_win = s.and_then(|o| o.get("avgWin")).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let avg_loss = s
+        .and_then(|o| o.get("avgLoss"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let avg_win = s
+        .and_then(|o| o.get("avgWin"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
     if losses > 0 && avg_loss > avg_win {
         notes.push(format!(
             "Average loss (${avg_loss:.2}) is larger than average win (${avg_win:.2})."
         ));
     }
-    if s.and_then(|o| o.get("avgR")).and_then(|v| v.as_f64()).is_none() {
+    if s.and_then(|o| o.get("avgR"))
+        .and_then(|v| v.as_f64())
+        .is_none()
+    {
         notes.push("Initial stop-loss / risk per trade is missing on these trades, so R-multiples cannot be verified.".to_string());
     }
     if let Some(ws) = c.get("worstSession") {
         if ws.get("pnl").and_then(|v| v.as_f64()).unwrap_or(0.0) < 0.0 {
             let lbl = ws.get("label").and_then(|v| v.as_str()).unwrap_or("—");
             let pnl = ws.get("pnl").and_then(|v| v.as_f64());
-            notes.push(format!("Worst session {lbl} is net negative ({}).", fmt_signed_money(pnl)));
+            notes.push(format!(
+                "Worst session {lbl} is net negative ({}).",
+                fmt_signed_money(pnl)
+            ));
         }
     }
     if let Some(ws) = c.get("worstSymbol") {
         if ws.get("pnl").and_then(|v| v.as_f64()).unwrap_or(0.0) < 0.0 {
             let lbl = ws.get("label").and_then(|v| v.as_str()).unwrap_or("—");
             let pnl = ws.get("pnl").and_then(|v| v.as_f64());
-            notes.push(format!("Weakest symbol {lbl} is net negative ({}).", fmt_signed_money(pnl)));
+            notes.push(format!(
+                "Weakest symbol {lbl} is net negative ({}).",
+                fmt_signed_money(pnl)
+            ));
         }
     }
     notes
@@ -129,8 +164,14 @@ fn format_snapshot(ctx: Option<&Value>) -> Result<String, ApiError> {
         ));
     }
     let s = c.get("summary").and_then(|v| v.as_object());
-    let total = s.and_then(|o| o.get("totalTrades")).and_then(|v| v.as_u64()).unwrap_or(0);
-    let pf = match s.and_then(|o| o.get("profitFactor")).and_then(|v| v.as_f64()) {
+    let total = s
+        .and_then(|o| o.get("totalTrades"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let pf = match s
+        .and_then(|o| o.get("profitFactor"))
+        .and_then(|v| v.as_f64())
+    {
         Some(v) => format!("{v:.2}"),
         None => "N/A (no losses)".to_string(),
     };
@@ -138,10 +179,17 @@ fn format_snapshot(ctx: Option<&Value>) -> Result<String, ApiError> {
         Some(v) => format!("{v:.1}%"),
         None => "N/A".to_string(),
     };
-    let scope = c.get("scope").and_then(|v| v.as_str()).unwrap_or("Selected analytics scope");
+    let scope = c
+        .get("scope")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Selected analytics scope");
     let net_s = fmt_signed_money(s.and_then(|o| o.get("netPnl")).and_then(|v| v.as_f64()));
     let exp_s = fmt_signed_money(s.and_then(|o| o.get("expectancy")).and_then(|v| v.as_f64()));
-    let dd_s = fmt_num(s.and_then(|o| o.get("maxDrawdownPct")).and_then(|v| v.as_f64()), 2);
+    let dd_s = fmt_num(
+        s.and_then(|o| o.get("maxDrawdownPct"))
+            .and_then(|v| v.as_f64()),
+        2,
+    );
     let avg_win_s = fmt_abs_money(s.and_then(|o| o.get("avgWin")).and_then(|v| v.as_f64()));
     let avg_loss_s = fmt_abs_money(s.and_then(|o| o.get("avgLoss")).and_then(|v| v.as_f64()));
     let avg_r_s = match s.and_then(|o| o.get("avgR")).and_then(|v| v.as_f64()) {
@@ -174,7 +222,11 @@ fn format_snapshot(ctx: Option<&Value>) -> Result<String, ApiError> {
                 .enumerate()
                 .map(|(i, t)| {
                     let sym = t.get("symbol").and_then(|v| v.as_str()).unwrap_or("");
-                    let side = t.get("side").and_then(|v| v.as_str()).unwrap_or("").to_ascii_uppercase();
+                    let side = t
+                        .get("side")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_ascii_uppercase();
                     let pnl = fmt_signed_money(t.get("pnl").and_then(|v| v.as_f64()));
                     let r_part = t
                         .get("r")
@@ -210,8 +262,14 @@ fn build_grounded_reply(ctx: Option<&Value>, question: &str) -> String {
         return "Open an Analytics scope with closed trades and ask again to get feedback on your stats.".to_string();
     };
     let s = c.get("summary").and_then(|v| v.as_object());
-    let total = s.and_then(|o| o.get("totalTrades")).and_then(|v| v.as_u64()).unwrap_or(0);
-    let scope = c.get("scope").and_then(|v| v.as_str()).unwrap_or("Selected analytics scope");
+    let total = s
+        .and_then(|o| o.get("totalTrades"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let scope = c
+        .get("scope")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Selected analytics scope");
     if total == 0 {
         return format!(
             "- **What is working:** Scope **{scope}** is ready, with 0 closed trades so far.\n\
@@ -232,20 +290,31 @@ fn build_grounded_reply(ctx: Option<&Value>, question: &str) -> String {
     let net = fmt_signed_money(s.and_then(|o| o.get("netPnl")).and_then(|v| v.as_f64()));
     let dd = format!(
         "{}%",
-        fmt_num(s.and_then(|o| o.get("maxDrawdownPct")).and_then(|v| v.as_f64()), 2)
+        fmt_num(
+            s.and_then(|o| o.get("maxDrawdownPct"))
+                .and_then(|v| v.as_f64()),
+            2
+        )
     );
     let losses = s
         .and_then(|o| o.get("losses"))
         .and_then(|v| v.as_u64())
         .unwrap_or_else(|| {
-            if s.and_then(|o| o.get("avgLoss")).and_then(|v| v.as_f64()).unwrap_or(0.0) > 0.0 {
+            if s.and_then(|o| o.get("avgLoss"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                > 0.0
+            {
                 1
             } else {
                 0
             }
         });
     let best_sym = c.get("bestSymbol").filter(|v| !v.is_null()).map(fmt_bucket);
-    let best_sess = c.get("bestSession").filter(|v| !v.is_null()).map(fmt_bucket);
+    let best_sess = c
+        .get("bestSession")
+        .filter(|v| !v.is_null())
+        .map(fmt_bucket);
     let worst_sym = c
         .get("worstSymbol")
         .filter(|v| v.get("pnl").and_then(|x| x.as_f64()).unwrap_or(0.0) < 0.0)
@@ -274,13 +343,21 @@ fn build_grounded_reply(ctx: Option<&Value>, question: &str) -> String {
 
     let mut att = Vec::new();
     if total < 10 {
-        att.push(format!("Sample size is only **{total} trade{plural}** (under 10 trades)"));
+        att.push(format!(
+            "Sample size is only **{total} trade{plural}** (under 10 trades)"
+        ));
     }
     if losses > 0
-        && s.and_then(|o| o.get("avgLoss")).and_then(|v| v.as_f64()).unwrap_or(0.0)
-            > s.and_then(|o| o.get("avgWin")).and_then(|v| v.as_f64()).unwrap_or(0.0)
+        && s.and_then(|o| o.get("avgLoss"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+            > s.and_then(|o| o.get("avgWin"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
     {
-        att.push(format!("Average loss ({avg_loss}) exceeds average win ({avg_win})"));
+        att.push(format!(
+            "Average loss ({avg_loss}) exceeds average win ({avg_win})"
+        ));
     }
     if let Some(ws) = &worst_sym {
         att.push(format!("Worst symbol is {ws}"));
@@ -294,7 +371,14 @@ fn build_grounded_reply(ctx: Option<&Value>, question: &str) -> String {
         format!("{}.", att.join("; "))
     };
     let best_note = best_sym
-        .map(|b| format!(" — best symbol {b}{}", best_sess.map(|s| format!("; best session {s}")).unwrap_or_default()))
+        .map(|b| {
+            format!(
+                " — best symbol {b}{}",
+                best_sess
+                    .map(|s| format!("; best session {s}"))
+                    .unwrap_or_default()
+            )
+        })
         .unwrap_or_default();
     format!(
         "- **What is working:** {total} trade{plural} with **{wr} win rate**, **PF {pf}**, **{net} net P&L**, and **-{dd} max drawdown**{best_note}.\n\
@@ -317,24 +401,10 @@ pub struct AiService {
 
 impl AiService {
     pub fn from_env(root_dir: Option<&Path>) -> Self {
-        let base_url = std::env::var("TRADEREPLAY_AI_URL")
-            .unwrap_or_else(|_| DEFAULT_AI_URL.to_string())
-            .trim()
-            .trim_end_matches('/')
-            .to_string();
-        let pref = std::env::var("TRADEREPLAY_AI_PROVIDER").unwrap_or_else(|_| "auto".to_string());
-        let provider_pref = if matches!(pref.as_str(), "auto" | "ollama" | "openai") {
-            pref
-        } else {
-            "auto".to_string()
-        };
-        let model = std::env::var("TRADEREPLAY_AI_MODEL")
-            .unwrap_or_else(|_| DEFAULT_AI_MODEL.to_string())
-            .trim()
-            .chars()
-            .take(200)
-            .collect();
-        let api_key = std::env::var("TRADEREPLAY_AI_KEY")
+        let base_url = DEFAULT_AI_URL.to_string();
+        let provider_pref = "openrouter".to_string();
+        let model = DEFAULT_AI_MODEL.to_string();
+        let api_key = std::env::var("OPENROUTER_API_KEY")
             .unwrap_or_default()
             .trim()
             .chars()
@@ -374,14 +444,22 @@ impl AiService {
     fn host_of(&self) -> String {
         url::Url::parse(&self.base_url)
             .ok()
-            .and_then(|u| u.host_str().map(|h| match u.port() {
-                Some(p) => format!("{h}:{p}"),
-                None => h.to_string(),
-            }))
+            .and_then(|u| {
+                u.host_str().map(|h| match u.port() {
+                    Some(p) => format!("{h}:{p}"),
+                    None => h.to_string(),
+                })
+            })
             .unwrap_or_else(|| self.base_url.clone())
     }
 
-    async fn fetch_json(&self, req_path: &str, method: reqwest::Method, body: Option<Value>, timeout_ms: u64) -> Result<(StatusCode, Value, String), String> {
+    async fn fetch_json(
+        &self,
+        req_path: &str,
+        method: reqwest::Method,
+        body: Option<Value>,
+        timeout_ms: u64,
+    ) -> Result<(StatusCode, Value, String), String> {
         if self.base_url.is_empty() {
             return Err("TRADEREPLAY_AI_URL is empty.".to_string());
         }
@@ -410,8 +488,18 @@ impl AiService {
                 "error": "TRADEREPLAY_AI_URL is empty.",
             });
         }
+        if self.provider_pref == "openrouter" {
+            let ready = !self.api_key.is_empty();
+            return json!({
+                "ok": ready, "provider": "openrouter", "host": self.host_of(),
+                "model": self.model, "models": [self.model], "modelPresent": ready,
+                "error": if ready { Value::Null } else { Value::String("Set OPENROUTER_API_KEY on the Backframe server to enable AI Coach.".to_string()) },
+            });
+        }
         let try_ollama = || async {
-            let (st, j, _) = self.fetch_json("/api/tags", reqwest::Method::GET, None, 3000).await?;
+            let (st, j, _) = self
+                .fetch_json("/api/tags", reqwest::Method::GET, None, 3000)
+                .await?;
             if !st.is_success() {
                 return Err(format!("Ollama returned {st}"));
             }
@@ -420,7 +508,11 @@ impl AiService {
                 .and_then(|v| v.as_array())
                 .map(|arr| {
                     arr.iter()
-                        .filter_map(|m| m.get("name").or_else(|| m.get("model")).and_then(|x| x.as_str()))
+                        .filter_map(|m| {
+                            m.get("name")
+                                .or_else(|| m.get("model"))
+                                .and_then(|x| x.as_str())
+                        })
                         .map(|s| s.to_string())
                         .collect()
                 })
@@ -428,7 +520,9 @@ impl AiService {
             Ok::<_, String>(("ollama".to_string(), models))
         };
         let try_openai = || async {
-            let (st, j, _) = self.fetch_json("/v1/models", reqwest::Method::GET, None, 3000).await?;
+            let (st, j, _) = self
+                .fetch_json("/v1/models", reqwest::Method::GET, None, 3000)
+                .await?;
             if !st.is_success() {
                 return Err(format!("/v1/models returned {st}"));
             }
@@ -449,11 +543,17 @@ impl AiService {
         let found = match self.provider_pref.as_str() {
             "ollama" => match try_ollama().await {
                 Ok(v) => Some(v),
-                Err(e) => { failures.push(e); None }
+                Err(e) => {
+                    failures.push(e);
+                    None
+                }
             },
             "openai" => match try_openai().await {
                 Ok(v) => Some(v),
-                Err(e) => { failures.push(e); None }
+                Err(e) => {
+                    failures.push(e);
+                    None
+                }
             },
             _ => match try_ollama().await {
                 Ok(v) => Some(v),
@@ -461,7 +561,10 @@ impl AiService {
                     failures.push(e);
                     match try_openai().await {
                         Ok(v) => Some(v),
-                        Err(e2) => { failures.push(e2); None }
+                        Err(e2) => {
+                            failures.push(e2);
+                            None
+                        }
                     }
                 }
             },
@@ -481,7 +584,11 @@ impl AiService {
         };
 
         let mut model = self.model.clone();
-        let is_present = |id: &str| models.iter().any(|m| m == id || m.starts_with(&format!("{id}:")));
+        let is_present = |id: &str| {
+            models
+                .iter()
+                .any(|m| m == id || m.starts_with(&format!("{id}:")))
+        };
         if !is_present(&model) && !models.is_empty() {
             model = models
                 .iter()
@@ -516,7 +623,11 @@ impl AiService {
     }
 
     pub async fn chat(&self, user_key: &str, body: &Value) -> Result<Value, ApiError> {
-        let key = if user_key.is_empty() { "local" } else { user_key };
+        let key = if user_key.is_empty() {
+            "local"
+        } else {
+            user_key
+        };
         {
             let mut b = self.busy.lock().unwrap();
             if b.contains(key) {
@@ -536,31 +647,56 @@ impl AiService {
     async fn chat_inner(&self, body: &Value) -> Result<Value, ApiError> {
         let st = self.status(false).await;
         if st.get("ok").and_then(|v| v.as_bool()) != Some(true) {
-            let msg = st.get("error").and_then(|v| v.as_str()).unwrap_or("The AI model is offline.");
-            return Err(ApiError::with_code(StatusCode::SERVICE_UNAVAILABLE, "model_offline", msg));
+            let msg = st
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("The AI model is offline.");
+            return Err(ApiError::with_code(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "model_offline",
+                msg,
+            ));
         }
         let Some(raw_msgs) = body.get("messages").and_then(|v| v.as_array()) else {
-            return Err(ApiError::with_code(StatusCode::BAD_REQUEST, "bad_messages", "A message is required."));
+            return Err(ApiError::with_code(
+                StatusCode::BAD_REQUEST,
+                "bad_messages",
+                "A message is required.",
+            ));
         };
         let slice_start = raw_msgs.len().saturating_sub(MAX_MESSAGES);
         let mut messages: Vec<(String, String)> = Vec::new();
         for m in &raw_msgs[slice_start..] {
-            let Some(role) = m.get("role").and_then(|v| v.as_str()) else { continue; };
-            let Some(content) = m.get("content").and_then(|v| v.as_str()) else { continue; };
+            let Some(role) = m.get("role").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let Some(content) = m.get("content").and_then(|v| v.as_str()) else {
+                continue;
+            };
             if !matches!(role, "user" | "assistant") || content.trim().is_empty() {
                 continue;
             }
             messages.push((role.to_string(), clean_text(content, MAX_MESSAGE_CHARS)));
         }
         if messages.is_empty() {
-            return Err(ApiError::with_code(StatusCode::BAD_REQUEST, "bad_messages", "A message is required."));
+            return Err(ApiError::with_code(
+                StatusCode::BAD_REQUEST,
+                "bad_messages",
+                "A message is required.",
+            ));
         }
 
         let context = body.get("context").filter(|v| !v.is_null());
         let snapshot = format_snapshot(context)?;
         let last_question = messages.last().unwrap().1.clone();
-        let model = st.get("model").and_then(|v| v.as_str()).unwrap_or(&self.model);
-        let provider = st.get("provider").and_then(|v| v.as_str()).unwrap_or("ollama");
+        let model = st
+            .get("model")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&self.model);
+        let provider = st
+            .get("provider")
+            .and_then(|v| v.as_str())
+            .unwrap_or("ollama");
         let is_tiny = model.to_ascii_lowercase().contains("0.5b")
             || model.to_ascii_lowercase().contains("1b")
             || model.to_ascii_lowercase().contains("1.5b")
@@ -658,7 +794,9 @@ impl AiService {
 
         let low = reply.to_ascii_lowercase();
         let missing_sections = is_tiny
-            && !(low.contains("what is working") || low.contains("what needs attention") || low.contains("what to fix"));
+            && !(low.contains("what is working")
+                || low.contains("what needs attention")
+                || low.contains("what to fix"));
         if reply.trim().is_empty() || missing_sections {
             reply = build_grounded_reply(context, &last_question);
         }

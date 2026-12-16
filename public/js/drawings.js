@@ -351,6 +351,7 @@ export class DrawingLayer {
     this.clearMeasurement();
     this.tool = tool;
     this.pending = null;
+    this.chart?.setDrawingCrosshair?.(tool !== 'cursor' && tool !== 'pointer' && tool !== 'dot');
     if (tool !== 'cursor') this.select(null);
     this.onHistoryChange?.();
     this._request?.();
@@ -444,6 +445,7 @@ export class DrawingLayer {
   cancel() {
     if (this.clearMeasurement()) return true;
     if (this.pending) { this.pending = null; this._finishTool(); return true; }
+    if (this.tool !== 'cursor' && this.tool !== 'pointer' && this.tool !== 'dot') { this._finishTool(); return true; }
     if (this.selectedId) { this.select(null); return true; }
     return false;
   }
@@ -609,6 +611,7 @@ export class DrawingLayer {
 
   _finishTool() {
     this.tool = 'cursor';
+    this.chart?.setDrawingCrosshair?.(false);
     this._setHint(null);
     this.onToolChange?.('cursor');
     this.onHistoryChange?.();
@@ -1178,6 +1181,13 @@ export class DrawingLayer {
     if (!this.series || !this.chart) return;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const list = this.pending ? [...this.items, this.pending] : this.items;
+      if (this.pending) {
+        const y = this._y(this.pending.p1.price);
+        if (Number.isFinite(y)) {
+          ctx.save(); ctx.strokeStyle = rgba(this.theme.text, 0.5); ctx.lineWidth = 1; ctx.setLineDash([2, 4]);
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(mediaSize.width, y); ctx.stroke(); ctx.restore();
+        }
+      }
       for (const d of list) {
         ctx.save();
         try { this._drawItem(ctx, d, mediaSize, d === this.pending || d.id === this.selectedId); } catch { /* skip */ }
@@ -1444,13 +1454,17 @@ export class DrawingLayer {
         const y3 = this._y(stopPrice);
         if (y3 == null) break;
         const left = Math.min(x1, x2), w = Math.abs(x2 - x1);
-        ctx.fillStyle = 'rgba(52, 184, 134, 0.2)';
+        ctx.fillStyle = 'rgba(52, 184, 134, 0.10)';
         ctx.fillRect(left, Math.min(y1, y2), w, Math.abs(y2 - y1));
-        ctx.fillStyle = 'rgba(236, 82, 70, 0.2)';
+        ctx.fillStyle = 'rgba(236, 82, 70, 0.10)';
         ctx.fillRect(left, Math.min(y1, y3), w, Math.abs(y3 - y1));
         ctx.strokeStyle = '#8E8A82';
         ctx.lineWidth = 1;
+        ctx.setLineDash([2, 4]);
         line(left, y1, left + w, y1);
+        ctx.strokeStyle = '#34B886'; line(left, y2, left + w, y2);
+        ctx.strokeStyle = '#EC5246'; line(left, y3, left + w, y3);
+        ctx.setLineDash([]);
         const entry = d.p1.price, target = d.p2.price, stop = stopPrice;
         const pct = (p) => `${p >= entry ? '+' : ''}${fixed(((p - entry) / entry) * 100, 2)}%`;
         const rr = Math.abs(stop - entry) ? Math.abs(target - entry) / Math.abs(stop - entry) : 0;
@@ -1459,8 +1473,8 @@ export class DrawingLayer {
         // Details stay out of the way unless the position is selected, being drawn, or the
         // Long/Short tool is active; the toolbar's labels button pins them on or off.
         if (!active && d.labels !== true && this.tool !== 'long' && this.tool !== 'short') break;
-        this._label(ctx, t('draw.target', { price: this.formatPrice(target), pct: pct(target) }), cx, y2 + (y2 < y1 ? -14 : 14), '#34B886');
-        this._label(ctx, t('draw.stop', { price: this.formatPrice(stop), pct: pct(stop) }), cx, y3 + (y3 < y1 ? -14 : 14), '#EC5246');
+        this._label(ctx, t('draw.target', { price: this.formatPrice(target), pct: pct(target) }), cx, y2 + (y2 < y1 ? -14 : 14), '#34373C');
+        this._label(ctx, t('draw.stop', { price: this.formatPrice(stop), pct: pct(stop) }), cx, y3 + (y3 < y1 ? -14 : 14), '#34373C');
         this._label(ctx, t(d.type === 'long' ? 'draw.longRR' : 'draw.shortRR', { rr: fixed(rr, 2) }), cx, y1, '#34373C');
         break;
       }
