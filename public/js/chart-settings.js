@@ -81,7 +81,7 @@ export const DEFAULT_CHART_SETTINGS = Object.freeze({
     dayOfWeek: true,
     dateFormat: "dd MMM 'yy", // "dd MMM 'yy" | 'yyyy-MM-dd' | 'dd/MM/yyyy' | 'MM/dd/yyyy'
     timeFormat: '12h', // '12h' | '24h'
-    saveLeftEdge: false,
+    keepTimeRange: true, // keep the visible UTC window when changing interval
     allowExtendedZoomOut: false,
   },
   canvas: {

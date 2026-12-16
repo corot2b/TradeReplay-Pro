@@ -113,6 +113,9 @@ its position is stored per workspace, like the favorite drawing tools bar.
 ## What is in the app
 
 - Candlestick and line charts, many timeframes, indicators, drawing tools, layouts and pop-out charts.
+- Changing timeframe keeps the same visible UTC time range, so candles and drawings line up across
+  intervals (turn off **Keep the same time range when changing interval** in Chart Settings to jump
+  to the latest candles instead).
 - Bar-by-bar replay with paper trading, stop loss / take profit and a Monte Carlo simulator.
 - The replay dock moves market time forward by a time step (1s, 10s, 1M … 1D) per real second, so a
   5M step on a 5m chart closes one candle per five ticks; finer bars move the forming candle while

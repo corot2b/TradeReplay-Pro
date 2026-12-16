@@ -3,6 +3,7 @@
 // Bar replay also lives here: the chart shows history up to a chosen candle and steps forward.
 
 import * as LWC from './chart-engine.js';
+import { captureVisibleUtcRange, restoreVisibleUtcRange } from './chart-time-range.js';
 import { createFeed, tfById, parseSymbol, displayTicker, isCryptoSymbol, sourceName } from './datafeed.js';
 import { tfIdOf } from './timeframes.js';
 import { INDICATORS, PALETTE, UP, DOWN, defaultParams, indicatorLabel, optionLabel, heikinAshi, heikinAshiAt } from './indicators.js';
@@ -529,7 +530,8 @@ export class ChartView {
     this.askLine = null;
     this.lastQuote = null;
     this._candleTap = null;
-    this._pendingLeftUtc = null;
+    this._pendingVisibleUtc = null;
+    this._fillRestoredWindow = false;
 
     this.drawings = new DrawingLayer({
       formatPrice: (v) => this.formatPrice(v),
@@ -1941,6 +1943,8 @@ export class ChartView {
   setSymbol(full) {
     if (full === this.state.symbol) return;
     this.state.symbol = full;
+    this._pendingVisibleUtc = null;
+    this._fillRestoredWindow = false;
     this.load();
     this.hooks.onSymbol?.(this, full);
   }
@@ -1949,14 +1953,10 @@ export class ChartView {
   setTimeframe(tf) {
     const id = tfIdOf(tf);
     if (!id || id === this.state.tf) return;
-    if (getChartSettings().scalesAndLines.saveLeftEdge && this.bars.length) {
-      const r = this.chart.timeScale().getVisibleLogicalRange();
-      const leftIdx = r ? Math.max(0, Math.min(this.bars.length - 1, Math.floor(r.from))) : null;
-      this._pendingLeftUtc = leftIdx != null ? this.utcAt(this.bars[leftIdx].time) : null;
-      this._pendingSpan = r ? Math.max(15, r.to - r.from) : 150;
-    } else {
-      this._pendingLeftUtc = null;
-    }
+    this._fillRestoredWindow = false;
+    this._pendingVisibleUtc = getChartSettings().scalesAndLines.keepTimeRange
+      ? captureVisibleUtcRange(this.chart.timeScale(), (time) => this.utcAt(time))
+      : null;
     this.state.tf = id;
     this.load();
     this.hooks.onTimeframe?.(this, id);
@@ -2381,6 +2381,8 @@ export class ChartView {
       }
     } catch (e) {
       if (gen !== this.loadGen) return;
+      this._pendingVisibleUtc = null;
+      this._fillRestoredWindow = false;
       f.close();
       if (this.feed === f) this.feed = null;
       if (this.replay) this.meta = previousMeta;
@@ -2398,6 +2400,10 @@ export class ChartView {
       if (gen === this.loadGen) {
         this.loading = false;
         this.q('.overlay.loading').hidden = true;
+        if (this._fillRestoredWindow) {
+          this._fillRestoredWindow = false;
+          this.loadOlderAhead();
+        }
       }
     }
   }
@@ -2568,18 +2574,7 @@ export class ChartView {
     this.drawings.setBars(this.bars);
     this.sessionBreaks?.requestUpdate();
     this.chart.applyOptions({ timeScale: { timeVisible: !this.tf.daily } });
-    if (resetView && this.bars.length) {
-      if (this._pendingLeftUtc != null && getChartSettings().scalesAndLines.saveLeftEdge) {
-        const idx = Math.max(0, this.indexAtOrBefore(this._pendingLeftUtc + (this.meta.tzOffset || 0)));
-        const span = this._pendingSpan || 150;
-        this._pendingLeftUtc = null;
-        this._pendingSpan = null;
-        this.chart.timeScale().setVisibleLogicalRange({ from: idx, to: idx + span });
-      } else {
-        this._pendingLeftUtc = null;
-        this.resetView();
-      }
-    }
+    if (resetView && this.bars.length && !this.restoreTimeframeRange()) this.resetView();
     this.applyAuxLines();
     this.applyWatermark();
     this.updateCurrencyBadge();
@@ -2587,6 +2582,25 @@ export class ChartView {
     this.applyPaperMarkers();
     this.positionPaperHud();
     this.updateToLatest();
+  }
+
+  restoreTimeframeRange() {
+    const range = this._pendingVisibleUtc;
+    if (!range || !this.bars.length) return false;
+    this._pendingVisibleUtc = null;
+    const tz = this.meta?.tzOffset || 0;
+    const first = this.bars[0].time - tz;
+    const last = this.bars[this.bars.length - 1].time - tz + this.tf.sec;
+    if (range.to < first || range.from > last) return false;
+    for (const series of [this.main, ...[...this.live.values()].flatMap((entry) => entry.series.map(({ api }) => api))]) {
+      try { series.priceScale().applyOptions({ autoScale: true }); } catch { /* series without a scale */ }
+    }
+    if (!restoreVisibleUtcRange(this.chart.timeScale(), range, tz)) return false;
+    const r = this.chart.timeScale().getVisibleLogicalRange();
+    if (r && r.to - r.from < 20) this.chart.timeScale().setVisibleLogicalRange({ from: r.to - 20, to: r.to });
+    const visible = this.chart.timeScale().getVisibleLogicalRange();
+    if (visible && visible.from < 0) this._fillRestoredWindow = true;
+    return true;
   }
 
   /**
@@ -2838,6 +2852,8 @@ export class ChartView {
     if (!session || !this.feed) return;
     const start = utcSeconds(session.startDate);
     if (start == null) return;
+    this._pendingVisibleUtc = null;
+    this._fillRestoredWindow = false;
     const end = utcSeconds(session.endDate, true);
     this.sessionStart = start;
     this.sessionEnd = end;

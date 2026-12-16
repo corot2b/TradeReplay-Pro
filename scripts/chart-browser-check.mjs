@@ -10,6 +10,8 @@ const root = new URL('../public/', import.meta.url);
 const harness = `
 import { ChartView } from '/js/chart-view.js';
 import { TOOLS } from '/js/drawings.js';
+import { captureVisibleUtcRange } from '/js/chart-time-range.js';
+import { getChartSettings } from '/js/chart-settings.js';
 try {
   const view = new ChartView(document.querySelector('#host'), { indicators: [], compares: [] });
   const bars = Array.from({ length: 200 }, (_, i) => ({ time: 1700000000 + i * 3600, open: 100 + Math.sin(i), high: 103, low: 97, close: 101, volume: 100 }));
@@ -66,7 +68,39 @@ try {
   tap(600, 300);
   view.setPaperLines([{ id: 'sl', kind: 'sl', price: 99, color: '#EC5246', title: 'SL', style: 'solid' }, { id: 'tp', kind: 'tp', price: 103, color: '#34B886', title: 'TP' }]);
   check([...view.paperLines.values()].every((x) => x.line.options().lineStyle === 1 && x.line.options().lineWidth === 1 && x.line.options().title === ''), 'trade lines must be thin and dotted without duplicate captions');
-  document.querySelector('#result').textContent = JSON.stringify({ passed: results.length, relativeDrawing: true, anchorGuide: true, tradeLines: true });
+  check(getChartSettings().scalesAndLines.keepTimeRange === true, 'timeframe window preservation must be on by default');
+
+  // Switching 15m -> 1h keeps the same UTC window (and works across the exchange-time offset).
+  const t0 = bars[0].time;
+  const quarter = Array.from({ length: 900 }, (_, i) => ({ time: t0 + i * 900, open: 100, high: 101, low: 99, close: 100, volume: 1 }));
+  view.bars = quarter; view.state.tf = '15m'; view.meta = { ...view.meta, tzOffset: 19800 };
+  view.main.setData(quarter); view.drawings.setBars(quarter); view.drawings.setContext('browser-gesture-check', 900);
+  view.chart.timeScale().setVisibleLogicalRange({ from: 700, to: 850 });
+  const utc15 = captureVisibleUtcRange(view.chart.timeScale(), (t) => view.utcAt(t));
+  view.bars = bars; view.state.tf = '1h'; view.meta = { ...view.meta, tzOffset: 0 };
+  view.main.setData(bars); view.drawings.setBars(bars); view.drawings.setContext('browser-gesture-check', 3600);
+  view._pendingVisibleUtc = utc15;
+  check(view.restoreTimeframeRange(), 'timeframe window restore failed');
+  const utc1h = captureVisibleUtcRange(view.chart.timeScale(), (t) => view.utcAt(t));
+  check(Math.abs(utc1h.from - utc15.from) <= 1 && Math.abs(utc1h.to - utc15.to) <= 1, 'timeframe switch changed the visible UTC window');
+
+  // A narrow window on a slow timeframe grows to at least 20 candles, keeping its right edge.
+  const weekly = Array.from({ length: 60 }, (_, i) => ({ time: t0 + i * 604800, open: 100, high: 101, low: 99, close: 100, volume: 1 }));
+  view.bars = weekly; view.state.tf = '1W'; view.meta = { ...view.meta, tzOffset: 0 };
+  view.main.setData(weekly); view.drawings.setBars(weekly); view.drawings.setContext('browser-gesture-check', 604800);
+  view._pendingVisibleUtc = { from: t0 + 630000, to: t0 + 765000 };
+  check(view.restoreTimeframeRange(), 'narrow timeframe window restore failed');
+  const weeklyRange = view.chart.timeScale().getVisibleLogicalRange();
+  check(weeklyRange.to - weeklyRange.from >= 20 - 1e-6, 'narrow timeframe window must show at least 20 candles');
+  check(Math.abs(weeklyRange.to - 765000 / 604800) < 1e-6, 'expanding a narrow window must keep its right edge');
+
+  // A restored window that starts before the loaded bars asks for the missing older history after the load.
+  view.bars = bars; view.state.tf = '1h'; view.meta = { ...view.meta, tzOffset: 0 };
+  view.main.setData(bars); view.drawings.setBars(bars); view.drawings.setContext('browser-gesture-check', 3600);
+  view._pendingVisibleUtc = { from: t0 - 3 * 3600, to: t0 + 30 * 3600 };
+  check(view.restoreTimeframeRange(), 'window before loaded history restore failed');
+  check(view._fillRestoredWindow === true, 'restored window without loaded history must request older candles');
+  document.querySelector('#result').textContent = JSON.stringify({ passed: results.length, relativeDrawing: true, anchorGuide: true, tradeLines: true, timeRange: true, minBars: true, olderLoad: true });
   view.destroy();
 } catch (error) { document.querySelector('#result').textContent = JSON.stringify({ error: error.stack }); }
 `;

@@ -315,7 +315,7 @@ export class SettingsDialog {
       row('<span class="cs-label">Time hours format</span>', sel('scalesAndLines.timeFormat', [
         ['12h', '12-hours'], ['24h', '24-hours'],
       ], sl.timeFormat)),
-      row(chk('scalesAndLines.saveLeftEdge', 'Save chart left edge position when changing interval', sl.saveLeftEdge)),
+      row(chk('scalesAndLines.keepTimeRange', 'Keep the same time range when changing interval', sl.keepTimeRange)),
       row(chk('scalesAndLines.allowExtendedZoomOut', 'Allow extended zoom out', sl.allowExtendedZoomOut)),
     ].join(''));
   }
