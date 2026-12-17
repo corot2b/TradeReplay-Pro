@@ -279,3 +279,26 @@ test('crosshair in right-side whitespace still supplies a date/time', (t) => {
   assert.ok(param.time > 1700000060);
   assert.ok(Number.isFinite(param.price));
 });
+
+test('pinch-out damps near-zero finger collapse and release does not launch horizontal inertia', (t) => {
+  const chart = setup(t);
+  chart.applyOptions({ timeScale: { minBarSpacing: 0.05 } });
+  pointer(chart, 'pointerdown', 1, 150, 150, 'touch');
+  pointer(chart, 'pointerdown', 2, 350, 150, 'touch');
+  // Pinch inward nearly together (4px): must be damped by >=24px floor rather than 50x explosion
+  pointer(chart, 'pointermove', 1, 248, 150, 'touch');
+  pointer(chart, 'pointermove', 2, 252, 150, 'touch');
+  const pinched = chart.timeScale().getVisibleLogicalRange();
+  assert.ok(pinched.to - pinched.from < 900, `expected bounded zoom-out span, got ${pinched.to - pinched.from}`);
+
+  // Simulate Android touchmove firing with touches.length === 1 right before pointerup(2), keeping finger 1
+  document.dispatchEvent(Object.assign(new Event('touchmove'), { touches: [{ identifier: 1, clientX: 248, clientY: 150 }] }));
+  pointer(chart, 'pointerup', 2, 252, 150, 'touch');
+  assert.equal(chart.pointers.size, 1);
+  assert.equal(chart.gesture.multi, true);
+  pointer(chart, 'pointermove', 1, 258, 150, 'touch');
+  pointer(chart, 'pointerup', 1, 258, 150, 'touch');
+  assert.equal(chart.motion, null, 'releasing after pinch must not start horizontal momentum fling');
+  const after = chart.timeScale().getVisibleLogicalRange();
+  assert.deepEqual(after, pinched, 'small post-pinch lift jitter must stay anchored cleanly');
+});

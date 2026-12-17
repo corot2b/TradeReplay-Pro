@@ -68,6 +68,8 @@ pub struct Chart {
     /// Last displayed price range, used for the next frame's vertical drag.
     last_lo: f64,
     last_hi: f64,
+    /// Grace frames after a 2-finger pinch so release-frame pointer jumps don't pan the chart.
+    pinch_cooldown: u8,
 }
 
 impl Default for Chart {
@@ -83,6 +85,7 @@ impl Default for Chart {
             hover_idx: None,
             last_lo: 0.0,
             last_hi: 1.0,
+            pinch_cooldown: 0,
         }
     }
 }
@@ -624,8 +627,26 @@ impl Chart {
         price_r: Rect,
     ) {
         let vis = self.view.visible;
+        let mt = ctx.input(|i| i.multi_touch());
 
-        if resp.dragged() {
+        if let Some(mt) = mt {
+            self.pinch_cooldown = 3;
+            if plot.contains(mt.center_pos) {
+                let z = mt.zoom_delta_2d;
+                if (z.x - 1.0).abs() > 0.001 {
+                    self.zoom_time(z.x.clamp(0.7, 1.4), mt.center_pos.x, plot);
+                }
+                if (z.y - 1.0).abs() > 0.001 {
+                    self.view.price_zoom =
+                        (self.view.price_zoom * z.y.clamp(0.7, 1.4)).clamp(0.15, 20.0);
+                }
+            }
+            return;
+        }
+
+        if self.pinch_cooldown > 0 {
+            self.pinch_cooldown -= 1;
+        } else if resp.dragged() {
             let d = resp.drag_delta();
             if d.x.abs() > 0.01 {
                 self.view.offset += d.x / plot.width().max(1.0) * vis;
@@ -645,18 +666,7 @@ impl Chart {
             self.reset_view();
         }
 
-        if let Some(mt) = ctx.input(|i| i.multi_touch()) {
-            if plot.contains(mt.center_pos) {
-                let z = mt.zoom_delta_2d;
-                if (z.x - 1.0).abs() > 0.001 {
-                    self.zoom_time(z.x, mt.center_pos.x, plot);
-                }
-                if (z.y - 1.0).abs() > 0.001 {
-                    self.view.price_zoom =
-                        (self.view.price_zoom * z.y).clamp(0.15, 20.0);
-                }
-            }
-        } else if resp.hovered() {
+        if resp.hovered() {
             let (scroll, pointer) = ctx.input(|i| {
                 (
                     i.smooth_scroll_delta.y,

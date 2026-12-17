@@ -730,7 +730,8 @@ class Chart {
         this.gesture.x = p.x; this.gesture.y = p.y; this.gesture.lastX = p.x;
       }
       this.gesture.crosshairLock = this.crosshairActive && !this.gesture.axis;
-      this.gesture.multi = false;
+      this.gesture.multi = !!this.gesture.pinched;
+      this.lastTouchId = keepId;
       if (this.crosshair?.point && p) this.gesture.cursor = { ...this.crosshair.point, paneIndex: this.crosshair.paneIndex, x0: p.x, y0: p.y };
     }
   }
@@ -824,9 +825,14 @@ class Chart {
         if (this.pointers.size === 2 && gesture.distance && this.config.handleScale !== false) {
           this.cancelLongPress();
           this.pointerEvent = undefined;
+          gesture.pinched = true;
+          gesture.multi = true;
           // Auto-fit during a pinch shifts the candle under the fingers; keep its price scale fixed.
           for (const pane of this.paneList) for (const scale of pane.scales.values()) scale.config.autoScale = false;
-          const [a, b] = [...this.pointers.values()], distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+          const [a, b] = [...this.pointers.values()];
+          const rawDistance = Math.hypot(a.x - b.x, a.y - b.y);
+          const minDistance = Math.min(gesture.distance, 24);
+          const distance = Math.max(minDistance, rawDistance);
           const span = this.limitSpan((gesture.range.to - gesture.range.from) * gesture.distance / distance);
           const anchor = gesture.range.from + gesture.mid / this.time.width() * (gesture.range.to - gesture.range.from);
           const mid = (a.x + b.x) / 2 - this.rect.left - this.leftWidth();
@@ -874,13 +880,14 @@ class Chart {
           if (wasTap && !gesture.activatedCrosshair && !this.drawingCrosshair) this.clearCrosshairPosition();
         } else {
           if (!gesture.multi && !gesture.moved && event.type !== 'pointercancel') for (const fn of this.clickListeners) fn(this.crosshairParam(event));
-          if (!gesture.multi && gesture.moved && !gesture.axis && event.pointerType === 'touch' && this.config.handleScroll !== false && Math.abs(gesture.velocity) > 0.05 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          if (!gesture.multi && !gesture.pinched && gesture.moved && !gesture.axis && event.pointerType === 'touch' && this.config.handleScroll !== false && Math.abs(gesture.velocity) > 0.05 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
             this.motion = { velocity: gesture.velocity, time: performance.now() }; this.invalidate();
           }
         }
         this.gesture = null;
       } else if (this.pointers.size === 1) {
         const [id] = [...this.pointers.entries()][0];
+        this.lastTouchId = id;
         this.pruneTouchPointers(id);
         if (this.gesture) this.gesture.multi = true;
       }
@@ -891,11 +898,22 @@ class Chart {
       for (const ptr of this.pointers.values()) if (ptr.type === 'touch') n++;
       return n;
     };
-    const keepSingleTouch = () => {
+    const keepSingleTouch = (touch = null) => {
       if (touchCount() <= 1) return;
-      const keep = this.pointers.has(this.lastTouchId)
-        ? this.lastTouchId
-        : [...this.pointers.entries()].filter(([, ptr]) => ptr.type === 'touch').at(-1)?.[0] ?? null;
+      let keep = null;
+      if (touch && Number.isFinite(touch.clientX) && Number.isFinite(touch.clientY)) {
+        let bestDist = Infinity;
+        for (const [id, ptr] of this.pointers) {
+          if (ptr.type !== 'touch') continue;
+          const d = Math.hypot(ptr.x - touch.clientX, ptr.y - touch.clientY);
+          if (d < bestDist) { bestDist = d; keep = id; }
+        }
+      }
+      if (keep == null) {
+        keep = this.pointers.has(this.lastTouchId)
+          ? this.lastTouchId
+          : [...this.pointers.entries()].filter(([, ptr]) => ptr.type === 'touch').at(-1)?.[0] ?? null;
+      }
       this.pruneTouchPointers(keep);
     };
     for (const type of ['pointerup', 'pointercancel']) this.root.addEventListener(type, release, { signal });
@@ -903,10 +921,18 @@ class Chart {
     globalThis.window?.addEventListener?.('pointerup', release, { signal });
     globalThis.window?.addEventListener?.('pointercancel', release, { signal });
     globalThis.window?.addEventListener?.('blur', () => this.clearPointers(), { signal });
-    document.addEventListener('touchstart', (e) => { if (e.touches.length === 1) keepSingleTouch(); }, { signal, capture: true, passive: true });
-    document.addEventListener('touchmove', (e) => { if (e.touches.length === 1) keepSingleTouch(); }, { signal, capture: true, passive: true });
+    let singleTouchMoves = 0;
+    document.addEventListener('touchstart', (e) => { singleTouchMoves = e.touches.length; if (e.touches.length === 1) keepSingleTouch(e.touches[0]); }, { signal, capture: true, passive: true });
+    document.addEventListener('touchmove', (e) => {
+      singleTouchMoves = e.touches.length;
+      if (e.touches.length === 1 && touchCount() > 1) {
+        const touch = e.touches[0];
+        queueMicrotask(() => { if (singleTouchMoves === 1 && touchCount() > 1) keepSingleTouch(touch); });
+      }
+    }, { signal, capture: true, passive: true });
     for (const type of ['touchend', 'touchcancel']) {
       document.addEventListener(type, (e) => {
+        singleTouchMoves = e.touches.length;
         if (e.touches.length === 0) queueMicrotask(() => { if (touchCount()) this.pruneTouchPointers(null); });
       }, { signal, capture: true, passive: true });
     }
