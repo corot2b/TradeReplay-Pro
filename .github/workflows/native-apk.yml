@@ -81,7 +81,7 @@ jobs:
           trap 'rm -f "$KEYSTORE"' EXIT
           CARGO_APK_RELEASE_KEYSTORE="$KEYSTORE" \
           CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" \
-          cargo apk build -p backframe-native --release
+          cargo apk build -p backframe-native --release --lib
           APK=$(find target/apk -name '*.apk' | head -n 1)
           test -n "$APK"
           "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
