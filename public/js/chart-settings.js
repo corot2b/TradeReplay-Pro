@@ -312,7 +312,7 @@ export function formatChartTime(p, timeFormat, withSeconds = false) {
 
 export function chartCrosshairTimeLabel(chartTimeSec, tzOffsetSec, settings = current, showTime = true, withSeconds = false) {
   if (!Number.isFinite(chartTimeSec)) return '';
-  const p = dateParts(chartTimeSec, tzOffsetSec, settings.symbol.timezone);
+  const p = dateParts(chartTimeSec, tzOffsetSec, !showTime ? 'exchange' : settings.symbol.timezone);
   const dow = settings.scalesAndLines.dayOfWeek && p.dow ? `${p.dow} ` : '';
   const dStr = `${dow}${formatChartDate(p, settings.scalesAndLines.dateFormat)}`;
   if (!showTime) return dStr;

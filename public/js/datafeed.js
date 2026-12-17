@@ -1104,17 +1104,18 @@ class ExnessFeed {
     return result;
   }
 
-  async loadOlder(firstTime, { from = null } = {}) {
+  async loadOlder(firstTime, { from = null, count = 64 } = {}) {
     if (!this.canLoadMore) return [];
     this.pendingAsk = null;
     const beforeUtc = Math.floor(firstTime - this.shift);
     const fromUtc = from != null ? Math.max(0, Math.floor(from - this.shift)) : null;
+    const pageCount = Math.max(1, Math.min(512, Math.round(Number(count) || 64)));
     if ((await dataMode()) !== 'server') {
-      const r = await exnessStaticOlder(this.ticker, this.tf, beforeUtc, { fromUtc, signal: this.ac.signal });
+      const r = await exnessStaticOlder(this.ticker, this.tf, beforeUtc, { fromUtc, count: pageCount, signal: this.ac.signal });
       if (r.done || !r.bars?.length) this.canLoadMore = false;
       return this.shiftBars(r.bars).filter((b) => b.time < firstTime);
     }
-    const q = new URLSearchParams({ symbol: this.full, tf: this.tf.id, before: String(beforeUtc), count: '64' });
+    const q = new URLSearchParams({ symbol: this.full, tf: this.tf.id, before: String(beforeUtc), count: String(pageCount) });
     if (fromUtc != null) q.set('from', String(fromUtc));
     const r = await getJson(apiUrl(`api/exness/older?${q}`), { signal: this.ac.signal });
     this.pendingAsk = r.ask || null;

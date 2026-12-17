@@ -352,14 +352,22 @@ async function ensureMonthRaw(sym, ym, interval, precision, { maxRecentDays = nu
 
   if (!isOngoing) {
     const streamKey = `${sym}|${ym}`;
+    const pickInterval = (full) => (interval === '1h' ? full.bars1h : full.bars1m);
     let entry = activeStreams.get(streamKey);
     if (!entry) {
       const listeners = new Set();
       const entryObj = { bars1m: [], listeners, done: null };
       entryObj.done = (async () => {
         try {
-          const again = await idbGet(STORE_MONTHS, monthKey);
-          if (again?.complete) return unpackBars(again.bars);
+          const [again1m, again1h] = await Promise.all([
+            idbGet(STORE_MONTHS, `${sym}|1m|${ym}`),
+            idbGet(STORE_MONTHS, `${sym}|1h|${ym}`),
+          ]);
+          if (again1m?.complete) {
+            const bars1m = unpackBars(again1m.bars);
+            const bars1h = again1h?.complete ? unpackBars(again1h.bars) : aggregateUtc(bars1m, tfById('1h'));
+            return { bars1m, bars1h };
+          }
           const url = `${EXNESS_BASE}/${encodeURIComponent(sym)}/${y}/${m}/Exness_${encodeURIComponent(sym)}_${y}_${m}.zip`;
           const bars1m = await streamExnessZip1m(url, precision, null, (partial) => {
             entryObj.bars1m = partial.slice();
@@ -369,7 +377,7 @@ async function ensureMonthRaw(sym, ym, interval, precision, { maxRecentDays = nu
           const bars1h = aggregateUtc(bars1m, tfById('1h'));
           await idbPut(STORE_MONTHS, { k: `${sym}|1m|${ym}`, complete: true, ts: Date.now(), bars: packBars(bars1m) }, true);
           await idbPut(STORE_MONTHS, { k: `${sym}|1h|${ym}`, complete: true, ts: Date.now(), bars: packBars(bars1h) }, true);
-          return interval === '1h' ? bars1h : bars1m;
+          return { bars1m, bars1h };
         } finally {
           for (const fn of listeners) fn();
           if (activeStreams.get(streamKey) === entryObj) activeStreams.delete(streamKey);
@@ -402,10 +410,10 @@ async function ensureMonthRaw(sym, ym, interval, precision, { maxRecentDays = nu
         if (signal?.aborted) { onAbort(); return; }
         signal?.addEventListener('abort', onAbort, { once: true });
         entry.listeners.add(check);
-        entry.done.then((full) => finish(resolve, full), (err) => finish(reject, err));
+        entry.done.then((full) => finish(resolve, pickInterval(full)), (err) => finish(reject, err));
       });
     }
-    return entry.done;
+    return entry.done.then(pickInterval);
   }
 
   const entries = await listExnessDir(`${encodeURIComponent(sym)}/${y}/${m}/`, signal);
@@ -476,7 +484,7 @@ export async function exnessStaticOlder(ticker, tf, beforeUtc, { fromUtc = null,
 
   let cursorYm = monthOf(Math.max(0, beforeUtc - 1));
   const chunks = [];
-  let maxMonths = tf.daily ? 8 : 3;
+  let maxMonths = tf.daily ? 12 : (fromUtc != null ? 12 : 3);
 
   while (maxMonths-- > 0 && cursorYm >= minYm) {
     const chunk = await ensureMonthRaw(sym, cursorYm, plan.base.id, meta.precision, { signal }).catch(() => []);
@@ -512,10 +520,12 @@ export async function exnessStaticWindow(ticker, tf, fromUtc, count = 64, signal
   if (cursorYm < minYm) cursorYm = minYm;
 
   const collected = [];
-  const maxSteps = tf.daily ? 14 : 3;
+  const maxSteps = tf.daily ? 24 : 6;
+  const spanSec = Math.max(tf.sec, 60) * (count + 4);
+  const weekendPad = (Math.floor(spanSec / 432000) + 1) * 172800;
   for (let i = 0; i < maxSteps && cursorYm <= nowYm; i++) {
     const startDay = i === 0 && cursorYm === nowYm ? new Date(bucketFrom * 1000).getUTCDate() : null;
-    const untilUtc = bucketFrom + Math.max(tf.sec, 60) * (count + 1);
+    const untilUtc = bucketFrom + spanSec + weekendPad;
     const chunk = await ensureMonthRaw(sym, cursorYm, plan.base.id, meta.precision, {
       sinceDay: startDay,
       untilUtc,

@@ -129,7 +129,7 @@ class TimeScale {
     const times = this.chart.times, t = timestamp(time), n = times.length;
     if (!n) return null;
     const index = lowerBound(times, t);
-    const step = n > 1 ? Math.max(1, times[n - 1] - times[n - 2]) : 60;
+    const step = this.chart.barInterval > 0 ? this.chart.barInterval : (this.chart.barStep || 60);
     if (index === 0) return (t - times[0]) / step;
     if (index === n) return n - 1 + (t - times[n - 1]) / step;
     if (times[index] === t) return index;
@@ -139,7 +139,7 @@ class TimeScale {
     this.chart.syncTimes();
     const times = this.chart.times, n = times.length;
     if (!n || logical == null) return null;
-    const step = n > 1 ? Math.max(1, times[n - 1] - times[n - 2]) : 60;
+    const step = this.chart.barInterval > 0 ? this.chart.barInterval : (this.chart.barStep || 60);
     if (logical < 0) return times[0] + logical * step;
     if (logical >= n - 1) return times[n - 1] + (logical - n + 1) * step;
     const i = Math.floor(logical);
@@ -300,6 +300,16 @@ class Chart {
     this.timesDirty = false;
     const old = this.times, first = old[0], last = old.at(-1);
     this.times = [...new Set(this.series.flatMap((series) => series.times))].sort((a, b) => a - b);
+    let step = 60;
+    if (this.times.length > 1) {
+      let min = Infinity;
+      for (let i = 1; i < this.times.length; i++) {
+        const d = this.times[i] - this.times[i - 1];
+        if (d > 0 && d < min) min = d;
+      }
+      if (Number.isFinite(min)) step = min;
+    }
+    this.barStep = Math.max(1, step);
     if (this.time.range && old.length) {
       const shift = lowerBound(this.times, first);
       const follow = this.time.range.to >= old.length - 2 + (this.config.timeScale.rightOffset || 0);

@@ -262,9 +262,9 @@ function applyHash(state, hash) {
   if (tfIdOf(hash.get('tf'))) state.tf = tfIdOf(hash.get('tf')); // any timeframe: 45m, 4h, 1D…
 }
 
-// What the charts in a layout share: symbol and timeframe off by default,
-// the crosshair on.
-const DEFAULT_SYNC = { symbol: false, interval: false, crosshair: true };
+// What the charts in a layout share: date range, crosshair and replay on by default;
+// symbol and timeframe off by default so panes can show aligned multi-timeframe views.
+const DEFAULT_SYNC = { symbol: false, interval: false, crosshair: true, time: true, replay: true };
 
 // The backtest and live-trading charts are separate workspaces (stored under different keys).
 const CHART_MODE_LIVE_KEY = 'workspaceLive';
@@ -363,6 +363,33 @@ function createView(state) {
       saveWorkspace();
       if (x === activeView) { syncHeader(); syncTitle(); watchlistList.setActive(x.state.symbol); tester.render(); newsPanel.syncSymbol(); optionsPanel.syncSymbol(); }
       trading.onViewChange(x);
+      if (!x.loading && x.bars.length) {
+        if (x === activeView && syncSettings().time) {
+          const r = x.visibleUtcRange();
+          if (r) {
+            for (const v of views) {
+              if (v !== x && v._awaitingTimeSync && !v.loading && v.bars.length) {
+                v._awaitingTimeSync = false;
+                v.syncToUtcRange(r);
+              }
+            }
+          }
+        }
+        if (x._awaitingTimeSync) {
+          const ref = (activeView && activeView !== x && !activeView.loading ? activeView : views.find((v) => v !== x && !v.loading && !v._awaitingTimeSync))?.visibleUtcRange();
+          if (ref) {
+            x._awaitingTimeSync = false;
+            if (syncSettings().time) x.syncToUtcRange(ref);
+          }
+        }
+        if (syncSettings().replay && !x.replay && !x.session && !x.pendingSession && !syncingReplay) {
+          const lead = (sessionView?.replay ? sessionView : activeView?.replay ? activeView : views.find((v) => v !== x && v.replay));
+          if (lead?.replay && !x._startingSyncReplay) {
+            x._startingSyncReplay = true;
+            Promise.resolve(x.startReplayAt(lead.replay.clock, { step: lead.replay.step })).finally(() => { x._startingSyncReplay = false; });
+          }
+        }
+      }
     },
     onStrategy: (x, entry) => tester.onResult(x, entry),
     onAlpacaKey: () => openAlpacaKey(),
@@ -382,6 +409,7 @@ function createView(state) {
         dashboard.running.replayStep = payload;
         dashboard.checkpoint();
       }
+      syncReplayAcross(x, event, payload);
       if (x === activeView) { syncHeader(); syncStatus(); syncTitle(); }
       replayDock.sync();
     },
@@ -389,6 +417,7 @@ function createView(state) {
     onPaperDragPreview: (x, id, price) => trading.onDragPreview(x, id, price),
     onPaperAction: (x, act) => trading.onAction(x, act),
     onCrosshair: syncCrosshair,
+    onTimeRange: (x, range) => syncTimeRange(x, range),
     onSymbol: (x, full) => chartChanged('symbol', x, full),
     onTimeframe: (x, tf) => chartChanged('interval', x, tf),
     onToolChange: (x, tool) => { if (x === activeView) setToolUI(tool); },
@@ -412,9 +441,7 @@ function createView(state) {
 
 function newChartState() {
   const base = activeView?.state || ws.charts[0] || normalizeChartState();
-  const used = new Set(ws.charts.map((s) => s.symbol));
-  const symbol = symbolsOf(watchSymbols).find((s) => !used.has(s)) || base.symbol;
-  return cloneChartState(base, { symbol, compares: [] });
+  return cloneChartState(base, { symbol: base.symbol, compares: [] });
 }
 
 function applyLayout(id) {
@@ -426,10 +453,21 @@ function applyLayout(id) {
     if (v === activeView) activeView = null;
     v.destroy();
   }
+  const sync = syncSettings();
+  const refView = activeView;
+  const refRange = sync.time ? refView?.visibleUtcRange() : null;
+  const refReplayLead = sync.replay ? (sessionView?.replay ? sessionView : refView?.replay ? refView : views.find((x) => x.replay)) : null;
   for (let i = views.length; i < layout.n; i++) {
     const v = createView(ws.charts[i]);
     ws.charts[i] = v.state;
+    if (refRange) {
+      v._pendingVisibleUtc = refRange;
+      v._awaitingTimeSync = true;
+    }
     views.push(v);
+    if (refReplayLead?.session) {
+      v.beginSession({ ...refReplayLead.session, symbol: v.state.symbol, tf: v.state.tf, cursor: refReplayLead.replayCursor() });
+    }
     v.load();
   }
   chartsEl.dataset.layout = layout.id;
@@ -437,6 +475,14 @@ function applyLayout(id) {
   renderPanes();
   setMaximized(null);
   setActive(views[Math.min(ws.active, layout.n - 1)], true);
+  if (sync.time && views.length > 1) {
+    const r = activeView?.visibleUtcRange();
+    for (const v of views) {
+      if (v === activeView) continue;
+      if (r && !v.loading && v.bars.length) { v._awaitingTimeSync = false; v.syncToUtcRange(r); }
+      else v._awaitingTimeSync = true;
+    }
+  }
   renderLayoutMenu();
   saveWorkspace();
 }
@@ -567,6 +613,7 @@ chartsEl.addEventListener('dblclick', (e) => {
 function setActive(v, force = false) {
   if (!v || (v === activeView && !force)) return;
   if (activeView && activeView !== v) {
+    if (activeView.replay?.playing && syncSettings().replay) activeView.pauseReplay();
     activeView.cancelDrawing();
     activeView.setTool('cursor');
   }
@@ -595,14 +642,16 @@ function setMaximized(v) {
 
 /** Mirror the crosshair (by real time) on the other charts. */
 function syncCrosshair(src, param) {
-  if (views.length < 2 || !syncSettings().crosshair) return;
+  if ((views.length < 2 && !syncChannel) || !syncSettings().crosshair) return;
   if (param.point && param.time != null) {
     crosshairOwner = src;
     const utc = src.utcAt(param.time);
     for (const v of views) if (v !== src) v.showCrosshairAt(utc);
+    syncChannel?.postMessage({ kind: 'crosshair', value: utc });
   } else if (crosshairOwner === src) {
     crosshairOwner = null;
     for (const v of views) if (v !== src) v.showCrosshairAt(null);
+    syncChannel?.postMessage({ kind: 'crosshair', value: null });
   }
 }
 
@@ -613,12 +662,56 @@ function popout(v) {
 }
 
 // --- Sync across charts (Layout menu) ------------------------------------------------
-// When the active chart's symbol or timeframe changes and that kind of sync is on, every
-// other chart follows, including pop-out windows (through a BroadcastChannel). Pop-outs use
-// the main window's settings.
+// When the active chart's symbol, timeframe, time range, crosshair or replay changes and that kind
+// of sync is on, every other chart follows, including pop-out windows (through a BroadcastChannel).
 const syncSettings = () => (POPOUT ? { ...DEFAULT_SYNC, ...store.get('workspace', null)?.sync } : ws.sync);
 const syncChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tradereplay-sync') : null;
 let following = false;
+let syncingTime = false;
+let syncingReplay = false;
+
+function syncTimeRange(src, range, broadcast = true) {
+  if (syncingTime || !range || !syncSettings().time) return;
+  syncingTime = true;
+  try {
+    for (const v of views) if (v !== src) v.syncToUtcRange(range);
+    if (broadcast) syncChannel?.postMessage({ kind: 'time', value: range });
+  } finally {
+    syncingTime = false;
+  }
+}
+
+function syncReplayAcross(src, event, payload) {
+  if (syncingReplay || views.length < 2 || !syncSettings().replay) return;
+  syncingReplay = true;
+  try {
+    if (event === 'clock' || event === 'bar' || event === 'start' || event === 'resume') {
+      const clock = src.replay?.clock;
+      if (Number.isFinite(clock)) {
+        for (const v of views) {
+          if (v === src) continue;
+          if (v.replay) {
+            if (v.replay.playing) v.pauseReplay();
+            v.setReplayClock(clock);
+          } else if (!v.loading && v.bars.length && !v._startingSyncReplay) {
+            v._startingSyncReplay = true;
+            Promise.resolve(v.startReplayAt(clock, { step: src.replay?.step })).finally(() => { v._startingSyncReplay = false; });
+          }
+        }
+      }
+    } else if (event === 'pause') {
+      for (const v of views) if (v !== src && v.replay?.playing) v.pauseReplay();
+    } else if (event === 'stop' || event === 'cancel') {
+      for (const v of views) if (v !== src && (v.replay || v.replayPick || v.session)) v.stopReplay();
+    } else if (event === 'step') {
+      for (const v of views) if (v !== src) v.setReplayStep(payload);
+    } else if (event === 'rate') {
+      for (const v of views) if (v !== src) v.setReplayRate(payload);
+    }
+  } finally {
+    syncingReplay = false;
+  }
+}
 
 function followAll(kind, value, src) {
   following = true; // the charts that follow must not broadcast in turn
@@ -642,6 +735,10 @@ if (syncChannel) {
   syncChannel.onmessage = (e) => {
     const { kind, value } = e.data || {};
     if ((kind === 'symbol' || kind === 'interval') && syncSettings()[kind]) followAll(kind, value, null);
+    else if (kind === 'time' && syncSettings().time) syncTimeRange(null, value, false);
+    else if (kind === 'crosshair' && syncSettings().crosshair) {
+      for (const v of views) v.showCrosshairAt(value ?? null);
+    }
   };
 }
 
@@ -656,6 +753,14 @@ function setSync(kind, on) {
   // Turning it on brings every chart in line with the active one right away.
   if (kind === 'symbol') chartChanged('symbol', activeView, activeView.state.symbol);
   if (kind === 'interval') chartChanged('interval', activeView, activeView.state.tf);
+  if (kind === 'time') {
+    const range = activeView.visibleUtcRange();
+    if (range) syncTimeRange(activeView, range);
+  }
+  if (kind === 'replay') {
+    const lead = activeView.replay ? activeView : views.find((v) => v.replay);
+    if (lead) syncReplayAcross(lead, 'start');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1174,7 +1279,7 @@ applyAppearance();
 const layoutMenu = $('#layout-menu');
 function renderLayoutMenu() {
   const sync = ws.sync || DEFAULT_SYNC;
-  const linked = sync.symbol || sync.interval;
+  const linked = sync.symbol || sync.interval || sync.time || sync.replay;
   $('#layout-btn').innerHTML = `${layoutIcon(ws.layout)}<span>${esc(t('app.hdr.layout'))}</span>${linked ? `<i class="sync-dot" title="${esc(t('app.layout.synced'))}"></i>` : ''}`;
   $('#layout-btn').title = linked ? t('app.hdr.layoutTipSynced') : t('app.hdr.layoutTip');
   const check = (kind, label, hint) => `<label class="menu-check" title="${esc(hint)}">
@@ -1188,7 +1293,9 @@ function renderLayoutMenu() {
     + `<div class="menu-sep"></div><div class="menu-title">${esc(t('app.layout.sync'))}</div>
     ${check('symbol', t('common.symbol'), t('app.layout.syncSymbolTip'))}
     ${check('interval', t('app.hdr.timeframe'), t('app.layout.syncIntervalTip'))}
-    ${check('crosshair', t('app.layout.crosshair'), t('app.layout.syncCrosshairTip'))}`
+    ${check('crosshair', t('app.layout.crosshair'), t('app.layout.syncCrosshairTip'))}
+    ${check('time', t('app.layout.time'), t('app.layout.syncTimeTip'))}
+    ${check('replay', t('app.layout.replay'), t('app.layout.syncReplayTip'))}`
     + (POPOUT ? '' : `<div class="menu-sep"></div><div class="menu-title">${esc(t('tpl.layouts'))}</div>
     <div class="tpl-box">${savedListHtml({
       items: templates.list('layout').map((e) => ({ id: e.id, name: e.name, note: layoutOf(e.data.layout).title })),
@@ -2112,22 +2219,38 @@ if (!POPOUT) {
       if (chartMode !== 'backtest') switchChartMode('backtest'); // sessions belong to the backtest chart
       if (activeView) {
         sessionView = activeView;
-        if (activeView.replay) activeView.stopReplay();
-        if (session.symbol && session.symbol !== activeView.state.symbol) {
-          activeView.setSymbol(session.symbol);
+        syncingReplay = true;
+        try {
+          const targets = syncSettings().replay ? views : [activeView];
+          for (const v of targets) if (v.replay || v.replayPick) v.stopReplay();
+          if (session.symbol && session.symbol !== activeView.state.symbol) {
+            activeView.setSymbol(session.symbol);
+          }
+          if (session.tf && tfIdOf(session.tf)) {
+            activeView.setTimeframe(tfIdOf(session.tf));
+          }
+          if (session.balance && trading?.live) {
+            trading.live.reset({
+              balance: session.balance,
+              ...(session.leverage != null ? { leverage: session.leverage } : {}),
+              ...(session.enforceMargin != null ? { enforceMargin: Boolean(session.enforceMargin) } : {}),
+            });
+          }
+          // Bind the session's period and resume from its saved cursor (if any) once data is in.
+          activeView.beginSession(session);
+          if (syncSettings().replay) {
+            const syncSym = syncSettings().symbol;
+            const syncTf = syncSettings().interval;
+            for (const v of views) {
+              if (v === activeView) continue;
+              if (syncSym && session.symbol && session.symbol !== v.state.symbol) v.setSymbol(session.symbol);
+              if (syncTf && session.tf && tfIdOf(session.tf)) v.setTimeframe(tfIdOf(session.tf));
+              v.beginSession({ ...session, symbol: v.state.symbol, tf: v.state.tf });
+            }
+          }
+        } finally {
+          syncingReplay = false;
         }
-        if (session.tf && tfIdOf(session.tf)) {
-          activeView.setTimeframe(tfIdOf(session.tf));
-        }
-        if (session.balance && trading?.live) {
-          trading.live.reset({
-            balance: session.balance,
-            ...(session.leverage != null ? { leverage: session.leverage } : {}),
-            ...(session.enforceMargin != null ? { enforceMargin: Boolean(session.enforceMargin) } : {}),
-          });
-        }
-        // Bind the session's period and resume from its saved cursor (if any) once data is in.
-        activeView.beginSession(session);
         syncHeader();
         saveWorkspace();
       }

@@ -213,6 +213,28 @@ fn fetch(gen: u64, symbol: String, interval: String) -> Msg {
     }
 }
 
+fn synth_hash(mut x: u64) -> f64 {
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    x ^= x >> 33;
+    (x >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+}
+
+fn synth_price(base: f64, sym_seed: u64, t: i64) -> f64 {
+    let min = t.div_euclid(60) as f64;
+    let trend = (min / 480.0).sin() * 0.035
+        + (min / 140.0).cos() * 0.018
+        + (min / 37.0).sin() * 0.007;
+    let m0 = t.div_euclid(60);
+    let frac = t.rem_euclid(60) as f64 / 60.0;
+    let n0 = synth_hash(sym_seed ^ (m0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let n1 = synth_hash(sym_seed ^ ((m0 + 1) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let noise = (n0 * (1.0 - frac) + n1 * frac) * 0.008;
+    (base * (1.0 + trend + noise)).max(base * 0.25)
+}
+
 fn synthetic(symbol: &str, sec: i64, count: i64) -> Vec<Bar> {
     let base = match symbol {
         "ETHUSDT" => 3_050.0,
@@ -223,25 +245,32 @@ fn synthetic(symbol: &str, sec: i64, count: i64) -> Vec<Bar> {
         _ => 92_000.0,
     };
     let vol_base = if base > 100.0 { 12.0 } else { 900_000.0 };
+    let sym_seed = symbol.bytes().fold(0x2545_F491_4F6C_DD1Du64, |acc, b| {
+        acc.wrapping_mul(16_777_619) ^ b as u64
+    });
 
+    let step = sec.max(1);
     let now = chrono::Utc::now().timestamp();
-    let start = now - sec * (count - 1);
-    let mut seed = 0x2545_F491_4F6C_DD1Du64;
-    let mut price = base;
+    let end = now.div_euclid(step) * step;
+    let start = end - step * (count - 1);
     let mut bars = Vec::with_capacity(count as usize);
 
     for i in 0..count {
-        seed = seed
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        let r = ((seed >> 11) as f64 / (1u64 << 53) as f64) - 0.5;
-        let open = price;
-        let close = (open * (1.0 + r * 0.012)).max(base * 0.25);
-        let high = open.max(close) * (1.0 + r.abs() * 0.004);
-        let low = open.min(close) * (1.0 - r.abs() * 0.004);
-        let volume = vol_base * (0.35 + r.abs() * 2.2);
+        let t = start + i * step;
+        let open = synth_price(base, sym_seed, t);
+        let close = synth_price(base, sym_seed, t + step);
+        let mut high = open.max(close);
+        let mut low = open.min(close);
+        let samples = 16i64;
+        for s in 1..samples {
+            let p = synth_price(base, sym_seed, t + (step * s) / samples);
+            high = high.max(p);
+            low = low.min(p);
+        }
+        let r = synth_hash(sym_seed ^ (t as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)).abs();
+        let volume = vol_base * (0.35 + r * 2.2) * (step as f64 / 900.0).max(0.25);
         bars.push(Bar {
-            time: start + i * sec,
+            time: t,
             utc_time: None,
             open,
             high,
@@ -249,7 +278,6 @@ fn synthetic(symbol: &str, sec: i64, count: i64) -> Vec<Bar> {
             close,
             volume,
         });
-        price = close;
     }
     bars
 }

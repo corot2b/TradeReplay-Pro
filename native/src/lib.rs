@@ -75,7 +75,6 @@ impl App {
             return;
         }
         self.session.interval = interval.to_string();
-        self.chart.interval_sec = secs_for(interval);
         self.reload(ctx);
     }
 

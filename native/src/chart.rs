@@ -87,23 +87,115 @@ impl Default for Chart {
     }
 }
 
+fn idx_to_time(bars: &[Bar], interval_sec: i64, idx: f32) -> f64 {
+    let n = bars.len();
+    let step = interval_sec.max(1) as f64;
+    let idx64 = idx as f64;
+    if idx64 <= 0.0 {
+        return bars[0].time as f64 + idx64 * step;
+    }
+    let last_idx = (n - 1) as f64;
+    if idx64 >= last_idx {
+        return bars[n - 1].time as f64 + (idx64 - last_idx) * step;
+    }
+    let i = (idx64.floor() as usize).min(n - 2);
+    let t0 = bars[i].time as f64;
+    let t1 = bars[i + 1].time as f64;
+    t0 + (idx64 - i as f64) * (t1 - t0)
+}
+
+fn time_to_idx(bars: &[Bar], interval_sec: i64, t: f64) -> f32 {
+    let n = bars.len();
+    let step = interval_sec.max(1) as f64;
+    let first = bars[0].time as f64;
+    let last = bars[n - 1].time as f64;
+    if t <= first {
+        return ((t - first) / step) as f32;
+    }
+    if t >= last {
+        return ((n - 1) as f64 + (t - last) / step) as f32;
+    }
+    let pos = bars.partition_point(|b| (b.time as f64) < t);
+    if pos == 0 {
+        return 0.0;
+    }
+    if pos >= n {
+        return (n - 1) as f32;
+    }
+    if (bars[pos].time as f64 - t).abs() < 1e-6 {
+        return pos as f32;
+    }
+    let t0 = bars[pos - 1].time as f64;
+    let t1 = bars[pos].time as f64;
+    let span = (t1 - t0).max(1.0);
+    ((pos - 1) as f64 + (t - t0) / span) as f32
+}
+
 impl Chart {
     pub fn set_bars(&mut self, bars: Vec<Bar>, live: bool, interval_sec: i64) {
         let keep_replay = self.replay.enabled;
+        let new_sec = interval_sec.max(1);
+        let prev_vis = self.view.visible;
+        let prev_range = if !self.bars.is_empty() {
+            let old_end = self.end();
+            let right = old_end - self.view.offset;
+            let left = right - prev_vis;
+            Some((
+                idx_to_time(&self.bars, self.interval_sec, left),
+                idx_to_time(&self.bars, self.interval_sec, right),
+            ))
+        } else {
+            None
+        };
+        let prev_cursor_end = if keep_replay {
+            self.bars
+                .get(self.replay.cursor)
+                .map(|b| b.time + self.interval_sec.max(1))
+        } else {
+            None
+        };
+
         self.bars = bars;
-        self.interval_sec = interval_sec.max(1);
+        self.interval_sec = new_sec;
         self.live = live;
         self.view.price_center = None;
         self.view.price_zoom = 1.0;
         let len = self.bars.len();
         self.replay.cursor = len.saturating_sub(1);
         if keep_replay && len > 20 {
-            self.replay.cursor = len * 2 / 3;
+            if let Some(target_end) = prev_cursor_end {
+                let pos = self.bars.partition_point(|b| b.time + new_sec <= target_end);
+                self.replay.cursor = if pos > 0 { (pos - 1).min(len - 1) } else { 0 };
+            } else {
+                self.replay.cursor = len * 2 / 3;
+            }
             self.replay.enabled = true;
-            self.view.offset = (len - 1 - self.replay.cursor) as f32;
         } else {
             self.replay.enabled = false;
-            self.view.offset = 0.0;
+        }
+
+        let new_end = self.end();
+        let mut restored = false;
+        if let (Some((vis_from, vis_to)), Some(first_b), Some(last_b)) =
+            (prev_range, self.bars.first(), self.bars.last())
+        {
+            let data_from = first_b.time as f64;
+            let data_to = (last_b.time + new_sec) as f64;
+            if vis_to >= data_from && vis_from <= data_to {
+                let left_i = time_to_idx(&self.bars, new_sec, vis_from);
+                let right_i = time_to_idx(&self.bars, new_sec, vis_to);
+                self.view.visible = (right_i - left_i).clamp(16.0, 260.0);
+                self.view.offset = new_end - right_i;
+                self.clamp_offset();
+                restored = true;
+            }
+        }
+        if !restored {
+            if self.replay.enabled && len > 0 {
+                self.view.offset = (len - 1 - self.replay.cursor) as f32;
+            } else {
+                self.view.offset = 0.0;
+            }
         }
         self.replay.playing = false;
         self.replay.accum = 0.0;
@@ -751,5 +843,54 @@ mod tests {
         assert_eq!(fmt_price(92_123.456), "92123.46");
         assert_eq!(fmt_vol(1_500.0), "1.5K");
         assert_eq!(time_label(1_700_000_000, 900).len(), 5);
+    }
+
+    #[test]
+    fn timeframe_switch_preserves_replay_cursor_and_time_window() {
+        let base_t = 1_700_000_000i64;
+        let bars_1h: Vec<Bar> = (0..120)
+            .map(|i| Bar {
+                time: base_t + i as i64 * 3600,
+                utc_time: None,
+                open: 100.0,
+                high: 101.0,
+                low: 99.0,
+                close: 100.5,
+                volume: 10.0,
+            })
+            .collect();
+        let bars_15m: Vec<Bar> = (0..480)
+            .map(|i| Bar {
+                time: base_t + i as i64 * 900,
+                utc_time: None,
+                open: 100.0,
+                high: 101.0,
+                low: 99.0,
+                close: 100.5,
+                volume: 5.0,
+            })
+            .collect();
+
+        let mut chart = Chart::default();
+        chart.set_bars(bars_1h, true, 3600);
+        chart.replay.enabled = true;
+        chart.replay.cursor = 60; // ends at base_t + 61 * 3600
+        chart.view.visible = 40.0;
+        chart.view.offset = 0.0;
+
+        chart.set_bars(bars_15m, true, 900);
+        assert!(chart.replay.enabled);
+        let expected_end = base_t + 61 * 3600;
+        assert_eq!(
+            chart.bars[chart.replay.cursor].time + 900,
+            expected_end,
+            "15m replay cursor should end at the same UTC instant as 1h"
+        );
+        let right_idx = chart.end() - chart.view.offset;
+        let right_time = idx_to_time(&chart.bars, chart.interval_sec, right_idx);
+        assert!(
+            (right_time - expected_end as f64).abs() <= 900.0,
+            "visible right edge stayed at {right_time} vs {expected_end}"
+        );
     }
 }

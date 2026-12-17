@@ -911,6 +911,16 @@ export class ChartView {
       this.syncAlpacaHint(range);
       this.positionPaperHud();
       this.applyHighLowLines();
+      if (!this.loading && this.bars.length && Date.now() >= (this._suppressRangeUntil || 0)) {
+        const cur = captureVisibleUtcRange(this.chart.timeScale(), (time) => this.utcAt(time));
+        const tgt = this._syncTargetUtc;
+        const matched = cur && tgt && Math.abs(cur.from - tgt.from) <= Math.max(1, this.tf.sec * 0.05)
+          && Math.abs(cur.to - tgt.to) <= Math.max(1, this.tf.sec * 0.05);
+        if (!matched) {
+          this._syncTargetUtc = null;
+          this.hooks.onTimeRange?.(this, cur);
+        }
+      }
     });
     this.q('.lg-buy-sell').addEventListener('click', (e) => {
       const side = e.target.closest('[data-bs]')?.dataset.bs;
@@ -1954,9 +1964,13 @@ export class ChartView {
     const id = tfIdOf(tf);
     if (!id || id === this.state.tf) return;
     this._fillRestoredWindow = false;
-    this._pendingVisibleUtc = getChartSettings().scalesAndLines.keepTimeRange
-      ? captureVisibleUtcRange(this.chart.timeScale(), (time) => this.utcAt(time))
-      : null;
+    const keep = getChartSettings().scalesAndLines.keepTimeRange;
+    if (!keep) {
+      this._pendingVisibleUtc = null;
+    } else if (!this._pendingVisibleUtc || (!this.loading && this.bars.length)) {
+      const captured = captureVisibleUtcRange(this.chart.timeScale(), (time) => this.utcAt(time));
+      if (captured) this._pendingVisibleUtc = captured;
+    }
     this.state.tf = id;
     this.load();
     this.hooks.onTimeframe?.(this, id);
@@ -2059,6 +2073,41 @@ export class ChartView {
     const p = this.mainPoint(i);
     this.chart.setCrosshairPosition(p.close ?? p.value, p.time, this.main);
     this.updateLegend({ time: p.time });
+  }
+
+  visibleUtcRange() {
+    if (this.loading || !this.bars.length) return null;
+    return captureVisibleUtcRange(this.chart.timeScale(), (time) => this.utcAt(time));
+  }
+
+  syncToUtcRange(range, { backfill = true } = {}) {
+    if (!range || !Number.isFinite(range.from) || !Number.isFinite(range.to)) return false;
+    if (this.loading) {
+      this._pendingVisibleUtc = { from: range.from, to: range.to };
+      return false;
+    }
+    if (!this.bars.length) return false;
+    const tz = this.meta?.tzOffset || 0;
+    this.chart.barInterval = this.tf.sec;
+    const spanSec = Math.max(this.tf.sec * 20, range.to - range.from);
+    const maxSpanSec = this.tf.sec * 1500;
+    const clampedFrom = spanSec > maxSpanSec ? range.to - maxSpanSec : range.from;
+    const target = { from: clampedFrom, to: range.to };
+    const cur = this.visibleUtcRange();
+    if (cur && Math.abs(cur.from - target.from) < Math.max(1, this.tf.sec * 0.05)
+      && Math.abs(cur.to - target.to) < Math.max(1, this.tf.sec * 0.05)) {
+      return true;
+    }
+    this._syncTargetUtc = target;
+    this._suppressRangeUntil = Date.now() + 150;
+    if (!restoreVisibleUtcRange(this.chart.timeScale(), target, tz)) return false;
+    const r = this.chart.timeScale().getVisibleLogicalRange();
+    if (r && r.to - r.from < 20) this.chart.timeScale().setVisibleLogicalRange({ from: r.to - 20, to: r.to });
+    if (backfill && target.from < this.bars[0].time - tz && !this.replay && this.feed?.canLoadMore && !this.loadingOlder && !this.feed?.pendingAsk) {
+      const needCount = Math.min(512, Math.max(64, Math.ceil((this.bars[0].time - tz - target.from) / this.tf.sec) + 32));
+      this.loadOlder({ from: target.from + tz, count: needCount });
+    }
+    return true;
   }
 
   /** Price-alert lines for this chart's symbol. */
@@ -2353,6 +2402,25 @@ export class ChartView {
           bars = older.concat(bars);
         }
       }
+      if (!cached && !this.replay && this._pendingVisibleUtc?.from != null && bars.length && typeof f.loadOlder === 'function') {
+        // Switching to a finer timeframe on a scrolled/zoomed live chart: fetch older candles down
+        // to the preserved UTC window before rendering so the chart stays aligned instead of resetting to today.
+        const tz = this.meta.tzOffset || 0;
+        const pending = this._pendingVisibleUtc;
+        const maxBackSec = tf.sec * 3500;
+        const reachTo = pending.to ?? pending.from;
+        const targetFrom = bars[0].time - tz <= reachTo
+          ? Math.max(pending.from, reachTo - maxBackSec)
+          : pending.from;
+        const maxPages = bars[0].time - tz > reachTo ? 16 : 8;
+        for (let k = 0; k < maxPages && f.canLoadMore && !f.pendingAsk && bars[0].time - tz > targetFrom; k++) {
+          const needCount = Math.min(512, Math.max(64, Math.ceil((bars[0].time - tz - targetFrom) / tf.sec) + 32));
+          const older = await f.loadOlder(bars[0].time, { from: targetFrom + tz, count: needCount }).catch(() => []);
+          if (gen !== this.loadGen) { f.close(); return; }
+          if (!older.length || older[0].time >= bars[0].time) break;
+          bars = older.concat(bars);
+        }
+      }
       // Keep pre-start historical context so prior price action is visible, while dropping bars at/after `end`.
       this.sessionPool = null;
       this.sessionTailTime = bars[0]?.time ?? null;
@@ -2439,7 +2507,7 @@ export class ChartView {
     return run;
   }
 
-  async loadOlderNow({ from = null } = {}) {
+  async loadOlderNow({ from = null, count } = {}) {
     if (this.destroyed || !this.bars.length) return 0;
     this.loadingOlder = true;
     const f = this.feed, gen = this.loadGen;
@@ -2447,7 +2515,8 @@ export class ChartView {
     let added = 0;
     try {
       const first = this.bars[0].time;
-      const older = (await f.loadOlder(first, { from })).filter((b) => b.time < first);
+      const opts = count != null ? { from, count } : { from };
+      const older = (await f.loadOlder(first, opts)).filter((b) => b.time < first);
       if (gen === this.loadGen && from == null && f.pendingAsk && !this.histDeclined) this.askHistory(f.pendingAsk, { resume: () => this.loadOlder() });
       // The short history Yahoo keeps for a US stock ran out (the bar saying so waits for its oldest bar to be on screen).
       if (gen === this.loadGen && from == null && !older.length && f.alpacaHint) { this.historyEnd = 'alpaca'; this.syncAlpacaHint(); }
@@ -2457,6 +2526,7 @@ export class ChartView {
         this.replay.all = older.concat(this.replay.all);
         this.replay.idx += older.length;
       }
+      this._suppressRangeUntil = Date.now() + 150;
       this.renderAll(false); // the chart keeps its scroll position when data is prepended
       added = older.length;
       return added;
@@ -2483,7 +2553,11 @@ export class ChartView {
     const r = range || this.chart.timeScale().getVisibleLogicalRange();
     if (!r) return;
     const ahead = this.feed.initialContext === 0 ? 10 : this.feed.server === false ? 40 : Math.max(1000, 3 * (r.to - r.from));
-    if (r.from < ahead) this.loadOlder();
+    if (r.from < 0) {
+      this.loadOlder({ count: Math.min(512, Math.max(64, Math.ceil(-r.from) + 64)) });
+    } else if (r.from < ahead) {
+      this.loadOlder();
+    }
   }
 
   /**
@@ -2591,6 +2665,7 @@ export class ChartView {
     this.seriesLen = this.bars.length;
     this.drawings.setBars(this.bars);
     this.sessionBreaks?.requestUpdate();
+    this.chart.barInterval = this.tf.sec;
     this.chart.applyOptions({ timeScale: { timeVisible: !this.tf.daily } });
     if (resetView && this.bars.length && !this.restoreTimeframeRange()) this.resetView();
     this.applyAuxLines();
@@ -2606,16 +2681,26 @@ export class ChartView {
     const range = this._pendingVisibleUtc;
     if (!range || !this.bars.length) return false;
     const tz = this.meta?.tzOffset || 0;
+    this.chart.barInterval = this.tf.sec;
     const first = this.bars[0].time - tz;
     const last = this.bars[this.bars.length - 1].time - tz + this.tf.sec;
     if (range.to < first || range.from > last) return false;
     for (const series of [this.main, ...[...this.live.values()].flatMap((entry) => entry.series.map(({ api }) => api))]) {
       try { series.priceScale().applyOptions({ autoScale: true }); } catch { /* series without a scale */ }
     }
+    this._suppressRangeUntil = Date.now() + 150;
     if (!restoreVisibleUtcRange(this.chart.timeScale(), range, tz)) return false;
     this._pendingVisibleUtc = null;
-    const r = this.chart.timeScale().getVisibleLogicalRange();
-    if (r && r.to - r.from < 20) this.chart.timeScale().setVisibleLogicalRange({ from: r.to - 20, to: r.to });
+    let r = this.chart.timeScale().getVisibleLogicalRange();
+    if (r) {
+      const maxRight = Math.max(20, Math.round((r.to - r.from) * 0.25));
+      if (r.to > this.bars.length - 1 + maxRight && range.to > last) {
+        const rightPad = Math.max(6, Math.min(maxRight, this.chart.timeScale().options().rightOffset ?? 10));
+        r = { from: Math.min(r.from, this.bars.length - 1), to: this.bars.length - 1 + rightPad };
+        this.chart.timeScale().setVisibleLogicalRange(r);
+      }
+      if (r.to - r.from < 20) this.chart.timeScale().setVisibleLogicalRange({ from: r.to - 20, to: r.to });
+    }
     const visible = this.chart.timeScale().getVisibleLogicalRange();
     if (visible && visible.from < 0) this._fillRestoredWindow = true;
     return true;
@@ -2890,7 +2975,9 @@ export class ChartView {
       preview = inside.findIndex((b) => this.utcAt(b.time) >= start);
     }
     this.bars = preview >= 0 ? inside.slice(0, preview + 1) : inside;
+    this._pendingVisibleUtc = null;
     this.renderAll(true);
+    this._fillRestoredWindow = false;
 
     // Fetch historical context before the start/cursor plus bars from the session start onward.
     const anchor = resume ? cursor.clock : start;
@@ -3328,7 +3415,7 @@ export class ChartView {
 
   /** The sub-timeframe that fits the replay step (or the finest below the chart for sub-minute steps). */
   microTimeframe(step = this.replay?.step || this.replayStepSec) {
-    const subs = ['1h', '30m', '15m', '5m', '1m']
+    const subs = ['1D', '4h', '1h', '30m', '15m', '5m', '1m']
       .map((id) => tfById(id))
       .filter((t) => t && t.sec < this.tf.sec && this.tf.sec % t.sec === 0);
     return subs.find((t) => t.sec <= step) || subs[subs.length - 1] || null;
@@ -3339,14 +3426,19 @@ export class ChartView {
    * feed's live bars (Yahoo's 7-day 1m, current-month crypto, or non-windowed exchanges).
    */
   async loadReplayMicro(r, from) {
-    const micro = this.microTimeframe(r.step);
+    const effectiveStep = r.step < this.tf.sec ? r.step : 60;
+    const micro = this.microTimeframe(effectiveStep);
     if (!micro || !this.feed) return;
+    const formBar = r.all?.[r.idx + 1];
+    const microFrom = formBar ? this.utcAt(formBar.time) : from;
+    if (r._microTarget === microFrom) return;
+    r._microTarget = microFrom;
     const feed = createFeed(this.state.symbol, micro);
-    const chartFrom = Math.max(0, from + (this.meta.tzOffset || 0));
+    const chartFrom = Math.max(0, microFrom + (this.meta.tzOffset || 0));
     try {
       // loadWindow reads downloaded history; a fresh feed hasn't asked for it yet.
       if (!feed.history) feed.history = await historyReady();
-      const microCount = Math.min(512, Math.max(64, Math.ceil(this.tf.sec / micro.sec) + 2));
+      const microCount = Math.min(1500, Math.max(64, Math.ceil(this.tf.sec / micro.sec) + 2));
       const w = feed.loadWindow ? await feed.loadWindow(chartFrom, microCount).catch(() => null) : null;
       let bars = w?.bars || [];
       const more = !!w?.more;
@@ -3359,12 +3451,15 @@ export class ChartView {
           bars = mergeReplayBars(bars, init.bars);
         }
       }
-      if (this.replay !== r || this.microTimeframe(r.step)?.id !== micro.id) { feed.close(); return; }
+      const curStep = r.step < this.tf.sec ? r.step : 60;
+      if (this.replay !== r || r._microTarget !== microFrom || this.microTimeframe(curStep)?.id !== micro.id) { feed.close(); return; }
       if (!bars.length) { feed.close(); return; }
       const shift = !micro.daily && this.tf.daily ? (initMeta?.tzOffset ?? feed.shift ?? feed.tzOffset ?? 0) : (this.meta.tzOffset || 0);
       r.micro = { tf: micro, feed, bars, more, shift, fetching: false };
       this.updateReplayMicro(r);
-    } catch { feed.close(); }
+    } catch { feed.close(); } finally {
+      if (r._microTarget === microFrom) r._microTarget = null;
+    }
   }
 
   topUpReplayMicro(r) {
@@ -3383,7 +3478,7 @@ export class ChartView {
   }
 
   updateReplayMicro(r) {
-    if (!r || r.step >= this.tf.sec) return;
+    if (!r) return;
     const formIdx = r.idx + 1;
     if (formIdx >= r.all.length) return;
     const form = r.all[formIdx];
@@ -3420,7 +3515,9 @@ export class ChartView {
   }
 
   closeReplayMicro(r) {
-    if (!r?.micro) return;
+    if (!r) return;
+    r._microTarget = null;
+    if (!r.micro) return;
     try { r.micro.feed.close(); } catch { /* already gone */ }
     r.micro = null;
   }
@@ -3451,6 +3548,88 @@ export class ChartView {
     this.hooks.onReplay?.(this, 'stop', notice);
   }
 
+  /** Starts replay on a chart at a specific UTC clock (used when syncing across multiple panes). */
+  async startReplayAt(clock, { step } = {}) {
+    if (!this.feed || !Number.isFinite(clock) || this.loading) return false;
+    if (this.replay) return this.setReplayClock(clock);
+    const gen = this.loadGen;
+    const tz = this.meta.tzOffset || 0;
+    const visibleRange = this.visibleUtcRange();
+    let source = (this.sessionPool || this.bars || []).slice();
+    const needFrom = Math.min(clock - 300 * this.tf.sec, visibleRange?.from ?? clock);
+    if (!source.length || this.utcAt(source[0].time) > needFrom || this.utcAt(source[source.length - 1].time) + this.tf.sec < clock) {
+      if (this.feed.loadWindow) {
+        const through = Math.max(clock, visibleRange?.to ?? clock);
+        const count = Math.max(128, Math.min(5000, Math.ceil((through - needFrom) / this.tf.sec) + 4));
+        const w = await this.feed.loadWindow(Math.max(0, needFrom + tz), count).catch(() => null);
+        if (gen !== this.loadGen || this.destroyed) return false;
+        if (w?.bars?.length) source = mergeReplayBars(w.bars, source);
+      } else if (this.feed.canLoadMore && typeof this.feed.loadOlder === 'function') {
+        for (let k = 0; k < 16 && this.feed.canLoadMore && (!source.length || this.utcAt(source[0].time) > needFrom); k++) {
+          const curFirst = source[0]?.time ?? (clock + tz + this.tf.sec);
+          const older = await this.feed.loadOlder(curFirst, { from: needFrom + tz, count: 512 }).catch(() => []);
+          if (gen !== this.loadGen || this.destroyed) return false;
+          if (!older.length) break;
+          source = mergeReplayBars(older, source);
+        }
+      }
+    }
+    if (!source.length) return false;
+    let i = source.length - 1;
+    while (i >= 0 && source[i].time - tz + this.tf.sec > clock + 1) i--;
+    if (i < 0) return false;
+    this.startReplay(i, source, { clock, step });
+    if (visibleRange) {
+      this._pendingVisibleUtc = visibleRange;
+      this.restoreTimeframeRange();
+    }
+    if (clock > this.utcAt(source[i].time) + this.tf.sec && source[i + 1]) {
+      this.setReplayClock(clock);
+    }
+    return true;
+  }
+
+  /** Synchronizes an active replay chart to an exact UTC clock from another chart pane. */
+  setReplayClock(clock) {
+    const r = this.replay;
+    if (!r || !Number.isFinite(clock) || !r.all?.length) return false;
+    if (r.more && r.all.length - r.idx < 500) this.topUpReplay();
+    const tz = this.meta.tzOffset || 0;
+    let targetIdx = r.all.length - 1;
+    while (targetIdx >= 0 && r.all[targetIdx].time - tz + this.tf.sec > clock + 1) targetIdx--;
+    if (targetIdx < 0) return false;
+    if (targetIdx > r.idx) {
+      this.revealReplayTo(targetIdx);
+    } else if (targetIdx < r.idx) {
+      this.closeReplayMicro(r);
+      r.idx = targetIdx;
+      this.bars = r.all.slice(0, targetIdx + 1);
+      this.renderAll(false, true);
+    }
+    r.clock = clock;
+    const form = r.all[r.idx + 1];
+    const formStart = form ? this.utcAt(form.time) : null;
+    const midCandle = form && clock > formStart && clock < formStart + this.tf.sec;
+    if (midCandle) {
+      const m = r.micro;
+      const mShift = m?.shift ?? tz;
+      const hasRange = m?.bars?.length && (m.bars[0].time - mShift <= formStart)
+        && (m.bars[m.bars.length - 1].time - mShift + m.tf.sec >= Math.min(clock, formStart + this.tf.sec));
+      if (!m || !hasRange) {
+        if (r._microTarget !== formStart) {
+          this.closeReplayMicro(r);
+          this.loadReplayMicro(r, formStart);
+        }
+      }
+      this.updateReplayMicro(r);
+    } else if (this.bars.length > r.idx + 1) {
+      this.bars.length = r.idx + 1;
+      this.markDirty(r.idx);
+    }
+    this.setStatus('replay');
+    return true;
+  }
+
   /** New data while replaying (another symbol or timeframe): continue at the same moment. */
   resumeReplayOn(bars) {
     const clock = this.replay.clock;
@@ -3471,7 +3650,9 @@ export class ChartView {
       if (this.replay !== replay || this.loadGen !== gen) return;
       this.replay.clock = clock;
       this.setStatus('replay');
-      if (this.replay.step < this.tf.sec) {
+      const form = bars[i + 1];
+      const midCandle = form && clock > this.utcAt(form.time) && clock < this.utcAt(form.time) + this.tf.sec;
+      if (this.replay.step < this.tf.sec || midCandle) {
         this.loadReplayMicro(this.replay, this.utcAt(bars[i].time));
         this.updateReplayMicro(this.replay);
       }
