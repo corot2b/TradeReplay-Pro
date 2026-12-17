@@ -299,6 +299,10 @@ class Chart {
       const appended = this.times.at(-1) > last ? this.times.length - old.length - shift : 0;
       const delta = shift + (follow ? Math.max(0, appended) : 0);
       this.time.range = { from: this.time.range.from + delta, to: this.time.range.to + delta };
+      // History prepends change indexes under both the viewport and the active gesture.
+      if (this.gesture) {
+        this.gesture.range = { from: this.gesture.range.from + delta, to: this.gesture.range.to + delta };
+      }
     }
     this.rangeChanged = true;
   }
@@ -677,6 +681,7 @@ class Chart {
       if (this.pointers.has(event.pointerId)) this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       const gesture = this.gesture;
       if (gesture && this.pointers.has(event.pointerId)) {
+        this.syncTimes(); // Apply pending history before reading the gesture's logical indexes.
         if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 3) gesture.moved = true;
         if (this.pointers.size === 2 && gesture.distance && this.config.handleScale !== false) {
           const [a, b] = [...this.pointers.values()], distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
