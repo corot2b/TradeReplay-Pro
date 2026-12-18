@@ -436,7 +436,338 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
   padding: 12px 14px 16px;
 }
 
+/* ============================================================================
+   Cohesive Institutional Layout, Readable Charts & Compositor Animations
+   ========================================================================== */
+
+/* Balanced widescreen rhythm without lonely floating islands */
+.fxr-main {
+  width: 100%;
+  max-width: 1460px;
+  margin-inline: auto;
+}
+
+/* Zero-pill clean inline metadata */
+.fxr-inline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 6px;
+}
+.fxr-inline-meta {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.fxr-inline-meta::before {
+  content: '·';
+  margin-right: 6px;
+  opacity: 0.65;
+}
+.fxr-inline-accent {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.fxr-inline-ticker {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.fxr-side-txt {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.fxr-side-txt.up { color: var(--up); }
+.fxr-side-txt.down { color: var(--down); }
+
+/* Unified Session Hero + Integrated KPI Strip + Full-Width Equity Chart */
+.fxr-session-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px 24px 20px;
+}
+.fxr-session-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.fxr-session-hero-info {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+.fxr-session-hero-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.35rem, 2.2vw, 1.75rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--text-strong);
+  line-height: 1.15;
+  text-wrap: balance;
+}
+.fxr-session-hero-bal {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex: none;
+}
+.fxr-hero-balance {
+  font-family: var(--font-display);
+  font-size: clamp(1.65rem, 2.6vw, 2.15rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.08;
+}
+.fxr-session-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.fxr-note-btn {
+  padding: 0 12px;
+  height: 36px;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.fxr-desc-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fxr-desc-editor textarea {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text-strong);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.fxr-desc-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.fxr-session-note-text {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 60%, var(--panel));
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.fxr-inline-kpis {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.fxr-inline-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.fxr-inline-kpi .lbl {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.fxr-inline-kpi strong {
+  font-family: var(--mono);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.fxr-hero-equity {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fxr-chart-card {
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.fxr-perf-duo {
+  gap: 16px;
+}
+
+/* Crisp readable SVG charts, calendar, monthly heatmap & YTD grid */
+.fxr-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+.fxr-svg text {
+  text-rendering: geometricPrecision;
+}
+.fxr-cal-head {
+  font-size: 12px;
+  padding: 9px 6px;
+}
+.fxr-cal-day {
+  min-height: 76px;
+  padding: 9px 10px;
+  font-size: 12px;
+}
+.fxr-cal-day .top {
+  font-size: 11.5px;
+}
+.fxr-cal-day .pnl {
+  font-size: 13.5px;
+}
+.fxr-ytd-grid {
+  grid-template-columns: 64px repeat(13, minmax(56px, 1fr));
+}
+.fxr-ytd-hdr {
+  font-size: 12px;
+  padding: 9px 6px;
+}
+.fxr-ytd-cell {
+  font-size: 12.5px;
+  padding: 10px 6px;
+}
+.fxr-month-cell {
+  font-size: 12.5px;
+  padding: 10px 6px;
+}
+.fxr-table th {
+  font-size: 12px;
+  padding: 11px 12px;
+}
+.fxr-table td {
+  font-size: 13px;
+  padding: 12px;
+}
+.fxr-kv-row {
+  font-size: 13.5px;
+  padding: 7px 0;
+}
+
+/* Smooth 60/120fps compositor-only entrance & chart animations */
+@keyframes fxrCardIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.992); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes fxrLineDraw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes fxrAreaFade {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes fxrBarRise {
+  from { opacity: 0.2; transform: scaleY(0.08); }
+  to { opacity: 1; transform: scaleY(1); }
+}
+@keyframes fxrBarGrowX {
+  from { opacity: 0.2; transform: scaleX(0.08); }
+  to { opacity: 1; transform: scaleX(1); }
+}
+@keyframes fxrRadarBloom {
+  from { opacity: 0; transform: scale(0.65); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes fxrRingDraw {
+  from { stroke-dashoffset: 100; }
+  to { stroke-dashoffset: 0; }
+}
+
+.fxr-main > * {
+  animation: fxrCardIn 280ms var(--ease-out) backwards;
+}
+.fxr-main > :nth-child(2) { animation-delay: 35ms; }
+.fxr-main > :nth-child(3) { animation-delay: 70ms; }
+.fxr-main > :nth-child(4) { animation-delay: 105ms; }
+.fxr-main > :nth-child(5) { animation-delay: 140ms; }
+.fxr-main > :nth-child(6) { animation-delay: 175ms; }
+
+.fxr-equity-line,
+.fxr-sim-line {
+  stroke-dasharray: 1;
+  animation: fxrLineDraw 640ms var(--ease-out) both;
+}
+.fxr-equity-area {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: fxrAreaFade 480ms var(--ease-out) both;
+}
+.fxr-eq-dot {
+  animation: fxrAreaFade 380ms var(--ease-out) 180ms backwards;
+}
+.fxr-vcol-svg .fxr-bar-hit,
+.fxr-bilateral-svg .fxr-bar-hit,
+.fxr-drawdown-svg .fxr-bar-hit {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: fxrBarRise 440ms var(--ease-out) calc(var(--i, 0) * 24ms) backwards;
+}
+.fxr-vcol-svg .fxr-bar-hit.fxr-bar-neg,
+.fxr-bilateral-svg .fxr-bar-hit.fxr-bar-neg,
+.fxr-drawdown-svg .fxr-bar-hit.fxr-bar-neg {
+  transform-origin: top center;
+}
+.fxr-diverging-svg .fxr-bar-h {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: fxrBarGrowX 440ms var(--ease-out) calc(var(--i, 0) * 28ms) backwards;
+}
+.fxr-diverging-svg .fxr-bar-h.fxr-bar-neg {
+  transform-origin: right center;
+}
+.fxr-radar-poly {
+  transform-box: fill-box;
+  transform-origin: center center;
+  animation: fxrRadarBloom 480ms var(--ease-out) backwards;
+}
+.fxr-ring-sweep {
+  animation: fxrRingDraw 580ms var(--ease-out) backwards;
+}
+
+@media (hover: hover) {
+  .fxr-card:hover {
+    border-color: color-mix(in srgb, var(--accent) 26%, var(--border));
+  }
+  .fxr-quick-card:hover {
+    transform: translateY(-2px);
+  }
+  .fxr-sess-row:hover {
+    transform: translateY(-1px);
+  }
+}
+
 /* Responsive polish for laptop, tablet & mobile viewports */
+@media (max-width: 1080px) {
+  .fxr-inline-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 @media (max-width: 900px) {
   .fxr-main { padding: 14px 14px 48px; gap: 14px; }
 }
@@ -450,6 +781,13 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
   .fxr-icon-btn, .fxr-pill-blue, .fxr-pill-dark { min-height: 40px; }
   .fxr-seg { flex-wrap: wrap; gap: 6px; }
   .fxr-sess-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .fxr-session-hero { padding: 16px; gap: 14px; }
+  .fxr-session-hero-bal { align-items: flex-start; }
+  .fxr-inline-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+  .fxr-inline-kpi strong { font-size: 16.5px; }
+  .fxr-chart-card { padding: 16px; }
+  .fxr-cal-day { min-height: 62px; padding: 6px 5px; font-size: 11px; }
+  .fxr-cal-day .pnl { font-size: 11.5px; }
   .ai-improve-btn { margin-left: 0; }
   .ai-improve-wrap { padding: 14px; }
   .ai-chat-form { flex-direction: column; }

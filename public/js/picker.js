@@ -53,6 +53,36 @@ const normalizeHex = (value) => {
   const hex = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1];
   return `#${hex.toUpperCase()}`;
 };
+const hexToHsv = (hex) => {
+  const [r, g, b] = rgbOf(normalizeHex(hex) || '#4FA3F7').map((v) => v / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  let h = 0;
+  if (d > 0) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  return { h, s: max === 0 ? 0 : d / max, v: max };
+};
+const hsvToHex = (h, s, v) => {
+  const hh = ((h % 360) + 360) % 360;
+  const c = v * s;
+  const x = c * (1 - Math.abs(((hh / 60) % 2) - 1));
+  const m = v - c;
+  let r = 0; let g = 0; let b = 0;
+  if (hh < 60) { r = c; g = x; }
+  else if (hh < 120) { r = x; g = c; }
+  else if (hh < 180) { g = c; b = x; }
+  else if (hh < 240) { g = x; b = c; }
+  else if (hh < 300) { r = x; b = c; }
+  else { r = c; b = x; }
+  const to = (n) => Math.round((n + m) * 255).toString(16).padStart(2, '0');
+  return `#${to(r)}${to(g)}${to(b)}`.toUpperCase();
+};
 const parseParts = (value) => {
   if (!value) return null;
   let m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(value);
@@ -453,13 +483,11 @@ function swatchHtml(color, selected, tabindex) {
 
 function colorHtml(value) {
   const hex = normalizeHex(value) || '#4FA3F7';
+  const hsv = hexToHsv(hex);
   const storedRecent = recentColors();
   const inPalette = PALETTE.includes(hex);
-  // Keep the current colour visible even when it is not one of the sheet's exact values.
   const recent = !inPalette && !storedRecent.includes(hex) ? [hex, ...storedRecent].slice(0, MAX_RECENT) : storedRecent;
-  const inRecent = recent.includes(hex);
-  const firstPalette = !inPalette && !inRecent;
-  const swatches = PALETTE.map((c, i) => swatchHtml(c, c === hex, c === hex || (firstPalette && i === 0) ? 0 : -1)).join('');
+  const swatches = PALETTE.map((c, i) => swatchHtml(c, c === hex, c === hex || (!inPalette && i === 0) ? 0 : -1)).join('');
   const recentHtml = recent.length ? `
     <div class="pk-recent">
       <div class="pk-section-label">Recent</div>
@@ -468,31 +496,73 @@ function colorHtml(value) {
       </div>
     </div>` : '';
   return `
-    <div class="pk-colors" role="listbox" aria-label="Colour palette">${swatches}</div>
-    ${recentHtml}
-    <button type="button" class="pk-custom-toggle" data-pk-custom aria-expanded="false">
-      <span class="pk-custom-plus" aria-hidden="true">+</span>Custom
-    </button>
-    <div class="pk-custom" hidden>
-      <span class="pk-preview" style="--c:${hex}" aria-hidden="true"></span>
-      <input class="pk-hex" value="${hex}" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Hex colour">
-      <button type="button" class="pk-btn primary" data-pk-act="apply">Apply</button>
+    <div class="pk-studio">
+      <div class="pk-sv" role="slider" tabindex="0" aria-label="Color saturation and brightness" style="--pk-hue:${hsv.h.toFixed(1)}">
+        <span class="pk-sv-thumb" style="left:${(hsv.s * 100).toFixed(2)}%;top:${((1 - hsv.v) * 100).toFixed(2)}%"></span>
+      </div>
+      <div class="pk-hue" role="slider" tabindex="0" aria-label="Color hue" aria-valuemin="0" aria-valuemax="360" aria-valuenow="${Math.round(hsv.h)}">
+        <span class="pk-hue-thumb" style="left:${((hsv.h / 360) * 100).toFixed(2)}%"></span>
+      </div>
+      <div class="pk-hex-row">
+        <span class="pk-preview" style="--c:${hex}" aria-hidden="true"></span>
+        <input class="pk-hex" value="${hex}" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Hex colour">
+        <button type="button" class="pk-btn primary" data-pk-act="apply">Apply</button>
+      </div>
+      <p class="pk-error" role="alert" hidden>Use a hex colour like #4FA3F7.</p>
     </div>
-    <p class="pk-error" role="alert" hidden>Use a hex colour like #4FA3F7.</p>`;
+    <div class="pk-palette-wrap">
+      <div class="pk-section-label">Swatches</div>
+      <div class="pk-colors" role="listbox" aria-label="Colour palette">${swatches}</div>
+      ${recentHtml}
+    </div>`;
 }
 
-function previewColor(value) {
-  const hex = normalizeHex(value);
-  pop.querySelector('.pk-preview')?.style.setProperty('--c', hex || 'transparent');
+function syncStudio(hsv, updateField = true) {
+  if (!pop || !current) return;
+  current.hsv = hsv;
+  const hex = hsvToHex(hsv.h, hsv.s, hsv.v);
+  const sv = pop.querySelector('.pk-sv');
+  const svThumb = pop.querySelector('.pk-sv-thumb');
+  const hue = pop.querySelector('.pk-hue');
+  const hueThumb = pop.querySelector('.pk-hue-thumb');
+  if (sv) sv.style.setProperty('--pk-hue', hsv.h.toFixed(1));
+  if (svThumb) {
+    svThumb.style.left = `${(hsv.s * 100).toFixed(2)}%`;
+    svThumb.style.top = `${((1 - hsv.v) * 100).toFixed(2)}%`;
+  }
+  if (hue) hue.setAttribute('aria-valuenow', String(Math.round(hsv.h)));
+  if (hueThumb) hueThumb.style.left = `${((hsv.h / 360) * 100).toFixed(2)}%`;
+  if (updateField) {
+    const field = pop.querySelector('.pk-hex');
+    if (field) field.value = hex;
+  }
+  pop.querySelector('.pk-preview')?.style.setProperty('--c', hex);
   pop.querySelectorAll('.pk-swatch').forEach((b) => {
-    const on = !!hex && b.dataset.color.toUpperCase() === hex;
+    const on = b.dataset.color.toUpperCase() === hex;
     b.classList.toggle('on', on);
     b.setAttribute('aria-selected', String(on));
   });
   const error = pop.querySelector('.pk-error');
   if (error) error.hidden = true;
-  const field = pop.querySelector('.pk-hex');
-  if (field) field.removeAttribute('aria-invalid');
+  pop.querySelector('.pk-hex')?.removeAttribute('aria-invalid');
+  // Live-preview swatch inside anchor while dragging.
+  current.anchor?.style.setProperty('--pk-swatch', hex);
+}
+
+function previewColor(value) {
+  const hex = normalizeHex(value);
+  if (hex) {
+    syncStudio(hexToHsv(hex), false);
+    return;
+  }
+  pop.querySelector('.pk-preview')?.style.setProperty('--c', 'transparent');
+  pop.querySelectorAll('.pk-swatch').forEach((b) => {
+    b.classList.remove('on');
+    b.setAttribute('aria-selected', 'false');
+  });
+  const error = pop.querySelector('.pk-error');
+  if (error) error.hidden = true;
+  pop.querySelector('.pk-hex')?.removeAttribute('aria-invalid');
 }
 
 function applyColor(value) {
@@ -520,24 +590,71 @@ function commitColor() {
   applyColor(hex);
 }
 
-function toggleCustom() {
-  const custom = pop.querySelector('.pk-custom');
-  const toggle = pop.querySelector('.pk-custom-toggle');
-  if (!custom || !toggle) return;
-  const open = custom.hidden;
-  custom.hidden = !open;
-  toggle.setAttribute('aria-expanded', String(open));
-  if (!open) { toggle.focus(); return; }
-  const field = pop.querySelector('.pk-hex');
-  field.focus();
-  field.select();
-}
-
 function openColor(input, touch = false) {
   if (!input || input.disabled) return;
   if (pop && !pop.hidden && current?.anchor === input) { closePicker(); return; }
   const hex = normalizeHex(input.value) || '#4FA3F7';
-  present(input, colorHtml(hex), 'pk-color-card', '.pk-swatch.on', { kind: 'color', color: hex, touch, label: 'Colour' });
+  const hsv = hexToHsv(hex);
+  present(input, colorHtml(hex), 'pk-color-card', '.pk-hex', { kind: 'color', color: hex, hsv, touch, label: 'Colour' });
+
+  const sv = pop.querySelector('.pk-sv');
+  const hue = pop.querySelector('.pk-hue');
+  const updateSv = (e) => {
+    const r = sv.getBoundingClientRect();
+    const s = clamp((e.clientX - r.left) / Math.max(1, r.width), 0, 1);
+    const v = 1 - clamp((e.clientY - r.top) / Math.max(1, r.height), 0, 1);
+    syncStudio({ h: current.hsv.h, s, v });
+  };
+  const updateHue = (e) => {
+    const r = hue.getBoundingClientRect();
+    const h = clamp((e.clientX - r.left) / Math.max(1, r.width), 0, 1) * 359.9;
+    syncStudio({ h, s: current.hsv.s, v: current.hsv.v });
+  };
+  const bindDrag = (el, fn) => {
+    if (!el) return;
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.setPointerCapture?.(e.pointerId);
+      fn(e);
+      const move = (ev) => fn(ev);
+      const up = () => {
+        el.removeEventListener('pointermove', move);
+        el.removeEventListener('pointerup', up);
+        el.removeEventListener('pointercancel', up);
+      };
+      el.addEventListener('pointermove', move);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+    });
+  };
+  bindDrag(sv, updateSv);
+  bindDrag(hue, updateHue);
+
+  sv?.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 0.1 : 0.03;
+    let { h, s, v } = current.hsv;
+    if (e.key === 'ArrowLeft') s = clamp(s - step, 0, 1);
+    else if (e.key === 'ArrowRight') s = clamp(s + step, 0, 1);
+    else if (e.key === 'ArrowUp') v = clamp(v + step, 0, 1);
+    else if (e.key === 'ArrowDown') v = clamp(v - step, 0, 1);
+    else if (e.key === 'Enter') { e.preventDefault(); commitColor(); return; }
+    else return;
+    e.preventDefault();
+    syncStudio({ h, s, v });
+  });
+  hue?.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 18 : 4;
+    let { h, s, v } = current.hsv;
+    if (e.key === 'ArrowLeft') h = clamp(h - step, 0, 359.9);
+    else if (e.key === 'ArrowRight') h = clamp(h + step, 0, 359.9);
+    else if (e.key === 'Enter') { e.preventDefault(); commitColor(); return; }
+    else return;
+    e.preventDefault();
+    syncStudio({ h, s, v });
+  });
+
   for (const grid of pop.querySelectorAll('.pk-colors')) {
     grid.addEventListener('keydown', (e) => {
       const swatch = e.target.closest('.pk-swatch');
@@ -619,7 +736,6 @@ function onPopClick(e) {
   if (current.kind === 'color') {
     const swatch = e.target.closest('.pk-swatch');
     if (swatch) { applyColor(swatch.dataset.color); return; }
-    if (e.target.closest('[data-pk-custom]')) { toggleCustom(); return; }
     const act = e.target.closest('[data-pk-act]')?.dataset.pkAct;
     if (act === 'apply') commitColor();
   }

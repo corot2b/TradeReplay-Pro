@@ -528,7 +528,7 @@ async function testAlpaca({ keyId, secret }) {
  */
 function trustedRequest(req) {
   if (req.headers['x-tradereplay'] !== '1') return false;
-  const host = String(req.headers.host || '').toLowerCase();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
   const hostname = host.replace(/:\d+$/, '');
   const origin = req.headers.origin;
   const isLocal = hostname === 'localhost' || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || /^\[[0-9a-f:.]+\]$/.test(hostname);
@@ -549,9 +549,14 @@ function readJson(req, limit = 16384) {
   });
 }
 
-/** Like sendJson, without the open CORS header: only TradeReplay Pro's own page reads these. */
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+};
+
+/** Like sendJson, without the open CORS header: only Backframe's own page reads these. */
 function sendPrivate(res, status, body, extraHeaders = {}) {
-  res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store', ...extraHeaders });
+  res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store', ...SECURITY_HEADERS, ...extraHeaders });
   res.end(JSON.stringify(body));
 }
 
@@ -1338,11 +1343,10 @@ function handleStream(url, req, res) {
 // on GitHub Pages pointed at this server in its settings).
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Private-Network': 'true',
 };
 
 function sendJson(res, status, body) {
-  res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store', ...CORS });
+  res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store', ...SECURITY_HEADERS, ...CORS });
   res.end(JSON.stringify(body));
 }
 
@@ -1358,7 +1362,7 @@ async function handleApi(url, req, res) {
     });
     return res.end();
   }
-  if (url.pathname === '/api/health') return sendJson(res, 200, { app: 'tradereplay-pro', version: VERSION, features: ['yahoo', 'stream', 'universe', 'screener', 'stock-screener', 'news', 'calendar', 'cryptocap', 'mt5-readonly', 'backend', 'auth', 'sqlite', ...(history ? ['history'] : [])] });
+  if (url.pathname === '/api/health') return sendJson(res, 200, { app: 'tradereplay', name: 'Backframe', version: VERSION, features: ['yahoo', 'stream', 'universe', 'screener', 'stock-screener', 'news', 'calendar', 'cryptocap', 'mt5-readonly', 'backend', 'auth', 'sqlite', ...(history ? ['history'] : [])] });
   if (url.pathname === '/api/mt5/push' && req.method === 'POST') {
     const supplied = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
     const expected = Buffer.from(mt5Token);
@@ -1428,7 +1432,8 @@ async function handleApi(url, req, res) {
   if (url.pathname === '/api/mt5/status') {
     const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
     if (!local || !trustedRequest(req)) return sendPrivate(res, 403, { error: 'Forbidden' });
-    return sendPrivate(res, 200, { ...mt5State, hasAccount: !!mt5Account, accountUpdatedAt: mt5Account?.updatedAt || null, token: mt5Token, pushUrl: `http://${req.headers.host}/api/mt5/push` });
+    const safeHost = /^[a-zA-Z0-9.\-:\[\]]+$/.test(String(req.headers.host || '')) ? req.headers.host : `127.0.0.1:${PORT}`;
+    return sendPrivate(res, 200, { ...mt5State, hasAccount: !!mt5Account, accountUpdatedAt: mt5Account?.updatedAt || null, token: mt5Token, pushUrl: `http://${safeHost}/api/mt5/push` });
   }
   if (url.pathname.startsWith('/api/history/')) return handleHistory(url, req, res);
   if (url.pathname.startsWith('/api/oanda/')) return handleOanda(url, req, res, { history, trustedRequest, sendJson, sendPrivate });
@@ -1521,6 +1526,7 @@ async function serveFile(filePath, res) {
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Cache-Control': isMedia ? 'public, max-age=604800, immutable' : 'no-cache',
+      ...SECURITY_HEADERS,
       // The worker that runs user and community scripts may load only the app's own modules and
       // can't reach the network at all (no fetch, WebSocket or imports from other sites).
       ...(path.basename(filePath) === 'script-worker.js' ? { 'Content-Security-Policy': SCRIPT_WORKER_CSP } : {}),
@@ -1557,7 +1563,8 @@ async function routeRequest(req, res) {
 
   let rel;
   try { rel = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname); } catch { return sendJson(res, 400, { error: 'Bad path' }); }
-  const filePath = path.normalize(path.join(PUBLIC_DIR, rel));
+  if (rel.includes('\0') || rel.includes('\\')) { res.writeHead(400); return res.end(); }
+  const filePath = path.resolve(PUBLIC_DIR, `.${rel.startsWith('/') ? rel : `/${rel}`}`);
   if (!filePath.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(403); return res.end(); }
   return serveFile(filePath, res);
 }
@@ -1612,5 +1619,5 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     }
   }
   const { port } = await startServer({ dataDir: process.env.TRADEREPLAY_DATA_DIR || path.join(os.homedir(), '.tradereplay') });
-  console.log(`TradeReplay Pro running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${port}`);
+  console.log(`Backframe running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${port}`);
 }

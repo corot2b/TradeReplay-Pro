@@ -169,16 +169,16 @@ export function renderOverviewHtml({
                 <div class="fxr-sess-body-col">
                   <div class="fxr-sess-title">
                     <span>${esc(item.name)}</span>
-                    ${dCount ? `<span class="fxr-days-badge">${dCount} day${dCount === 1 ? '' : 's'}</span>` : ''}
-                    ${item.mode === 'prop' ? '<span class="fxr-mode-pill prop">Prop</span>' : ''}
+                    ${dCount ? `<span class="fxr-inline-meta">${dCount} day${dCount === 1 ? '' : 's'}</span>` : ''}
+                    ${item.mode === 'prop' ? '<span class="fxr-inline-meta fxr-inline-accent">Prop challenge</span>' : ''}
                   </div>
                   <div class="fxr-sess-meta-line">
                     <span class="fxr-meta-item">${svgIcon('calendar', 12)}<span>${fmtSessionDates(item)}</span></span>
                     <span class="fxr-meta-item">${svgIcon('wallet', 12)}<strong style="color:var(--text-strong)">${money(curBal)}</strong></span>
                   </div>
                   <div class="fxr-sess-tags-line">
-                    <span class="fxr-meta-chip mono">${esc(displayTicker(item.symbol))}</span>
-                    ${item.strategy ? `<span class="fxr-muted">${esc(item.strategy)}</span>` : ''}
+                    <span class="fxr-inline-ticker">${esc(displayTicker(item.symbol))}</span>
+                    ${item.strategy ? `<span class="fxr-muted">· ${esc(item.strategy)}</span>` : ''}
                   </div>
                 </div>
                 <button type="button" class="fxr-sess-chev-btn" data-sess-toggle="${esc(item.id)}" aria-expanded="${isOpen}" title="Toggle session details" aria-label="Toggle ${esc(item.name)} details">${svgIcon(isOpen ? 'chevUp' : 'chevDown', 14)}</button>
@@ -242,13 +242,13 @@ export function renderOverviewHtml({
           <h3 class="fxr-card-title">Time Invested</h3>
           ${infoHint(timeCols.length ? `${timeCols.length} ${timeCols.length === 1 ? 'month' : 'months'} tracked` : 'Open a chart session to start tracking chart hours')}
         </div>
-        ${timeCols.length ? verticalColumnSvg(timeCols, { height: 210, minMax: 0.04, maxBarW: 72, tickCount: 5, formatTick: (v) => v <= 0.001 ? '0 hrs' : v < 1 ? `${v.toFixed(2)} hrs` : `${v.toFixed(1)} hrs`, color: 'var(--tone-prop, #F59E0B)', suffix: 'h' }) : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>Open a chart session to start tracking chart hours.</span></div>`}
+        ${timeCols.length ? verticalColumnSvg(timeCols, { width: 760, height: 220, minMax: 0.04, maxBarW: 72, tickCount: 5, formatTick: (v) => v <= 0.001 ? '0 hrs' : v < 1 ? `${v.toFixed(2)} hrs` : `${v.toFixed(1)} hrs`, color: 'var(--tone-prop, #F59E0B)', suffix: 'h' }) : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>Open a chart session to start tracking chart hours.</span></div>`}
       </section>
 
       <div class="fxr-grid-2">
         <section class="fxr-card">
           <div class="fxr-card-head"><h3 class="fxr-card-title">Win Rate</h3><span class="fxr-muted">${wrCols.length ? 'Monthly %' : 'Waiting for trades'}</span></div>
-          ${wrCols.length ? verticalColumnSvg(wrCols, { height: 155, minMax: 100, color: 'var(--up)', suffix: '%' }) : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>Close trades in replay to track monthly win rate.</span></div>`}
+          ${wrCols.length ? verticalColumnSvg(wrCols, { width: 480, height: 210, minMax: 100, color: 'var(--up)', suffix: '%' }) : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>Close trades in replay to track monthly win rate.</span></div>`}
         </section>
         <section class="fxr-card">
           <div class="fxr-card-head"><h3 class="fxr-card-title">Trades by symbol</h3><span class="fxr-muted">${m.bySymbol.length ? `${m.bySymbol.length} instruments` : 'Waiting for trades'}</span></div>
@@ -312,63 +312,69 @@ export function renderSessionDetailHtml({
     ${propBanner}
 
     ${s ? `
-      <div class="fxr-grid-2">
-        <div class="fxr-card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-          <div>
-            <h2 style="margin:0 0 4px;font-size:20px;color:var(--text-strong);">${esc(s.name)}</h2>
-            <div class="fxr-muted" style="margin-bottom:6px;">${esc(s.strategy || 'Strategy')} · ${esc(s.symbol)} · ${esc(s.tf || '15m')}</div>
-            <div class="fxr-muted" style="margin-bottom:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <section class="fxr-card fxr-session-hero">
+        <div class="fxr-session-hero-top">
+          <div class="fxr-session-hero-info">
+            <h2 class="fxr-session-hero-title">${esc(s.name)}</h2>
+            <div class="fxr-inline-row">
+              <span>${esc(s.strategy || 'Strategy')}</span>
+              <span aria-hidden="true">·</span>
+              <span class="mono">${esc(s.symbol)}</span>
+              <span aria-hidden="true">·</span>
+              <span>${esc(s.tf || '15m')}</span>
+              <span aria-hidden="true">·</span>
               <span>${s.startDate ? esc(s.startDate.slice(0, 10)) : new Date(s.createdAt).toLocaleDateString()}${s.endDate ? ` – ${esc(s.endDate.slice(0, 10))}` : ''}</span>
-              <span class="fxr-days-badge">${esc(rem.label)}</span>
+              <span aria-hidden="true">·</span>
+              <span>${esc(rem.label)}</span>
             </div>
-            <button class="fxr-pill-blue" data-launch="${esc(s.id)}"><span>Go to chart</span>${svgIcon('play', 12)}</button>
           </div>
-          <div style="text-align:right;">
-            <div class="fxr-muted">Account balance</div>
-            <div style="font-size:28px;font-weight:700;color:var(--text-strong);">${money(m.balance)}</div>
-            <div class="fxr-muted" style="margin-top:4px;">Start: ${money(s.balance)}</div>
+          <div class="fxr-session-hero-bal">
+            <span class="fxr-muted">Account balance</span>
+            <strong class="fxr-hero-balance">${money(m.balance)}</strong>
+            <span class="fxr-muted mono">Start ${money(s.balance)}</span>
           </div>
         </div>
-        <div class="fxr-card">
-          <div class="fxr-card-head">
-            <h3 class="fxr-card-title">Description</h3>
-            <button class="fxr-icon-btn" id="fxr-desc-edit-btn" title="Edit description" aria-label="Edit description">${svgIcon('edit', 14)}</button>
-          </div>
-          ${editingDesc ? `
-            <div style="display:flex;flex-direction:column;gap:8px;">
-              <textarea id="fxr-desc-input" rows="3" style="width:100%;background:var(--bg);border:1px solid var(--border);color:var(--text-strong);border-radius:8px;padding:8px;font-family:inherit;font-size:12.5px;">${esc(s.description || '')}</textarea>
-              <div style="display:flex;gap:8px;justify-content:flex-end;">
-                <button class="fxr-pill-dark" id="fxr-desc-cancel" style="padding:5px 12px;">Cancel</button>
-                <button class="fxr-pill-blue" id="fxr-desc-save" style="padding:5px 12px;">Save</button>
-              </div>
-            </div>
-          ` : `<p class="fxr-muted" style="margin:0;font-size:13px;line-height:1.5;">${esc(s.description || 'No description added. Click the pencil icon to add rules or session notes.')}</p>`}
+
+        <div class="fxr-session-hero-actions">
+          <button class="fxr-pill-blue" data-launch="${esc(s.id)}"><span>Go to chart</span>${svgIcon('play', 12)}</button>
+          <button class="fxr-icon-btn fxr-note-btn" id="fxr-desc-edit-btn" title="Edit session notes" aria-label="Edit description">${svgIcon('edit', 14)}<span>Notes</span></button>
         </div>
-      </div>
+
+        ${editingDesc ? `
+          <div class="fxr-desc-editor">
+            <textarea id="fxr-desc-input" rows="3" placeholder="Add rules, session goals, or post-trade notes...">${esc(s.description || '')}</textarea>
+            <div class="fxr-desc-actions">
+              <button class="fxr-pill-dark" id="fxr-desc-cancel">Cancel</button>
+              <button class="fxr-pill-blue" id="fxr-desc-save">Save notes</button>
+            </div>
+          </div>
+        ` : (s.description ? `<p class="fxr-session-note-text">${esc(s.description)}</p>` : '')}
+
+        <div class="fxr-inline-kpis">
+          <div class="fxr-inline-kpi"><span class="lbl">Total P&amp;L</span><strong style="color:${m.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${money(m.pnl)}</strong></div>
+          <div class="fxr-inline-kpi"><span class="lbl">Win Rate</span><strong>${m.winRate == null ? '—' : `${m.winRate.toFixed(1)}%`}</strong></div>
+          <div class="fxr-inline-kpi"><span class="lbl">Risk / Reward</span><strong>${rrRatio}</strong></div>
+          <div class="fxr-inline-kpi"><span class="lbl">Month</span><strong style="color:${m.monthPnl >= 0 ? 'var(--up)' : 'var(--down)'}">${money(m.monthPnl)}</strong></div>
+          <div class="fxr-inline-kpi"><span class="lbl">Week</span><strong style="color:${m.weekPnl >= 0 ? 'var(--up)' : 'var(--down)'}">${money(m.weekPnl)}</strong></div>
+          <div class="fxr-inline-kpi"><span class="lbl">Today</span><strong style="color:${m.dayPnl >= 0 ? 'var(--up)' : 'var(--down)'}">${money(m.dayPnl)}</strong></div>
+        </div>
+
+        <div class="fxr-hero-equity">
+          <div class="fxr-card-head"><h3 class="fxr-card-title">Equity</h3><span class="fxr-muted">${m.trades.length} closed ${m.trades.length === 1 ? 'trade' : 'trades'}</span></div>
+          ${equityAreaSvg(m.equityPts, { width: 760, height: 235, showXAxis: true, showDots: true })}
+        </div>
+      </section>
     ` : '<div class="fxr-card">No sessions yet. Click + New session above.</div>'}
 
-    <div class="fxr-grid-3">
-      <div class="fxr-card">
-        <div class="fxr-card-head"><h3 class="fxr-card-title">Equity</h3></div>
-        ${equityAreaSvg(m.equityPts, { height: 155, showXAxis: true, showDots: true })}
-      </div>
-      <div class="fxr-card">
+    <div class="fxr-grid-2 fxr-perf-duo">
+      <section class="fxr-card fxr-chart-card">
         <div class="fxr-card-head"><h3 class="fxr-card-title">Monthly Performance</h3><span class="fxr-muted">Closed trades</span></div>
-        ${perf.monthRows.length ? divergingRowsSvg(perf.monthRows, 155) : '<p class="fxr-muted">No closed trades in this session yet.</p>'}
-      </div>
-      <div class="fxr-card">
+        ${perf.monthRows.length ? divergingRowsSvg(perf.monthRows, 225, false, { width: 480 }) : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>Close trades in this session to compare monthly gains and losses.</span></div>`}
+      </section>
+      <section class="fxr-card fxr-chart-card">
         <div class="fxr-card-head"><h3 class="fxr-card-title">Daily Performance</h3><span class="fxr-muted">By weekday</span></div>
-        ${verticalColumnSvg(recentDays, { height: 155, formatTick: (v) => `${v >= 0 ? '' : '-'}$${Math.abs(Math.round(v))}` })}
-      </div>
-    </div>
-
-    <div class="fxr-session-stats">
-      <section class="fxr-card fxr-stat"><h3 class="fxr-stat-lbl">Total Pnl</h3><strong style="color:${m.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${money(m.pnl)}</strong></section>
-      <section class="fxr-card fxr-stat"><h3 class="fxr-stat-lbl">Win Rate</h3><strong>${m.winRate == null ? '—' : `${m.winRate.toFixed(2)}%`}</strong></section>
-      <section class="fxr-card fxr-stat"><h3 class="fxr-stat-lbl">Risk/Reward</h3><strong>${rrRatio}</strong></section>
-      <section class="fxr-card fxr-stat"><h3 class="fxr-stat-lbl">Month Gain/Loss</h3><strong style="color:${m.monthPnl >= 0 ? 'var(--up)' : 'var(--down)'}">${money(m.monthPnl)}</strong></section>
-      <section class="fxr-card fxr-stat"><h3 class="fxr-stat-lbl">Week Gain/Loss</h3><strong style="color:${m.weekPnl >= 0 ? 'var(--up)' : 'var(--down)'}">${money(m.weekPnl)}</strong></section>
-      <section class="fxr-card fxr-stat"><h3 class="fxr-stat-lbl">Daily Gain/Loss</h3><strong style="color:${m.dayPnl >= 0 ? 'var(--up)' : 'var(--down)'}">${money(m.dayPnl)}</strong></section>
+        ${verticalColumnSvg(recentDays, { width: 480, height: 225, currency: true, formatTick: (v) => `${v >= 0 ? '' : '-'}$${Math.abs(Math.round(v))}` })}
+      </section>
     </div>
 
     <div class="fxr-card">
@@ -387,13 +393,13 @@ export function renderSessionDetailHtml({
                   <td>${esc(s?.name || t.symbol)}</td>
                   <td>${t.closeTime ? new Date(t.closeTime).toLocaleString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
                   <td>${esc(t.symbol)}</td>
-                  <td><span class="fxr-side-pill ${t.side === 'buy' ? 'up' : 'down'}">${t.side.toUpperCase()}</span></td>
+                  <td><span class="fxr-side-txt ${t.side === 'buy' ? 'up' : 'down'}">${t.side.toUpperCase()}</span></td>
                   <td>${rMult}</td>
-                  <td>${(t.tags || []).map((tg) => `<span class="fxr-tag-pill">#${esc(tg)}</span>`).join(' ') || '<span class="fxr-muted">—</span>'}</td>
+                  <td>${(t.tags || []).map((tg) => `<span class="fxr-muted">#${esc(tg)}</span>`).join(' · ') || '<span class="fxr-muted">—</span>'}</td>
                   <td style="color:${t.pnl >= 0 ? 'var(--up)' : 'var(--down)'};font-weight:700">${money(t.pnl)}</td>
                 </tr>
               `;
-            }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:20px;">No closed trades in this session yet.</td></tr>'}
+            }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">No closed trades in this session yet.</td></tr>'}
           </tbody>
         </table>
       </div>
@@ -739,12 +745,12 @@ export function renderPerformanceTabHtml({
           <option value="avgRR" ${timeMetric === 'avgRR' ? 'selected' : ''}>Average RR</option>
         </select>
       </div>
-      ${m.byHour.length ? bilateralBarSvg(m.byHour, { height: 190, mode: timeMetric }) : '<p class="fxr-muted">No closed trades yet.</p>'}
+      ${m.byHour.length ? bilateralBarSvg(m.byHour, { height: 225, mode: timeMetric }) : '<p class="fxr-muted">No closed trades yet.</p>'}
     </div>
 
     <div class="fxr-card">
       <div class="fxr-card-head"><h3 class="fxr-card-title">Performance by day</h3><span class="fxr-muted">Net P&amp;L and Win Rate (${esc(m.timeZone)})</span></div>
-      ${divergingRowsSvg(m.byWeekday, 220, true)}
+      ${divergingRowsSvg(m.byWeekday, 250, true, { width: 680 })}
     </div>
 
     <div class="fxr-card">

@@ -473,6 +473,15 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
           e.preventDefault();
           cErr.hidden = true;
           const nextUrl = cForm.elements.serverUrl.value.trim().replace(/\/+$/, '');
+          if (nextUrl) {
+            let parsedUrl = null;
+            try { parsedUrl = new URL(nextUrl); } catch {}
+            if (!parsedUrl || !['http:', 'https:'].includes(parsedUrl.protocol)) {
+              cErr.textContent = 'Server URL must start with http:// or https://.';
+              cErr.hidden = false;
+              return;
+            }
+          }
           activeBase = nextUrl || 'http://127.0.0.1:5173';
           if (nextUrl && nextUrl !== 'http://127.0.0.1:5173' && nextUrl !== 'http://localhost:5173') {
             settings.set('apiBase', nextUrl);

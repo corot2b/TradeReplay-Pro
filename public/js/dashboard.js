@@ -282,7 +282,6 @@ export class BacktestDashboard {
       </header>
       <aside class="fxr-rail" aria-label="Workspace navigation">
         <div class="fxr-rail-group">
-          <span class="fxr-pro-pill">Pro</span>
           ${railBtn('testing', 'analytics', 'Testing', true)}
           ${railBtn('live', 'live', 'Live')}
           ${railBtn('strategies', 'strategies', 'Strategies')}
@@ -297,15 +296,6 @@ export class BacktestDashboard {
       <div class="fxr-rail-backdrop" id="fxr-rail-backdrop"></div>
       <main class="fxr-main" id="fxr-main"></main>
     `;
-
-    el.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'touch') return;
-      const card = e.target.closest('.fxr-card, .fxr-hero-opt, .fxr-quick-card, .fxr-live-connection');
-      if (!card) return;
-      const r = card.getBoundingClientRect();
-      card.style.setProperty('--gx', `${Math.round(e.clientX - r.left)}px`);
-      card.style.setProperty('--gy', `${Math.round(e.clientY - r.top)}px`);
-    });
 
     const profile = el.querySelector('.fxr-profile');
     el.addEventListener('keydown', (e) => {

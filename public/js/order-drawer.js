@@ -241,7 +241,7 @@ export class OrderDrawer {
 
             <div class="od-exit-card" data-od-card="be">
               <div class="od-exit-head">
-                <label class="od-switch"><input type="checkbox" data-od-chk="useBe"><span></span><b>${esc(t('trade.order.autoBe'))}</b><i class="od-pro">${esc(t('trade.order.pro'))}</i></label>
+                <label class="od-switch"><input type="checkbox" data-od-chk="useBe"><span></span><b>${esc(t('trade.order.autoBe'))}</b></label>
               </div>
               <div class="od-exit-body od-be-row" hidden>
                 <span>${esc(t('trade.order.beTrigger'))}</span>

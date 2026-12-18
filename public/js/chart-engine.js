@@ -712,13 +712,32 @@ class Chart {
     ctx.fillStyle = this.config.layout.textColor; ctx.textAlign = 'center';
     ctx.strokeStyle = this.config.timeScale.borderColor || '#292d34'; ctx.beginPath(); ctx.moveTo(0, 0.5); ctx.lineTo(this.width, 0.5); ctx.stroke();
     const step = Math.max(1, Math.ceil(105 / this.time.spacing()));
-    for (let i = Math.max(0, Math.ceil(range.from / step) * step); i <= Math.min(this.times.length - 1, range.to); i += step) {
-      const time = this.times[i], date = new Date(time * 1000);
-      const previous = this.times[Math.max(0, i - step)], prevDate = new Date(previous * 1000);
-      const tickType = date.getUTCFullYear() !== prevDate.getUTCFullYear() ? 0 : date.getUTCMonth() !== prevDate.getUTCMonth() ? 1 : date.getUTCDate() !== prevDate.getUTCDate() || !this.config.timeScale.timeVisible ? 2 : this.config.timeScale.secondsVisible ? 4 : 3;
-      const label = this.config.timeScale.tickMarkFormatter?.(time, tickType) || (this.config.timeScale.timeVisible ? date.toISOString().slice(11, this.config.timeScale.secondsVisible ? 19 : 16) : date.toISOString().slice(0, 10));
-      const x = this.leftWidth() + this.time.logicalToCoordinate(i);
-      if (x > this.leftWidth() + 25 && x < this.width - this.rightWidth() - 25) ctx.fillText(label, x, 14);
+    const n = this.times.length;
+    const endIdx = Math.ceil(range.to);
+    const startIdx = Math.max(0, Math.ceil(range.from / step) * step);
+    const timeAt = (idx) => (idx >= 0 && idx < n ? this.times[idx] : this.time.logicalToTime(idx));
+    const timeVisible = this.config.timeScale.timeVisible;
+    const secondsVisible = this.config.timeScale.secondsVisible;
+    const tickFmt = this.config.timeScale.tickMarkFormatter;
+    const minX = this.leftWidth() + 24;
+    const maxX = this.width - this.rightWidth() - 24;
+    if (n > 0) {
+      for (let i = startIdx; i <= endIdx; i += step) {
+        const time = timeAt(i);
+        if (!finite(time)) continue;
+        const previous = timeAt(i - step);
+        const date = new Date(time * 1000);
+        const prevDate = finite(previous) ? new Date(previous * 1000) : date;
+        const tickType = !finite(previous) ? 2 : date.getUTCFullYear() !== prevDate.getUTCFullYear() ? 0 : date.getUTCMonth() !== prevDate.getUTCMonth() ? 1 : date.getUTCDate() !== prevDate.getUTCDate() || !timeVisible ? 2 : secondsVisible ? 4 : 3;
+        const label = tickFmt?.(time, tickType) || (timeVisible ? date.toISOString().slice(11, secondsVisible ? 19 : 16) : date.toISOString().slice(0, 10));
+        const x = this.leftWidth() + this.time.logicalToCoordinate(i);
+        if (x > minX && x < maxX) {
+          const isFuture = i >= n;
+          if (isFuture) ctx.globalAlpha = 0.68;
+          ctx.fillText(label, x, 14);
+          if (isFuture) ctx.globalAlpha = 1;
+        }
+      }
     }
     const cross = this.crosshair;
     if (cross?.time != null && this.config.crosshair.vertLine.labelVisible !== false) {

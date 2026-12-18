@@ -1112,7 +1112,6 @@ export default {
   'trade.order.sl': 'Stop loss',
   'trade.order.tp': 'Take profit',
   'trade.order.autoBe': 'Auto breakeven',
-  'trade.order.pro': 'Pro',
   'trade.order.beTrigger': 'Move SL to entry at',
   'trade.order.tags': 'Tags',
   'trade.order.tagsPh': 'Search tags...',

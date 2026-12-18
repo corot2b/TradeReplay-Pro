@@ -3843,7 +3843,7 @@ export class ChartView {
       }
       if (tempPill) {
         tempPill.style.top = `${q.y}px`;
-        tempPill.innerHTML = `<span class="pp-grip">⋮⋮</span><span class="pp-tag">${kind.toUpperCase()}</span><span class="pp-val">${esc(this.formatPrice(rounded))}${esc(moneyTxt)}</span>`;
+        tempPill.innerHTML = `<span class="pp-grip" aria-hidden="true"><svg viewBox="0 0 6 10" width="6" height="10" fill="currentColor"><circle cx="1.5" cy="1.5" r="1"/><circle cx="4.5" cy="1.5" r="1"/><circle cx="1.5" cy="5" r="1"/><circle cx="4.5" cy="5" r="1"/><circle cx="1.5" cy="8.5" r="1"/><circle cx="4.5" cy="8.5" r="1"/></svg></span><span class="pp-tag">${kind.toUpperCase()}</span><span class="pp-val">${esc(this.formatPrice(rounded))}${esc(moneyTxt)}</span>`;
       }
     };
 
@@ -3876,6 +3876,7 @@ export class ChartView {
     }
     hud.hidden = false;
     const rows = [];
+    const gripSvg = '<svg viewBox="0 0 6 10" width="6" height="10" fill="currentColor"><circle cx="1.5" cy="1.5" r="1"/><circle cx="4.5" cy="1.5" r="1"/><circle cx="1.5" cy="5" r="1"/><circle cx="4.5" cy="5" r="1"/><circle cx="1.5" cy="8.5" r="1"/><circle cx="4.5" cy="8.5" r="1"/></svg>';
     for (const [id, x] of this.paperLines) {
       const s = x.spec;
       if (!this._paperKindVisible(s.kind)) continue;
@@ -3885,8 +3886,8 @@ export class ChartView {
           <div class="paper-pill paper-pill-pos ${s.side === 'buy' ? 'is-long' : 'is-short'}" data-paper-id="${esc(id)}">
             <span class="pp-side">${s.side === 'buy' ? 'LONG' : 'SHORT'} ${esc(s.qtyText || '')}</span>
             <span class="pp-pnl ${upDown}">${esc(s.pnlText || '$0.00')}</span>
-            ${!s.hasTp ? `<button type="button" class="pp-br pp-br-tp" data-paper-bracket="tp" title="${esc(t('trade.hud.setTpTip'))}">+TP</button>` : ''}
-            ${!s.hasSl ? `<button type="button" class="pp-br pp-br-sl" data-paper-bracket="sl" title="${esc(t('trade.hud.setSlTip'))}">+SL</button>` : ''}
+            ${!s.hasTp ? `<button type="button" class="pp-br pp-br-tp" data-paper-bracket="tp" title="${esc(t('trade.hud.setTpTip'))}">TP</button>` : ''}
+            ${!s.hasSl ? `<button type="button" class="pp-br pp-br-sl" data-paper-bracket="sl" title="${esc(t('trade.hud.setSlTip'))}">SL</button>` : ''}
             <button type="button" class="pp-x" data-paper-act="close" title="${esc(t('trade.hud.closePos'))}" aria-label="${esc(t('trade.closePos'))}">×</button>
           </div>`);
       } else if (s.kind === 'sl' || s.kind === 'tp' || s.kind === 'prev-sl' || s.kind === 'prev-tp') {
@@ -3898,17 +3899,17 @@ export class ChartView {
         const rr = !isSl && s.rrText ? ` · ${s.rrText}` : '';
         rows.push(`
           <div class="paper-pill paper-pill-${isSl ? 'sl' : 'tp'}${isPrev ? ' is-preview' : ''}" data-paper-id="${esc(id)}" data-paper-drag="1">
-            <span class="pp-grip">⋮⋮</span>
+            <span class="pp-grip" aria-hidden="true">${gripSvg}</span>
             <span class="pp-tag">${label}</span>
             <span class="pp-val">${esc(s.pnlText || '')}${esc(rr)}</span>
-            <span class="pp-px">@ ${esc(s.pxText || '')}</span>
+            <span class="pp-px">${esc(s.pxText || '')}</span>
             <button type="button" class="pp-x" data-paper-act="${clrAct}" title="${esc(clrTip)}" aria-label="${esc(clrTip)}">×</button>
           </div>`);
       } else {
         const isPrev = s.kind === 'prev-entry';
         rows.push(`
           <div class="paper-pill paper-pill-ord${isPrev ? ' is-preview' : ''}" data-paper-id="${esc(id)}" data-paper-drag="1">
-            <span class="pp-grip">⋮⋮</span>
+            <span class="pp-grip" aria-hidden="true">${gripSvg}</span>
             <span class="pp-tag">${esc(s.title || s.pxText || '')}</span>
             ${isPrev ? '' : `<button type="button" class="pp-x" data-paper-act="cancel" data-id="${esc(s.ordId || '')}" title="${esc(t('trade.cancelOrder'))}" aria-label="${esc(t('trade.cancelOrder'))}">×</button>`}
           </div>`);
@@ -3933,12 +3934,12 @@ export class ChartView {
     el.hidden = false;
     el.innerHTML = `
       <span class="tlh-side ${sum.side === 'buy' ? 'buy' : 'sell'}">${esc(sideLabel)} ${esc(sum.qtyText)}</span>
-      <span class="tlh-pnl ${dirCls}"><b>${esc(sum.pnlText)}</b>${sum.pctText ? ` <small>(${esc(sum.pctText)})</small>` : ''}</span>
+      <span class="tlh-pnl ${dirCls}"><b>${esc(sum.pnlText)}</b>${sum.pctText ? ` <small>${esc(sum.pctText)}</small>` : ''}</span>
       <button type="button" class="tlh-btn tlh-tp${sum.tp != null ? ' set' : ''}" data-paper-bracket="tp" title="${esc(t('trade.hud.setTpTip'))}">
-        ${sum.tp != null ? `TP ${esc(sum.tpMoney || '')}` : '+ TP'}
+        ${sum.tp != null ? `<span class="tlh-k">TP</span><span>${esc(sum.tpMoney || '')}</span>` : `<span class="tlh-k">+ TP</span>`}
       </button>
       <button type="button" class="tlh-btn tlh-sl${sum.sl != null ? ' set' : ''}" data-paper-bracket="sl" title="${esc(t('trade.hud.setSlTip'))}">
-        ${sum.sl != null ? `SL ${esc(sum.slMoney || '')}` : '+ SL'}
+        ${sum.sl != null ? `<span class="tlh-k">SL</span><span>${esc(sum.slMoney || '')}</span>` : `<span class="tlh-k">+ SL</span>`}
       </button>
       <button type="button" class="tlh-close" data-paper-act="close" title="${esc(t('trade.hud.closePos'))}" aria-label="${esc(t('trade.closePos'))}">×</button>`;
   }
@@ -3958,7 +3959,7 @@ export class ChartView {
     const live = this.q('.trade-live-hud');
     if (live && !live.hidden && (s.kind === 'sl' || s.kind === 'tp')) {
       const btn = live.querySelector(s.kind === 'sl' ? '.tlh-sl' : '.tlh-tp');
-      if (btn) btn.textContent = `${s.kind.toUpperCase()} ${s.pnlText || ''}`;
+      if (btn) btn.innerHTML = `<span class="tlh-k">${s.kind.toUpperCase()}</span><span>${esc(s.pnlText || '')}</span>`;
     }
   }
 
@@ -4189,7 +4190,8 @@ export class ChartView {
       const row = document.createElement('div');
       row.className = 'lg-row';
       row.dataset.cmp = e.c.symbol;
-      row.innerHTML = `<i class="lg-dot" style="background:${e.c.color}"></i><span class="lg-name">${esc(displayTicker(e.c.symbol))}</span>
+      const dotColor = /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(String(e.c.color || '').trim()) ? e.c.color : '#4FA3F7';
+      row.innerHTML = `<i class="lg-dot" style="background:${dotColor}"></i><span class="lg-name">${esc(displayTicker(e.c.symbol))}</span>
         <span class="lg-vals">${e.error ? `<span class="lg-err">${esc(e.error)}</span>` : ''}</span>
         <span class="lg-actions"><button data-act="rm-cmp" title="${t('common.remove')}" aria-label="${t('common.remove')}">${ICON_X}</button></span>`;
       overlayBox.append(row);
