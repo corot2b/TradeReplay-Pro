@@ -1,42 +1,124 @@
-// The settings panel of a Fibonacci retracement: edit the levels (value, color, on/off, add, remove) and
-// the options (trend line, labels, background, extending the lines, log scale). It only shows and edits;
-// the rules and the saved shape live in fib.js, and chart-view.js decides where the result is stored.
+// Pure-black Fib Retracement settings modal matching the reference video (Video 1):
+// Tabs: Style | Coordinates | Visibility
+// Style: Trend line + color, Levels line width/style, Extend dropdown, 2-column level grid,
+//        Use one color, Background opacity slider, Template ▾, Cancel, Ok.
 
-import { t } from './i18n.js';
-import { addLevel, fibOf, formatLevel, FIB_LIMITS, parseLevel, removeLevel, setLevel, setOption } from './fib.js';
+import { fibOf, formatLevel, parseLevel, setLevel, setOption } from './fib.js';
 
-/** Options in the order the panel lists them, with the text key of each. */
-const OPTION_ROWS = [
-  ['trend', 'fib.trend'], ['showLevel', 'fib.showLevel'], ['showPrice', 'fib.showPrice'], ['fill', 'fib.fill'],
-  ['extendLeft', 'fib.extendLeft'], ['extendRight', 'fib.extendRight'], ['log', 'fib.log'],
-];
+const panel = { el: null, id: null, drawing: null, cfg: null, origCfg: null, tab: 'style', onChange: null, onReset: null };
 
-const panel = { el: null, id: null, cfg: null, onChange: null, onReset: null };
+const extendVal = (cfg) => (cfg.extendLeft && cfg.extendRight ? 'both' : cfg.extendLeft ? 'left' : cfg.extendRight ? 'right' : 'none');
 
-const levelRow = (l, i) => `
-  <div class="fib-row" data-i="${i}">
-    <input type="checkbox" data-fib="on"${l.on ? ' checked' : ''} title="${t('fib.levelOn')}" aria-label="${t('fib.levelOn')}">
-    <input type="text" inputmode="decimal" data-fib="value" value="${formatLevel(l.value)}" title="${t('fib.levelValue')}" aria-label="${t('fib.levelValue')}">
-    <input type="color" data-fib="color" value="${l.color}" title="${t('fib.levelColor')}" aria-label="${t('fib.levelColor')}">
-    <button data-fib="remove" title="${t('fib.removeLevel')}" aria-label="${t('fib.removeLevel')}">×</button>
-  </div>`;
+function renderStyle(cfg) {
+  const ext = extendVal(cfg);
+  return `
+    <div class="ds-row">
+      <label class="ds-row-left">
+        <input type="checkbox" class="ds-check" data-fib="opt" data-key="trend"${cfg.trend ? ' checked' : ''}>
+        <span>Trend line</span>
+      </label>
+      <input type="color" class="ds-swatch" data-fib="field" data-key="trendColor" value="${cfg.trendColor}" aria-label="Trend line color">
+    </div>
+    <div class="ds-row">
+      <span>Levels line</span>
+      <div class="ds-row-right">
+        <select class="ds-select" data-fib="field" data-key="lineWidth" aria-label="Levels line width">
+          ${[1, 2, 3, 4].map((w) => `<option value="${w}"${cfg.lineWidth === w ? ' selected' : ''}>${w}px</option>`).join('')}
+        </select>
+        <select class="ds-select" data-fib="field" data-key="lineStyle" aria-label="Levels line style">
+          <option value="solid"${cfg.lineStyle === 'solid' ? ' selected' : ''}>Solid</option>
+          <option value="dashed"${cfg.lineStyle === 'dashed' ? ' selected' : ''}>Dashed</option>
+          <option value="dotted"${cfg.lineStyle === 'dotted' ? ' selected' : ''}>Dotted</option>
+        </select>
+      </div>
+    </div>
+    <div class="ds-row">
+      <span>Extend</span>
+      <select class="ds-select" data-fib="extend" aria-label="Extend lines">
+        <option value="none"${ext === 'none' ? ' selected' : ''}>Don't extend</option>
+        <option value="left"${ext === 'left' ? ' selected' : ''}>Extend left</option>
+        <option value="right"${ext === 'right' ? ' selected' : ''}>Extend right</option>
+        <option value="both"${ext === 'both' ? ' selected' : ''}>Extend both</option>
+      </select>
+    </div>
+    <div class="fib-grid">
+      ${cfg.levels.map((l, i) => `
+        <div class="fib-grid-row" data-i="${i}">
+          <input type="checkbox" class="ds-check" data-fib="on"${l.on ? ' checked' : ''} aria-label="Toggle level ${formatLevel(l.value)}">
+          <input type="text" inputmode="decimal" class="ds-input" data-fib="value" value="${formatLevel(l.value)}" aria-label="Level value">
+          <input type="color" class="ds-swatch" data-fib="color" value="${cfg.useOneColor ? cfg.oneColor : l.color}" aria-label="Level color">
+        </div>`).join('')}
+    </div>
+    <div class="ds-row">
+      <label class="ds-row-left">
+        <input type="checkbox" class="ds-check" data-fib="opt" data-key="useOneColor"${cfg.useOneColor ? ' checked' : ''}>
+        <span>Use one color</span>
+      </label>
+      <input type="color" class="ds-swatch" data-fib="field" data-key="oneColor" value="${cfg.oneColor}" aria-label="Single level color">
+    </div>
+    <div class="fib-opacity-row">
+      <label class="ds-row-left">
+        <input type="checkbox" class="ds-check" data-fib="opt" data-key="fill"${cfg.fill ? ' checked' : ''}>
+        <span>Background</span>
+      </label>
+      <input type="range" min="0" max="60" value="${cfg.bgOpacity}" data-fib="field" data-key="bgOpacity" aria-label="Background opacity">
+    </div>
+    <div class="ds-row">
+      <label class="ds-row-left">
+        <input type="checkbox" class="ds-check" data-fib="opt" data-key="showLevel"${cfg.showLevel ? ' checked' : ''}>
+        <span>Levels</span>
+      </label>
+      <label class="ds-row-left">
+        <input type="checkbox" class="ds-check" data-fib="opt" data-key="showPrice"${cfg.showPrice ? ' checked' : ''}>
+        <span>Prices</span>
+      </label>
+      <label class="ds-row-left">
+        <input type="checkbox" class="ds-check" data-fib="opt" data-key="log"${cfg.log ? ' checked' : ''}>
+        <span>Log</span>
+      </label>
+    </div>
+  `;
+}
+
+function renderCoords(d) {
+  const p1 = d?.p1 || { price: 0, time: 0 };
+  const p2 = d?.p2 || { price: 0, time: 0 };
+  return `
+    <div class="ds-row"><span>Point 1 Price</span><input class="ds-input" data-coord="p1.price" type="number" step="any" value="${p1.price}"></div>
+    <div class="ds-row"><span>Point 2 Price</span><input class="ds-input" data-coord="p2.price" type="number" step="any" value="${p2.price}"></div>
+  `;
+}
+
+function renderVisibility() {
+  return ['Seconds', 'Minutes', 'Hours', 'Days', 'Weeks', 'Months']
+    .map((tf) => `<label class="ds-row"><span class="ds-row-left"><input type="checkbox" class="ds-check" checked><span>${tf}</span></span></label>`)
+    .join('');
+}
 
 function render() {
-  const { cfg } = panel;
-  panel.el.innerHTML = `
-    <div class="pop-title">${t('draw.tool.fib')}</div>
-    <div class="pop-section">${t('fib.levels')}</div>
-    <div class="fib-levels">${cfg.levels.map(levelRow).join('')}</div>
-    <button class="btn-ghost fib-add" data-fib="add"${cfg.levels.length >= FIB_LIMITS.maxLevels ? ' disabled' : ''}>+ ${t('fib.addLevel')}</button>
-    <div class="pop-section"></div>
-    ${OPTION_ROWS.map(([key, text]) => `
-      <label class="pop-field"${key === 'log' ? ` title="${t('fib.logHint')}"` : ''}><span>${t(text)}</span>
-        <input type="checkbox" data-fib="opt" data-key="${key}"${cfg[key] ? ' checked' : ''}>
-      </label>`).join('')}
-    <div class="pop-actions">
-      <button class="btn-ghost" data-fib="reset">${t('common.reset')}</button>
-      <button class="btn-primary" data-fib="close">${t('common.done')}</button>
-    </div>`;
+  const card = panel.el.querySelector('.fib-modal-card');
+  const { cfg, tab, drawing } = panel;
+  card.innerHTML = `
+    <div class="ds-modal-head">
+      <h3>Fib Retracement</h3>
+      <button type="button" class="ds-modal-close" data-fib="cancel" aria-label="Close">×</button>
+    </div>
+    <div class="ds-tabs" role="tablist">
+      <button type="button" class="ds-tab${tab === 'style' ? ' on' : ''}" data-fib-tab="style">Style</button>
+      <button type="button" class="ds-tab${tab === 'coords' ? ' on' : ''}" data-fib-tab="coords">Coordinates</button>
+      <button type="button" class="ds-tab${tab === 'vis' ? ' on' : ''}" data-fib-tab="vis">Visibility</button>
+    </div>
+    <div class="ds-body">
+      ${tab === 'style' ? renderStyle(cfg) : tab === 'coords' ? renderCoords(drawing) : renderVisibility()}
+    </div>
+    <div class="ds-footer">
+      <button type="button" class="ds-btn-ghost" data-fib="reset">Template ▾</button>
+      <div class="ds-footer-right">
+        <button type="button" class="ds-btn-cancel" data-fib="cancel">Cancel</button>
+        <button type="button" class="ds-btn-ok" data-fib="ok">Ok</button>
+      </div>
+    </div>
+  `;
 }
 
 function commit(cfg) {
@@ -47,69 +129,91 @@ function commit(cfg) {
 function ensurePanel() {
   if (panel.el) return;
   const el = document.createElement('div');
-  el.className = 'popover fib-panel';
+  el.className = 'fib-modal';
   el.hidden = true;
+  el.innerHTML = '<div class="fib-modal-card" role="dialog" aria-label="Fib Retracement settings"></div>';
   document.body.append(el);
   panel.el = el;
 
-  el.addEventListener('input', (e) => {
-    const row = e.target.closest('.fib-row');
-    if (e.target.dataset.fib === 'color' && row) commit(setLevel(panel.cfg, Number(row.dataset.i), { color: e.target.value }));
+  el.addEventListener('mousedown', (e) => { if (e.target === el) closeFibPanel(); });
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeFibPanel();
+    e.stopPropagation();
   });
-  el.addEventListener('change', (e) => {
-    const input = e.target;
-    const row = input.closest('.fib-row');
-    const i = row ? Number(row.dataset.i) : -1;
-    if (input.dataset.fib === 'on' && row) commit(setLevel(panel.cfg, i, { on: input.checked }));
-    else if (input.dataset.fib === 'opt') commit(setOption(panel.cfg, input.dataset.key, input.checked));
-    else if (input.dataset.fib === 'value' && row) {
-      const value = parseLevel(input.value);
-      if (value == null) input.value = formatLevel(panel.cfg.levels[i].value); // not a number: keep the old one
-      else { commit(setLevel(panel.cfg, i, { value })); input.value = formatLevel(value); }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !el.hidden) { closeFibPanel(); e.stopPropagation(); }
+  });
+
+  el.addEventListener('input', (e) => {
+    const row = e.target.closest('.fib-grid-row');
+    if (e.target.dataset.fib === 'color' && row) {
+      commit(setLevel(panel.cfg, Number(row.dataset.i), { color: e.target.value }));
+    } else if (e.target.dataset.fib === 'field') {
+      const k = e.target.dataset.key;
+      const v = k === 'bgOpacity' || k === 'lineWidth' ? Number(e.target.value) : e.target.value;
+      commit({ ...panel.cfg, [k]: v });
     }
   });
+
+  el.addEventListener('change', (e) => {
+    const input = e.target;
+    const row = input.closest('.fib-grid-row');
+    const i = row ? Number(row.dataset.i) : -1;
+    if (input.dataset.fib === 'on' && row) commit(setLevel(panel.cfg, i, { on: input.checked }));
+    else if (input.dataset.fib === 'opt') {
+      commit(setOption(panel.cfg, input.dataset.key, input.checked));
+      if (input.dataset.key === 'useOneColor') render();
+    } else if (input.dataset.fib === 'extend') {
+      const v = input.value;
+      commit({ ...panel.cfg, extendLeft: v === 'left' || v === 'both', extendRight: v === 'right' || v === 'both' });
+    } else if (input.dataset.fib === 'field') {
+      const k = input.dataset.key;
+      const v = k === 'bgOpacity' || k === 'lineWidth' ? Number(input.value) : input.value;
+      commit({ ...panel.cfg, [k]: v });
+    } else if (input.dataset.fib === 'value' && row) {
+      const val = parseLevel(input.value);
+      if (val == null) input.value = formatLevel(panel.cfg.levels[i].value);
+      else { commit(setLevel(panel.cfg, i, { value: val })); input.value = formatLevel(val); }
+    } else if (input.dataset.coord && panel.drawing) {
+      const [pt, field] = input.dataset.coord.split('.');
+      const num = Number(input.value);
+      if (Number.isFinite(num) && panel.drawing[pt]) {
+        panel.drawing[pt][field] = num;
+        panel.onCoordChange?.(panel.drawing);
+      }
+    }
+  });
+
   el.addEventListener('click', (e) => {
+    const tBtn = e.target.closest('[data-fib-tab]');
+    if (tBtn) { panel.tab = tBtn.dataset.fibTab; render(); return; }
     const btn = e.target.closest('button[data-fib]');
     if (!btn) return;
     const what = btn.dataset.fib;
-    if (what === 'close') closeFibPanel();
-    else if (what === 'remove') { commit(removeLevel(panel.cfg, Number(btn.closest('.fib-row').dataset.i))); render(); }
-    else if (what === 'add') {
-      commit(addLevel(panel.cfg));
-      render();
-      const last = el.querySelector('.fib-row:last-child [data-fib="value"]');
-      last?.focus();
-      last?.select();
+    if (what === 'ok') closeFibPanel();
+    else if (what === 'cancel') {
+      if (panel.origCfg) panel.onChange?.(panel.origCfg);
+      closeFibPanel();
     } else if (what === 'reset') {
       panel.cfg = fibOf({});
       panel.onReset?.();
       render();
     }
   });
-  // Typing here must not reach the app's shortcuts (Delete would remove the drawing).
-  el.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeFibPanel();
-    else if (e.key === 'Enter' && e.target.dataset.fib === 'value') e.target.blur();
-    e.stopPropagation();
-  });
-  document.addEventListener('mousedown', (e) => {
-    if (!el.hidden && !el.contains(e.target) && !e.target.closest('[data-db="fib"]')) closeFibPanel();
-  });
 }
 
-/** Opens the panel under `anchor` for a Fib drawing. onChange(cfg) gets every edit; onReset() the reset. */
-export function openFibPanel(anchor, drawing, { onChange, onReset }) {
+export function openFibPanel(_anchor, drawing, { onChange, onReset, onCoordChange }) {
   ensurePanel();
   panel.id = drawing.id;
+  panel.drawing = drawing;
   panel.cfg = fibOf(drawing);
+  panel.origCfg = structuredClone(panel.cfg);
+  panel.tab = 'style';
   panel.onChange = onChange;
   panel.onReset = onReset;
+  panel.onCoordChange = onCoordChange;
   render();
-  const { el } = panel;
-  el.hidden = false;
-  const r = anchor.getBoundingClientRect();
-  el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 12))}px`;
-  el.style.top = `${Math.max(8, Math.min(r.bottom + 6, window.innerHeight - el.offsetHeight - 12))}px`;
+  panel.el.hidden = false;
 }
 
 export function closeFibPanel() {
@@ -117,7 +221,7 @@ export function closeFibPanel() {
   panel.id = null;
   panel.onChange = null;
   panel.onReset = null;
+  panel.onCoordChange = null;
 }
 
-/** Id of the drawing the panel is open for, or null. */
 export const fibPanelId = () => (panel.el && !panel.el.hidden ? panel.id : null);

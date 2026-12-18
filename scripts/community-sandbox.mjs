@@ -7,6 +7,8 @@
 //
 // Usage: node community-sandbox.mjs < script.js
 
+import { sanitizeResult } from '../public/js/script-sanitize.js';
+
 // A console.log() in a script would otherwise land in the summary on stdout.
 globalThis.console = new console.Console({ stdout: process.stderr, stderr: process.stderr });
 
@@ -35,18 +37,31 @@ function sampleData(n = 600) {
 let reply = null;
 globalThis.self = { postMessage: (m) => { reply = m; } };
 await import('../public/js/script-worker.js');
-self.onmessage({ data: { id: 1, code, data: sampleData(), inputs: {}, ctx: { tfSec: 3600, symbol: 'SAMPLE' } } });
+const data = sampleData();
+self.onmessage({ data: { id: 1, code, data, inputs: {}, ctx: { tfSec: 3600, symbol: 'SAMPLE', tzOffset: 0 } } });
 
 const r = reply || { ok: false, error: 'The script produced no result.' };
-const out = r.ok
-  ? {
-    ok: true,
-    name: String(r.result.meta?.name || ''),
-    kind: r.result.meta?.strategy ? 'strategy' : 'indicator',
-    plots: r.result.plots?.length || 0,
-    markers: r.result.markers?.length || 0,
-    trades: r.result.strategy ? (r.result.strategy.trades?.length || 0) + (r.result.strategy.openTrades?.length || 0) : null,
+let out;
+if (r.ok) {
+  try {
+    // Use the same untrusted-result boundary as the chart. Invalid/out-of-range drawings and
+    // markers must not count; malformed per-bar output must fail, not earn a community pass.
+    const result = sanitizeResult(r.result, { bars: data.time.length });
+    out = {
+      ok: true,
+      name: result.meta.name,
+      kind: result.meta.strategy ? 'strategy' : 'indicator',
+      plots: result.plots.length,
+      markers: result.markers.length,
+      drawings: result.drawings.length,
+      overlay: result.meta.overlay,
+      trades: result.strategy ? result.strategy.trades.length + result.strategy.openTrades.length : null,
+    };
+  } catch (e) {
+    out = { ok: false, error: `Invalid script result: ${String(e.message || e).slice(0, 450)}`, line: null };
   }
-  : { ok: false, error: String(r.error || 'Unknown error').slice(0, 500), line: r.line ?? null };
+} else {
+  out = { ok: false, error: String(r.error || 'Unknown error').slice(0, 500), line: r.line ?? null };
+}
 process.stdout.write(JSON.stringify(out));
 process.exit(0);

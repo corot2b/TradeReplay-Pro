@@ -8,6 +8,7 @@
 import { apiUrl, dataMode } from './env.js';
 import { $, esc, store, fixed } from './util.js';
 import { t, locale } from './i18n.js';
+import { appZone, instantText } from './time-display.js';
 
 /**
  * Periods: the row field, its button, its name, and the change that gets the strongest colour.
@@ -505,7 +506,7 @@ export class HeatmapPanel {
       : missing ? ` · ${esc(busy && key !== 'c' ? t('hm.calculating', { n: missing }) : t('hm.noData', { n: missing }))}` : '';
     const stops = [-1, -0.66, -0.33, 0, 0.33, 0.66, 1];
     const cur = this.data.capCur && this.data.capCur !== 'USD' ? this.data.capCur : '';
-    const time = new Date(this.data.updated).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+    const time = instantText(this.data.updated, appZone(), locale);
     const legend = `<div class="hm-legend">
       <span class="muted">${esc(title)}${note}</span>
       <span class="spacer"></span>

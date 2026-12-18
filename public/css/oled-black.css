@@ -1,0 +1,955 @@
+/* =========================================================================
+   OLED Pure Black Theme (#000000) + New Modal, Flyout, Vault & Event Styles
+   ========================================================================= */
+
+html:not([data-theme="light"]),
+html:not([data-theme="light"]) body {
+  --bg: #000000 !important;
+  --chart-bg: #000000 !important;
+  --panel: #000000 !important;
+  --surface: #000000 !important;
+  --panel-2: #08080A !important;
+  --hover: #121215 !important;
+  --border: #1C1C1F !important;
+  --grid: #111114 !important;
+  --text: #F3F4F6 !important;
+  --text-2: #A1A1AA !important;
+  --muted: #71717A !important;
+  --text-strong: #FFFFFF !important;
+  --accent: #2563EB !important;
+  --accent-hover: #3B82F6 !important;
+  background-color: #000000 !important;
+  color-scheme: dark;
+}
+
+/* Force pure black on every container, modal, header, sidebar, card, input & popover in dark mode */
+html:not([data-theme="light"]) .topbar,
+html:not([data-theme="light"]) .app,
+html:not([data-theme="light"]) .draw-bar,
+html:not([data-theme="light"]) .workspace,
+html:not([data-theme="light"]) .cell,
+html:not([data-theme="light"]) .chart-host,
+html:not([data-theme="light"]) .side,
+html:not([data-theme="light"]) .side-body,
+html:not([data-theme="light"]) .dash-overlay,
+html:not([data-theme="light"]) .fxr-shell,
+html:not([data-theme="light"]) .fxr-topbar,
+html:not([data-theme="light"]) .fxr-rail,
+html:not([data-theme="light"]) .fxr-main,
+html:not([data-theme="light"]) .fxr-card,
+html:not([data-theme="light"]) .fxr-session-hero,
+html:not([data-theme="light"]) .fxr-sess-card,
+html:not([data-theme="light"]) .fxr-stat,
+html:not([data-theme="light"]) .fxr-modal-card,
+html:not([data-theme="light"]) .fxr-auth-card,
+html:not([data-theme="light"]) .fxr-menu,
+html:not([data-theme="light"]) .fxr-live-connection,
+html:not([data-theme="light"]) .fxr-account-row,
+html:not([data-theme="light"]) .fxr-sync-steps,
+html:not([data-theme="light"]) .fxr-cal-head,
+html:not([data-theme="light"]) .fxr-cal-day,
+html:not([data-theme="light"]) .fxr-month-cell,
+html:not([data-theme="light"]) .fxr-empty-sessions,
+html:not([data-theme="light"]) .modal-card,
+html:not([data-theme="light"]) .menu,
+html:not([data-theme="light"]) .popover,
+html:not([data-theme="light"]) .draw-menu,
+html:not([data-theme="light"]) .draw-flyout,
+html:not([data-theme="light"]) .ts-menu,
+html:not([data-theme="light"]) .ts-trigger,
+html:not([data-theme="light"]) .select,
+html:not([data-theme="light"]) .field,
+html:not([data-theme="light"]) .picker-menu,
+html:not([data-theme="light"]) .picker-trigger,
+html:not([data-theme="light"]) .panel,
+html:not([data-theme="light"]) .bottom-panel,
+html:not([data-theme="light"]) .sc-panel,
+html:not([data-theme="light"]) .hm-panel,
+html:not([data-theme="light"]) .nw-panel,
+html:not([data-theme="light"]) .op-panel,
+html:not([data-theme="light"]) .st-panel,
+html:not([data-theme="light"]) .tr-panel,
+html:not([data-theme="light"]) .ed-panel,
+html:not([data-theme="light"]) .replay-dock,
+html:not([data-theme="light"]) .replay-bar,
+html:not([data-theme="light"]) .draw-props,
+html:not([data-theme="light"]) .bf-loader,
+html:not([data-theme="light"]) .app-loader,
+html:not([data-theme="light"]) .overlay,
+html:not([data-theme="light"]) .wl-row,
+html:not([data-theme="light"]) .wl-head,
+html:not([data-theme="light"]) .search-modal-card,
+html:not([data-theme="light"]) .search-results,
+html:not([data-theme="light"]) .order-drawer,
+html:not([data-theme="light"]) .cs-card,
+html:not([data-theme="light"]) .cs-nav,
+html:not([data-theme="light"]) .cs-content,
+html:not([data-theme="light"]) .ai-drawer,
+html:not([data-theme="light"]) .fib-modal-card,
+html:not([data-theme="light"]) .ds-modal-card,
+html:not([data-theme="light"]) .vault-modal-card,
+html:not([data-theme="light"]) .emoji-flyout,
+html:not([data-theme="light"]) .ev-popover,
+html:not([data-theme="light"]) input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+html:not([data-theme="light"]) select,
+html:not([data-theme="light"]) textarea {
+  background-color: #000000 !important;
+  background-image: none !important;
+}
+
+html:not([data-theme="light"]) .modal,
+html:not([data-theme="light"]) .fxr-modal,
+html:not([data-theme="light"]) .vault-modal {
+  background: rgba(0, 0, 0, 0.84) !important;
+}
+
+html:not([data-theme="light"]) .topbar,
+html:not([data-theme="light"]) .draw-bar,
+html:not([data-theme="light"]) .side,
+html:not([data-theme="light"]) .fxr-topbar,
+html:not([data-theme="light"]) .fxr-rail,
+html:not([data-theme="light"]) .fxr-card,
+html:not([data-theme="light"]) .fxr-session-hero,
+html:not([data-theme="light"]) .fxr-sess-card,
+html:not([data-theme="light"]) .fxr-stat,
+html:not([data-theme="light"]) .modal-card,
+html:not([data-theme="light"]) .menu,
+html:not([data-theme="light"]) .popover,
+html:not([data-theme="light"]) .draw-menu,
+html:not([data-theme="light"]) .draw-flyout,
+html:not([data-theme="light"]) .fib-modal-card,
+html:not([data-theme="light"]) .ds-modal-card,
+html:not([data-theme="light"]) .vault-modal-card,
+html:not([data-theme="light"]) .emoji-flyout,
+html:not([data-theme="light"]) .ev-popover {
+  border-color: #1C1C1F !important;
+}
+
+html:not([data-theme="light"]) .bf-loader,
+html:not([data-theme="light"]) #app-loader {
+  background: #000000 !important;
+}
+
+html:not([data-theme="light"]) ::-webkit-scrollbar { width: 8px; height: 8px; background: #000000; }
+html:not([data-theme="light"]) ::-webkit-scrollbar-thumb { background: #222226; border-radius: 99px; }
+html:not([data-theme="light"]) ::-webkit-scrollbar-track { background: #000000; }
+
+/* Active drawing toolbar button matches blue highlight from reference */
+#toolbar button.on,
+#toolbar button.active,
+.draw-bar .dt.on,
+.draw-bar .dt.active,
+.draw-bar button.active {
+  background: #2563EB !important;
+  color: #FFFFFF !important;
+  border-color: #2563EB !important;
+}
+
+html:not([data-theme="light"]) #toolbar,
+html:not([data-theme="light"]) .toolbar,
+html:not([data-theme="light"]) #tool-menu {
+  background-color: #000000 !important;
+  border-color: #1C1C1F !important;
+}
+
+/* =========================================================================
+   Grouped Drawing Flyout Menu (Video 2)
+   ========================================================================= */
+.draw-menu,
+#tool-menu {
+  padding: 6px !important;
+  min-width: 268px;
+  max-height: min(76vh, 620px);
+  overflow-y: auto;
+  border-radius: 12px !important;
+}
+.dm-section {
+  padding: 10px 10px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  user-select: none;
+}
+.dm-section:first-child { padding-top: 4px; }
+.draw-menu .dm-item,
+#tool-menu .dm-item {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text);
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.draw-menu .dm-item:hover,
+#tool-menu .dm-item:hover { background: #141418 !important; color: #FFFFFF; }
+.draw-menu .dm-item.active,
+.draw-menu .dm-item.on,
+#tool-menu .dm-item.active,
+#tool-menu .dm-item.on { background: rgba(37, 99, 235, 0.22) !important; color: #FFFFFF; }
+#tool-menu .dm-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.draw-menu .dm-item .dm-label,
+#tool-menu .dm-item .dm-label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.draw-menu .dm-item .dm-key,
+#tool-menu .dm-item .dm-key { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; margin-right: 2px; }
+.draw-menu .dm-info,
+.draw-menu .dm-star,
+#tool-menu .dm-info,
+#tool-menu .dm-star {
+  width: 22px; height: 22px;
+  display: inline-grid; place-items: center;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex: none;
+  padding: 0;
+}
+.draw-menu .dm-info:hover,
+#tool-menu .dm-info:hover { color: var(--text-strong); background: #1C1C22; }
+.draw-menu .dm-star:hover,
+#tool-menu .dm-star:hover { color: #FBBF24; }
+.draw-menu .dm-star.fav,
+#tool-menu .dm-star.fav,
+#tool-menu .dm-star.active { color: #FBBF24; }
+#tool-menu .dm-star svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+#tool-menu .dm-star.fav svg,
+#tool-menu .dm-star.active svg { fill: currentColor; }
+#tool-menu .dm-info { font-size: 11px; font-weight: 700; border: 1px solid #27272A; border-radius: 50%; width: 17px; height: 17px; line-height: 1; }
+
+/* =========================================================================
+   Categorized Emoji Picker Flyout (Video 2)
+   ========================================================================= */
+.emoji-flyout {
+  position: fixed;
+  z-index: 95;
+  width: 310px;
+  max-height: 410px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #1C1C1F;
+  border-radius: 14px;
+  background: #000000;
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+}
+.emoji-flyout[hidden] { display: none !important; }
+.emoji-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-bottom: 1px solid #1C1C1F;
+  gap: 2px;
+}
+.emoji-tab {
+  flex: 1;
+  height: 30px;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  font-size: 16px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  opacity: 0.65;
+  transition: opacity 0.12s, background 0.12s;
+}
+.emoji-tab:hover { opacity: 1; background: #141418; }
+.emoji-tab.on { opacity: 1; background: rgba(37, 99, 235, 0.25); }
+.emoji-cat-title {
+  padding: 8px 12px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  padding: 4px 8px 10px;
+  overflow-y: auto;
+  flex: 1;
+}
+.emoji-cell {
+  height: 36px;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  font-size: 21px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+.emoji-cell:hover { background: #18181D; transform: scale(1.14); }
+
+/* =========================================================================
+   Fib Retracement & Drawing Style Modals (Video 1 & Image 4)
+   ========================================================================= */
+.fib-modal, .ds-modal, .vault-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.84);
+}
+.fib-modal[hidden], .ds-modal[hidden], .vault-modal[hidden] { display: none !important; }
+
+.fib-modal-card, .ds-modal-card, .vault-modal-card {
+  width: min(440px, 100%);
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  background: #000000;
+  border: 1px solid #1C1C1F;
+  border-radius: 16px;
+  color: #F3F4F6;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.92);
+  overflow: hidden;
+}
+.ds-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px 10px;
+}
+.ds-modal-head h3 { margin: 0; font-size: 18px; font-weight: 700; color: #FFFFFF; }
+.ds-modal-close {
+  width: 30px; height: 30px; border-radius: 8px; border: none;
+  background: transparent; color: #A1A1AA; font-size: 20px; cursor: pointer;
+}
+.ds-modal-close:hover { background: #141418; color: #FFFFFF; }
+
+.ds-tabs {
+  display: flex;
+  gap: 20px;
+  padding: 0 20px;
+  border-bottom: 1px solid #1C1C1F;
+}
+.ds-tab {
+  padding: 10px 2px;
+  border: none;
+  background: transparent;
+  color: #A1A1AA;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.ds-tab.on { color: #FFFFFF; font-weight: 600; border-bottom-color: #2563EB; }
+
+.ds-body {
+  padding: 16px 20px;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ds-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  color: #E5E7EB;
+}
+.ds-row-left { display: flex; align-items: center; gap: 10px; }
+.ds-row-right { display: flex; align-items: center; gap: 8px; }
+
+.ds-check {
+  appearance: none;
+  width: 18px; height: 18px;
+  border-radius: 4px;
+  border: 1.5px solid #3F3F46;
+  background: #000000;
+  cursor: pointer;
+  position: relative;
+  flex: none;
+}
+.ds-check:checked { background: #2563EB; border-color: #2563EB; }
+.ds-check:checked::after {
+  content: '';
+  position: absolute;
+  left: 5px; top: 1.5px;
+  width: 5px; height: 9px;
+  border: solid #FFFFFF;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.ds-swatch {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 28px; height: 28px;
+  border-radius: 50%;
+  border: 2px solid #27272A;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+  flex: none;
+}
+.ds-swatch::-webkit-color-swatch-wrapper { padding: 0; }
+.ds-swatch::-webkit-color-swatch { border: none; border-radius: 50%; }
+.ds-swatch::-moz-color-swatch { border: none; border-radius: 50%; }
+
+.ds-select {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #27272A;
+  background: #000000;
+  color: #F3F4F6;
+  font-size: 13px;
+}
+.ds-input {
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid #27272A;
+  background: #000000;
+  color: #F3F4F6;
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.fib-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+.fib-grid-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.fib-grid-row .ds-input {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  font-weight: 600;
+  border-radius: 7px;
+}
+.fib-grid-row .ds-swatch { width: 26px; height: 26px; }
+.fib-opacity-row { display: flex; align-items: center; gap: 12px; }
+.fib-opacity-row input[type="range"] { flex: 1; accent-color: #2563EB; }
+
+.ds-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px 16px;
+  border-top: 1px solid #1C1C1F;
+  gap: 10px;
+}
+.ds-footer-right { display: flex; align-items: center; gap: 10px; }
+.ds-btn-ghost {
+  height: 36px; padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid #27272A;
+  background: #000000;
+  color: #E5E7EB;
+  font-size: 13px; font-weight: 500;
+  cursor: pointer;
+}
+.ds-btn-ghost:hover { background: #141418; }
+.ds-btn-cancel {
+  height: 36px; padding: 0 14px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: #A1A1AA;
+  font-size: 13px; font-weight: 500;
+  cursor: pointer;
+}
+.ds-btn-cancel:hover { color: #FFFFFF; }
+.ds-btn-ok {
+  height: 36px; padding: 0 20px;
+  border-radius: 9px;
+  border: none;
+  background: #2563EB;
+  color: #FFFFFF;
+  font-size: 13px; font-weight: 600;
+  cursor: pointer;
+}
+.ds-btn-ok:hover { background: #3B82F6; }
+
+/* =========================================================================
+   Economic Calendar Event Flags on Chart Axis (Image 2)
+   ========================================================================= */
+.chart-events-layer {
+  position: absolute;
+  left: 0;
+  right: 56px;
+  bottom: 28px;
+  height: 34px;
+  pointer-events: none;
+  z-index: 4;
+  overflow: hidden;
+}
+.ev-flag {
+  position: absolute;
+  bottom: 3px;
+  transform: translateX(-50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid #F59E0B;
+  background: #000000;
+  padding: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  line-height: 1;
+}
+.ev-flag.high { border-color: #EF4444; }
+.ev-flag.medium { border-color: #F59E0B; }
+.ev-flag.low { border-color: #10B981; }
+.ev-flag:hover { transform: translateX(-50%) scale(1.16); z-index: 6; }
+.ev-count {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 99px;
+  background: #2563EB;
+  color: #FFFFFF;
+  font-size: 9px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+.ev-popover {
+  position: fixed;
+  z-index: 105;
+  width: min(320px, calc(100vw - 24px));
+  max-height: 320px;
+  overflow-y: auto;
+  background: #000000;
+  border: 1px solid #1C1C1F;
+  border-radius: 12px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.9);
+  padding: 12px;
+  color: #F3F4F6;
+}
+.ev-popover[hidden] { display: none !important; }
+.ev-pop-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 12px; font-weight: 700; color: #FFFFFF; }
+.ev-pop-item { padding: 8px 0; border-top: 1px solid #18181B; font-size: 12px; }
+.ev-pop-title { font-weight: 600; color: #FFFFFF; display: flex; align-items: center; gap: 6px; }
+.ev-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: #10B981; }
+.ev-dot.high { background: #EF4444; }
+.ev-dot.medium { background: #F59E0B; }
+.ev-pop-meta { display: flex; gap: 10px; margin-top: 3px; color: #A1A1AA; font-size: 11px; }
+
+/* =========================================================================
+   Empty Sessions Pure-Black State (Image 5)
+   ========================================================================= */
+.fxr-empty-sessions {
+  min-height: 58vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 48px 20px;
+  background: #000000;
+}
+.fxr-empty-sessions svg.es-wireframe {
+  width: min(360px, 90%);
+  height: auto;
+  margin-bottom: 22px;
+  opacity: 0.92;
+}
+.fxr-empty-sessions h2 {
+  margin: 0 0 10px;
+  font-size: clamp(22px, 3vw, 28px);
+  font-weight: 700;
+  color: #FFFFFF;
+  letter-spacing: -0.02em;
+}
+.fxr-empty-sessions p {
+  margin: 0 0 24px;
+  max-width: 410px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #8A8A94;
+}
+.fxr-empty-sessions .es-cta {
+  height: 42px;
+  padding: 0 24px;
+  border-radius: 999px;
+  border: none;
+  background: #1D63FF;
+  color: #FFFFFF;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.fxr-empty-sessions .es-cta:hover { background: #2563EB; }
+.fxr-empty-sessions .es-link {
+  margin-top: 14px;
+  background: transparent;
+  border: none;
+  color: #3B82F6;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.fxr-empty-sessions .es-link:hover { text-decoration: underline; }
+
+/* =========================================================================
+   Encrypted Local Profile Vault Modal & Header Button
+   ========================================================================= */
+.vault-badge-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.vault-badge-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: #52525B;
+}
+.vault-badge-dot.unlocked { background: #10B981; }
+.vault-profiles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+.vault-profile-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #1C1C1F;
+  background: #050507;
+  cursor: pointer;
+}
+.vault-profile-row:hover { border-color: #2563EB; }
+.vault-profile-row.active { border-color: #2563EB; background: rgba(37, 99, 235, 0.12); }
+.vault-avatar {
+  width: 32px; height: 32px;
+  border-radius: 50%;
+  background: #14141A;
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.vault-profile-meta { flex: 1; min-width: 0; }
+.vault-profile-name { font-size: 13px; font-weight: 600; color: #FFFFFF; }
+.vault-profile-sub { font-size: 11px; color: #71717A; font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vault-msg { font-size: 12px; min-height: 16px; color: #A1A1AA; }
+.vault-msg.err { color: #EF4444; }
+.vault-msg.ok { color: #10B981; }
+.vault-status-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #1C1C1F;
+  background: #050507;
+  font-size: 12px;
+  color: #A1A1AA;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.vault-status-box strong { color: #FFFFFF; }
+
+/* =========================================================================
+   Dark-Mode Tabs (#0F1115)
+   ========================================================================= */
+html:not([data-theme="light"]) .chart-mode-switch,
+html:not([data-theme="light"]) .fxr-subnav,
+html:not([data-theme="light"]) .fxr-seg,
+html:not([data-theme="light"]) .st-tabs,
+html:not([data-theme="light"]) .side-tabs,
+html:not([data-theme="light"]) .ds-tabs,
+html:not([data-theme="light"]) .emoji-tabs {
+  background-color: #0F1115 !important;
+  border-color: #20242D !important;
+}
+
+html:not([data-theme="light"]) .chart-mode-switch button,
+html:not([data-theme="light"]) .fxr-subnav-btn,
+html:not([data-theme="light"]) .fxr-seg-btn,
+html:not([data-theme="light"]) .st-tabs button,
+html:not([data-theme="light"]) .side-tabs button,
+html:not([data-theme="light"]) .ds-tab {
+  color: #A8AEB8;
+}
+
+html:not([data-theme="light"]) .chart-mode-switch button:hover,
+html:not([data-theme="light"]) .fxr-subnav-btn:hover,
+html:not([data-theme="light"]) .fxr-seg-btn:hover,
+html:not([data-theme="light"]) .st-tabs button:hover,
+html:not([data-theme="light"]) .side-tabs button:hover,
+html:not([data-theme="light"]) .ds-tab:hover,
+html:not([data-theme="light"]) .emoji-tab:hover {
+  background-color: #171A21 !important;
+  color: #FFFFFF;
+}
+
+html:not([data-theme="light"]) .chart-mode-switch button.on,
+html:not([data-theme="light"]) .side-tabs button.on,
+html:not([data-theme="light"]) .st-tabs button.on,
+html:not([data-theme="light"]) .fxr-seg-btn.on {
+  background-color: #1C2029 !important;
+  color: #FFFFFF !important;
+}
+
+html:not([data-theme="light"]) .chart-mode-switch button[data-chart-mode="live"].on {
+  background-color: #2563EB !important;
+  color: #FFFFFF !important;
+}
+
+html:not([data-theme="light"]) .fxr-subnav-btn.on,
+html:not([data-theme="light"]) .ds-tab.on {
+  background-color: #181C24 !important;
+  color: #FFFFFF !important;
+}
+
+html:not([data-theme="light"]) .ds-tabs,
+html:not([data-theme="light"]) .emoji-tabs {
+  padding-top: 4px;
+}
+html:not([data-theme="light"]) .ds-tab {
+  border-radius: 8px 8px 0 0;
+  padding: 9px 12px;
+}
+html:not([data-theme="light"]) .fxr-rail-btn[aria-current="page"] {
+  background-color: #0F1115 !important;
+  color: #FFFFFF !important;
+}
+
+/* =========================================================================
+   Icon-Only Dual-Candlestick Chart Type Selector
+   ========================================================================= */
+.chart-type-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 30px;
+  border-radius: 7px;
+  color: #D4D4D8;
+  flex: none;
+}
+.chart-type-picker:hover {
+  background: #14171D;
+  color: #FFFFFF;
+}
+.chart-type-logo {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  pointer-events: none;
+  z-index: 2;
+}
+.chart-type-picker #chart-type {
+  position: relative;
+  z-index: 1;
+  width: 34px !important;
+  min-width: 34px !important;
+  height: 30px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  color: transparent !important;
+  background: transparent !important;
+  background-image: none !important;
+  border: 1px solid transparent !important;
+  font-size: 0 !important;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.chart-type-picker #chart-type option {
+  color: #F3F4F6;
+  background: #0F1115;
+  font-size: 13px;
+}
+
+/* =========================================================================
+   Sleek Pill Floating Drawing Toolbar (Reference Image 2)
+   ========================================================================= */
+.draw-bar {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 2px !important;
+  padding: 5px 10px !important;
+  border-radius: 999px !important;
+  border: 1px solid #22252C !important;
+  background: #08090B !important;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.78) !important;
+  height: 44px;
+  width: auto !important;
+  max-width: calc(100% - 16px);
+}
+.draw-bar[hidden] { display: none !important; }
+.draw-bar .db-grip {
+  width: 24px;
+  height: 30px;
+  display: inline-grid;
+  place-items: center;
+  color: #71717A;
+  cursor: grab;
+  border-radius: 6px;
+  flex: none;
+}
+.draw-bar .db-grip:hover { color: #E4E4E7; }
+.draw-bar .db-grip:active { cursor: grabbing; }
+.draw-bar .db-sep {
+  width: 1px;
+  height: 18px;
+  background: #22252C;
+  margin: 0 4px;
+  flex: none;
+}
+.draw-bar > button,
+.draw-bar .db-pill-btn {
+  height: 32px !important;
+  min-width: 32px !important;
+  padding: 0 7px !important;
+  border-radius: 8px !important;
+  border: none !important;
+  background: transparent !important;
+  color: #D4D4D8 !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.draw-bar > button[hidden],
+.draw-bar .db-pill-btn[hidden] { display: none !important; }
+.draw-bar > button:hover,
+.draw-bar .db-pill-btn:hover {
+  background: #171A21 !important;
+  color: #FFFFFF !important;
+}
+.draw-bar > button.on {
+  background: rgba(37, 99, 235, 0.22) !important;
+  color: #60A5FA !important;
+}
+.draw-bar .db-width-btn {
+  min-width: 44px !important;
+  padding: 0 10px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact popover opened from the 1px width or ⋯ more buttons */
+.db-pop {
+  position: fixed;
+  z-index: 115;
+  min-width: 210px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid #22252C;
+  background: #000000;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.9);
+  color: #F3F4F6;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.db-pop[hidden] { display: none !important; }
+.db-pop-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #71717A;
+}
+.db-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.db-pop-chip {
+  height: 30px;
+  min-width: 40px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #232730;
+  background: #0F1115;
+  color: #D4D4D8;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.db-pop-chip:hover { background: #1A1E26; color: #FFFFFF; }
+.db-pop-chip.on { background: #2563EB; border-color: #2563EB; color: #FFFFFF; }
+.db-pop-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid #27272A;
+  padding: 0;
+  cursor: pointer;
+}
+.db-pop-swatch.on { border-color: #FFFFFF; transform: scale(1.1); }
+.db-pop-item {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: #E4E4E7;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+.db-pop-item:hover { background: #171A21; color: #FFFFFF; }
+.db-pop-item[hidden] { display: none !important; }
+.vp-modal { z-index: 122; }
+.vp-modal .ds-select, .vp-modal .ds-input { min-width: 122px; }
+.vp-modal .ds-input[type="number"] { width: 92px; min-width: 92px; text-align: right; }
+

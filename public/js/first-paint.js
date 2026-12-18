@@ -7,7 +7,10 @@ if (window.__TRADEREPLAY_DESKTOP_VIEW__) {
 }
 
 try {
-  const t = JSON.parse(localStorage.getItem('tradereplay.theme')); if (t === 'light') document.documentElement.dataset.theme = 'light';
+  const t = JSON.parse(localStorage.getItem('tradereplay.theme'));
+  const mode = t === 'light' ? 'light' : 'dark';
+  if (mode === 'light') document.documentElement.dataset.theme = 'light';
+  else document.documentElement.style.backgroundColor = '#000000';
   const p = JSON.parse(localStorage.getItem('tradereplay.paint'));
-  if (p && p.v === 7 && p.mode === (t === 'light' ? 'light' : 'dark')) for (const k in p.vars) document.documentElement.style.setProperty(k, p.vars[k]);
+  if (p && p.v === 8 && p.mode === mode) for (const k in p.vars) document.documentElement.style.setProperty(k, p.vars[k]);
 } catch {}

@@ -6,6 +6,7 @@
 import { apiUrl, dataMode } from './env.js';
 import { $, esc, store, formatVolume, fixed } from './util.js';
 import { t, locale } from './i18n.js';
+import { appZone, instantText } from './time-display.js';
 import { groupName as sectorName, MARKETS as HEATMAP_MARKETS, tileCode } from './heatmap.js';
 
 /** Markets: the heatmap's stock markets ('us' is every US-listed stock; the others, a market's largest companies). */
@@ -314,7 +315,7 @@ export class Screener {
     const oldWrap = this.body.querySelector('.sc-table-wrap');
     const scroll = oldWrap?.scrollTop || 0;
     const focused = !!oldWrap && document.activeElement === oldWrap;
-    const updated = new Date(d.updated).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const updated = instantText(d.updated, appZone(), locale, true);
     const techNote = d.tech.done < d.tech.total ? ` · ${t('sc.calcTrends', { done: d.tech.done.toLocaleString(locale), total: d.tech.total.toLocaleString(locale) })}` : '';
     const count = all.length > this.shown.length
       ? `${t('sc.matchesCapped', { n: all.length.toLocaleString(locale), max: this.shown.length })} <button class="sc-stat link" data-more>${t('sc.showAll')}</button>`
@@ -340,7 +341,7 @@ export class Screener {
         <select class="select" data-f="cap" aria-label="${esc(t('sc.capLabel'))}">${option(CAPS, st.cap)}</select>
         <select class="select" data-f="vol" aria-label="${esc(t('sc.volLabel'))}">${option(VOLS, st.vol)}</select>
         <select class="select" data-f="sector" aria-label="${esc(t('sc.sectorLabel'))}"><option value="">${t('sc.allSectors')}</option>${sectors.map((s) => `<option value="${esc(s)}"${s === st.sector ? ' selected' : ''}>${esc(sectorName(s))}</option>`).join('')}</select>
-        <label class="sc-price">${t('sc.priceMin')} <input type="number" min="0" step="1" data-f="priceMin" value="${st.priceMin || ''}" placeholder="0"></label>
+        <label class="sc-price">${t('sc.priceMin')} <input type="number" min="0" step="1" data-f="priceMin" value="${Number(st.priceMin) || ''}" placeholder="0"></label>
         <span class="muted sc-count">${count}</span>
         ${all.length ? `<button class="sc-stat link" data-copy title="${esc(t('sc.copyTitle', { n: all.length.toLocaleString(locale) }))}">${t('sc.copy')}</button>` : ''}
         <span class="spacer"></span>

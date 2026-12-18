@@ -1065,17 +1065,25 @@ export class BacktestDashboard {
     saveList(SESSIONS_KEY, this.sessions);
   }
 
-  show() {
+  show(opts = null) {
     this.checkpoint();
     this.running = null;
     this.since = null;
     this.mode = chartModeNow();
     if (this.mode === 'live' && this.rail === 'testing') this.rail = 'live';
     else if (this.mode === 'backtest' && this.rail === 'live') this.rail = 'testing';
+    if (opts?.rail) this.rail = opts.rail;
+    if (opts?.subtab) this.subtab = opts.subtab;
+    if (opts?.analyticsTab) this.analyticsTab = opts.analyticsTab;
     this._syncRailAria();
     this.render();
     this.el.hidden = false;
     if (this.mode === 'live') this.startMt5Poll();
+  }
+
+  openAnalytics() {
+    const rail = this.mode === 'live' ? 'live' : 'testing';
+    this.show({ rail, subtab: 'analytics', analyticsTab: 'performance' });
   }
 
   hide() { this.el.hidden = true; if (this.mode !== 'live') this.stopMt5Poll(); }

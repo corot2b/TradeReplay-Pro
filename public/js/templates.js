@@ -8,6 +8,8 @@
 
 import { STROKE_STYLES, clampWidth } from './stroke.js';
 import { safeColor } from './script-sanitize.js';
+import { avwapOf } from './avwap-settings.js';
+import { vpOf } from './volume-profile.js';
 
 export const NAME_MAX = 60;
 /** The most entries kept of each kind; saving one more drops the oldest. */
@@ -27,7 +29,7 @@ const sameName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'accent'
 // --- Drawing styles ----------------------------------------------------------------------------
 
 /** The fields that make a drawing's look. Its points, text, lock and id are not part of it. */
-export const STYLE_KEYS = ['color', 'style', 'width', 'size', 'labels', 'labelPos', 'fib'];
+export const STYLE_KEYS = ['color', 'style', 'width', 'size', 'labels', 'labelPos', 'fib', 'avwap', 'vp'];
 
 /**
  * A drawing's look, checked: it may come from storage, so anything odd is dropped and the tool's
@@ -45,6 +47,8 @@ export function cleanStyle(s) {
   if (s.fib && typeof s.fib === 'object' && !Array.isArray(s.fib)) {
     try { const text = JSON.stringify(s.fib); if (text.length <= 20000) out.fib = JSON.parse(text); } catch { /* skip */ }
   }
+  if (s.avwap && typeof s.avwap === 'object' && !Array.isArray(s.avwap)) out.avwap = avwapOf({ avwap: s.avwap });
+  if (s.vp && typeof s.vp === 'object' && !Array.isArray(s.vp)) out.vp = vpOf({ vp: s.vp });
   return out;
 }
 

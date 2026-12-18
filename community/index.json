@@ -3,6 +3,129 @@
   "updated": "2026-12-02T10:04:39Z",
   "scripts": [
     {
+      "id": "33-ict-kill-zones-levels",
+      "issue": 33,
+      "name": "ICT-kill Zones & Levels",
+      "description": "An ICT-inspired intraday overlay featuring customizable kill zones, session highs and lows, previous day/week/month levels, opening prices, timestamps, and range statistics, with automatic label spacing. Requires Wickline 0.1.24 or newer.",
+      "kind": "indicator",
+      "tags": [
+        "ict",
+        "kill-zones",
+        "sessions",
+        "key-levels",
+        "intraday"
+      ],
+      "author": "Tonylo-lab",
+      "created": "2026-11-29T09:43:10Z",
+      "updated": "2026-12-09T01:41:47Z",
+      "likes": 0,
+      "file": "scripts/33-ict-kill-zones-levels.js",
+      "size": 31391,
+      "sha256": "02956ced3a9bab6ba34646250178d0adc0b61438b2f17eef0f04c5b79f597ecd"
+    },
+    {
+      "id": "61-wavetrend-step-filter",
+      "issue": 61,
+      "name": "WaveTrend Step Filter (波段过滤器 - 三色超买超卖)",
+      "description": "基于 WaveTrend 算法的方正台阶波段过滤器。当指标突破 ±40 进入超买/超卖区时，自动根据动能强弱显示红/绿、黄、蓝三级色块，适合快速识别短期情绪过热与极值拐点）。",
+      "kind": "indicator",
+      "tags": [
+        "oscillator",
+        "wavetrend",
+        "overbought",
+        "oversold",
+        "momentum"
+      ],
+      "author": "gpu7825-arch",
+      "created": "2026-12-06T11:57:03Z",
+      "updated": "2026-12-06T11:57:29Z",
+      "likes": 0,
+      "file": "scripts/61-wavetrend-step-filter.js",
+      "size": 4994,
+      "sha256": "32fafc8ccbca3e0fd096266f30d8e09665b81833bb482926e4c042e1148123a7"
+    },
+    {
+      "id": "62-ema-21-55-100-200",
+      "issue": 62,
+      "name": "均线组 (EMA 21/55/100/200)",
+      "description": "经典多周期指数移动平均线组合（EMA 21/55/100/200），通过四色阶梯粗细清晰区分短期动量、中期波段支撑与长期牛熊分界线，参数面板支持自由微调周期。",
+      "kind": "indicator",
+      "tags": [
+        "ema",
+        "moving-average",
+        "trend",
+        "ribbon",
+        "support-resistance"
+      ],
+      "author": "gpu7825-arch",
+      "created": "2026-12-06T12:04:31Z",
+      "updated": "2026-12-06T12:04:56Z",
+      "likes": 0,
+      "file": "scripts/62-ema-21-55-100-200.js",
+      "size": 780,
+      "sha256": "ad5d92845e70962bc1e72206e5bdd584b5908ad33b5fe4a030be9fa24bf32afc"
+    },
+    {
+      "id": "73-rsi-with-smoothing",
+      "issue": 73,
+      "name": "RSI with Smoothing",
+      "description": "Relative Strength Index with smoothing options",
+      "kind": "indicator",
+      "tags": [
+        "rsi",
+        "ema",
+        "bollinger",
+        "sma",
+        "wma"
+      ],
+      "author": "zhehinnn",
+      "created": "2026-12-08T16:52:32Z",
+      "updated": "2026-12-08T16:53:00Z",
+      "likes": 0,
+      "file": "scripts/73-rsi-with-smoothing.js",
+      "size": 6029,
+      "sha256": "5a85a57e0895fbc1cdfbdc82e858a7f30824ba6dceedeb790e74c1a930aabd35"
+    },
+    {
+      "id": "81-linear-regression-channel",
+      "issue": 81,
+      "name": "Linear Regression Channel",
+      "description": "An indicator that draws a least-squares line through the last N bars, with upper and lower bands at ±(deviation multiplier × the standard deviation of price around the line), and a light fill between the bands. Full disclosure, this was vibe coded with Claude.\n\n<img width=\"1470\" height=\"807\" alt=\"image\" src=\"https://github.com/user-attachments/assets/fc0f1aa3-eb41-4431-b930-ce83cd3604cc\" />",
+      "kind": "indicator",
+      "tags": [
+        "regression",
+        "channel"
+      ],
+      "author": "mcconkiee",
+      "created": "2026-12-09T12:48:28Z",
+      "updated": "2026-12-09T12:50:03Z",
+      "likes": 0,
+      "file": "scripts/81-linear-regression-channel.js",
+      "size": 1709,
+      "sha256": "8bbfb5b6ce4bd7e2cc71f650e1c7ecb1a7cb2b5cbcbde871b45e968ecf80bb94"
+    },
+    {
+      "id": "85-quad-stochastic",
+      "issue": 85,
+      "name": "Quad Stochastic",
+      "description": "Quad Stochastic %D\nCombines 4 lookback periods: 9, 20, 40, 60\nKPeriod, DPeriod=3, slowing_period=3, Simple smoothing\nInspired by daytradingradio, who loads 4 stoch. indicators separately",
+      "kind": "indicator",
+      "tags": [
+        "stochastic",
+        "momentum",
+        "overbought",
+        "oversold",
+        "multi-timeframe"
+      ],
+      "author": "opsec-ai",
+      "created": "2026-12-10T21:20:53Z",
+      "updated": "2026-12-10T21:21:32Z",
+      "likes": 0,
+      "file": "scripts/85-quad-stochastic.js",
+      "size": 1597,
+      "sha256": "e75c5358124fa96db6dd130d7c39e6afc8f49169bb8697c335ee6b3a1e812a65"
+    },
+    {
       "id": "tradereplay-ema-cross-signals",
       "issue": null,
       "name": "EMA Cross Signals",
@@ -337,13 +460,13 @@
         "sessions",
         "timezone"
       ],
-      "author": "CoRoT2b",
+      "author": "Tonylo-lab",
       "created": "2026-11-28T08:26:56Z",
       "updated": "2026-12-02T10:04:39Z",
       "likes": 0,
       "file": "scripts/25-bar-count.js",
-      "size": 8225,
-      "sha256": "a9c185eacceb5da9561c2ef72b8e30d55d23040d22c89f31b384cc38089b82b1"
+      "size": 8209,
+      "sha256": "9429f66e3704f40990305bf64db9ffd75d192912db1538bdf0dfdbc5790961f6"
     }
   ]
 }

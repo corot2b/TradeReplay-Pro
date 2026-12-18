@@ -3,10 +3,12 @@
 //  BINANCEF  crypto perpetuals    — Binance USDⓈ-M futures, same as above
 //  COINBASE  crypto spot (USD)    — direct from the browser; every trade over WebSocket
 //  BYBIT, BYBITF, OKX, OKXF  Bybit and OKX spot and perpetuals — see crypto-exchanges.js
+//  BITSTAMP  Bitstamp spot (BTC/USD back to 2011), see crypto-exchanges.js
 //  YAHOO     stocks, ETFs, funds, indices, forex, futures, bonds — Yahoo through the optional
 //            server, or Twelve Data (visitor's free key) + Yahoo's live stream on a static site
 //  CRYPTOCAP crypto market cap and dominance (TOTAL, BTC.D…), daily, from CoinMarketCap through
 //            the server — see cryptocap.js
+//  FORMULA   a formula of other symbols (GC=F/SI=F), computed from their feeds — see formula.js
 
 import { apiUrl, dataMode, settings } from './env.js';
 import { historyReady, cryptoOlder, cryptoWindow, yahooOlder, prefetchHistory } from './history.js';
@@ -39,6 +41,9 @@ import { t } from './i18n.js';
 import { tfById, basePlan, aggregateUtc, groupBars, utcBucket, sessionStart, multiBase, multiKey, groupMulti, skipsWeekends } from './timeframes.js';
 import { EXCHANGE_SOURCES, isExchangeSource, ExchangeFeed, exchangeMarket, exchangeList, streamExchangeQuotes } from './crypto-exchanges.js';
 import { CryptocapFeed, streamCryptocapQuotes } from './cryptocap.js';
+import { VciFeed, searchVci, vciUniverse, streamVciQuotes } from './vci.js';
+import { isFormula, formulaOf, formulaLabel, formulaQuote } from './formula.js';
+import { FormulaFeed } from './formula-feed.js';
 
 // Any timeframe works (see timeframes.js); these are the ones the app has always had.
 export const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h', '2h', '4h', '1D', '1W', '1M'].map(tfById);
@@ -52,7 +57,9 @@ export const SOURCES = {
   EXNESS: { name: 'Exness', crypto: false },
   OANDA: { name: 'OANDA', crypto: false },
   CRYPTOCAP: { name: 'CoinMarketCap', crypto: false },
+  VCI: { name: 'Vietcap', crypto: false },
   YAHOO: { name: 'Yahoo Finance', crypto: false },
+  FORMULA: { get name() { return t('formula.source'); }, crypto: false }, // follows the UI language
 };
 
 export function parseSymbol(full) {
@@ -63,12 +70,16 @@ export function parseSymbol(full) {
 
 /** Ticker as shown to people, e.g. BTCUSDT.P for a perpetual. */
 export function displayTicker(full) {
+  if (isFormula(full)) return formulaLabel(full, displayTicker);
   const { source, ticker } = parseSymbol(full);
   return ticker + (SOURCES[source]?.suffix || '');
 }
 
 export const sourceName = (full) => SOURCES[parseSymbol(full).source]?.name || 'Yahoo Finance';
-export const isCryptoSymbol = (full) => !!SOURCES[parseSymbol(full).source]?.crypto;
+export const isCryptoSymbol = (full) => {
+  if (!isFormula(full)) return !!SOURCES[parseSymbol(full).source]?.crypto;
+  try { return formulaOf(full).legs.every((leg) => !!SOURCES[parseSymbol(leg).source]?.crypto); } catch { return false; }
+};
 
 /** Seconds to add to UTC so intraday crypto bars show in the viewer's local time. */
 const localOffset = () => -new Date().getTimezoneOffset() * 60;
@@ -107,7 +118,7 @@ const BINANCE = {
   },
   BINANCEF: {
     rest: ['https://fapi.binance.com'],
-    ws: ['wss://fstream.binance.com'],
+    ws: ['wss://fstream.binance.com/market'], // futures market streams moved under /market (#63)
     // Futures klines weigh 5 up to 1000 a page and 10 above (spot: 2 at any size).
     klines: '/fapi/v1/klines', ticker24: '/fapi/v1/ticker/24hr', limit: 1000,
   },
@@ -608,12 +619,23 @@ export const extendedHours = {
   set on(v) { store.set('extHours', !!v); },
 };
 
+/**
+ * 24/5 (off unless chosen): with extended hours, US stocks also show the overnight session (20:00-4:00
+ * New York) as candles, from the server's Alpaca history (needs the user's key; the chart answer's
+ * meta.overnight says when a chart can have it).
+ */
+export const overnightHours = {
+  get on() { return store.get('overnight', false); },
+  set on(v) { store.set('overnight', !!v); },
+};
+
 class YahooFeed {
   constructor(ticker, tf) {
     this.ticker = ticker;
     this.tf = tf;
     // Daily and longer bars are always the regular session (that's what the exchange reports).
     this.ext = !tf.daily && extendedHours.on;
+    this.night = this.ext && overnightHours.on; // 24/5: asked for; kept only if the server has the overnight bars
     this.canLoadMore = false; // server mode already loads the deepest history Yahoo allows
     this.timer = null;
     this.quietTimer = null;
@@ -629,15 +651,25 @@ class YahooFeed {
     const p = new URLSearchParams({ symbol: this.ticker, tf: this.tf.id });
     if (live) p.set('live', '1');
     if (this.ext) p.set('prepost', '1');
+    if (this.night) p.set('overnight', '1');
     return apiUrl(`api/yahoo/chart?${p}`);
+  }
+
+  // X-Wickline marks the chart request as this page's own (server.mjs trustedRequest): only then the server adds
+  // the overnight bars, which may download from Alpaca with the user's key. Not to another server (apiBase):
+  // a custom header there needs a CORS preflight, which the server refuses.
+  chartInit() {
+    return settings.apiBase.trim() ? undefined : { headers: { 'X-Wickline': '1' } };
   }
 
   async loadInitial() {
     this.server = (await dataMode()) === 'server';
     // Twelve Data history (static site) is regular-session only, so extended-hours candles
     // wouldn't connect to it: show those trades as the price line instead.
-    if (!this.server) this.ext = false;
-    const res = this.server ? await getJson(this.url(false)) : await tdBars(this.ticker, this.tf);
+    if (!this.server) this.ext = this.night = false;
+    const res = this.server ? await getJson(this.url(false), this.chartInit()) : await tdBars(this.ticker, this.tf);
+    this.night = this.night && res.meta?.overnight === true; // no key, not a US stock: overnight trades stay a price line
+    this.lateBars = this.night; // its official overnight bars come after the live ones (chart-view applyBars)
     if (!this.server) {
       this.canLoadMore = res.full;
       const name = (await usNames()).get(this.ticker);
@@ -649,7 +681,7 @@ class YahooFeed {
     if (this.server && !this.tf.daily && await historyReady()) {
       this.history = true;
       this.canLoadMore = true;
-      prefetchHistory(`YAHOO:${this.ticker}`, this.tf.id, this.ext);
+      prefetchHistory(`YAHOO:${this.ticker}`, this.tf.id, this.ext, this.night);
     }
     return res;
   }
@@ -661,7 +693,7 @@ class YahooFeed {
    */
   bucketOf(t, lastTime) {
     if (this.tf.daily || this.sessionOpen == null || lastTime == null) return null;
-    const start = sessionStart(t, this.sessionOpen);
+    const start = (this.night ? overnightStart(t) : null) ?? sessionStart(t, this.sessionOpen); // 24/5: the night from 20:00
     if (lastTime >= start) return null;
     return start + Math.floor((t - start) / this.tf.sec) * this.tf.sec;
   }
@@ -671,7 +703,7 @@ class YahooFeed {
     if (!this.server) this.server = (await dataMode()) === 'server';
     if (!this.server || !this.history) return null;
     this.pendingAsk = null;
-    const r = await yahooOlder(`YAHOO:${this.ticker}`, this.tf.id, null, { prepost: this.ext, from, count, forward: true });
+    const r = await yahooOlder(`YAHOO:${this.ticker}`, this.tf.id, null, { prepost: this.ext, overnight: this.night, from, count, forward: true });
     this.pendingAsk = r.ask;
     this.alpacaHint = r.hint === 'alpaca'; // only Yahoo's short history: a free Alpaca key would give years more
     return { bars: r.bars, more: r.more };
@@ -681,7 +713,7 @@ class YahooFeed {
     this.pendingAsk = null;
     if (this.server) {
       if (!this.history || !this.canLoadMore) return [];
-      const r = await yahooOlder(`YAHOO:${this.ticker}`, this.tf.id, firstTime, { prepost: this.ext, from });
+      const r = await yahooOlder(`YAHOO:${this.ticker}`, this.tf.id, firstTime, { prepost: this.ext, overnight: this.night, from });
       this.pendingAsk = r.ask;
       this.alpacaHint = r.hint === 'alpaca'; // only Yahoo's short history: a free Alpaca key would give years more
       if (!r.bars.length && !r.ask && (!r.error || r.errorCode === 'alpaca-auth')) this.canLoadMore = false; // a failed month: try again later
@@ -704,9 +736,11 @@ class YahooFeed {
       if (!streaming) { streaming = true; status('live'); }
       quiet();
       // Candles: the regular session, plus pre-market and after-hours when extended hours are on
-      // (both have full history). Overnight trades have no candle history in any free source, so
-      // they're shown as a price line instead of candles that wouldn't connect to the history.
-      const candle = t.m === REGULAR_SESSION || (this.ext && (t.m === PRE_MARKET || t.m === AFTER_HOURS));
+      // (both have full history). Overnight trades have candle history only from Alpaca (24/5, with
+      // the user's key); otherwise they're shown as a price line instead of candles that wouldn't
+      // connect to the history.
+      const night = t.m !== REGULAR_SESSION && t.m !== PRE_MARKET && t.m !== AFTER_HOURS;
+      const candle = t.m === REGULAR_SESSION || (this.ext && (t.m === PRE_MARKET || t.m === AFTER_HOURS)) || (this.night && night);
       if (!candle) {
         extended?.({ price: t.p, session: t.m, time: t.t });
         return;
@@ -727,7 +761,7 @@ class YahooFeed {
       if (this.closed) return;
       try {
         if (this.server) {
-          const res = await getJson(this.url(true));
+          const res = await getJson(this.url(true), this.chartInit());
           if (this.closed) return;
           if (!streaming) status('polling');
           bars(res.bars);
@@ -1239,9 +1273,17 @@ class MultiFeed {
   close() { this.inner.close(); }
 }
 
+/**
+ * Several days, weeks or months (2D, 3D, 2W, 3M …): the 1D, 1W or 1M feed of the same symbol,
+ * with its bars grouped (see groupMulti). Live trades pass straight through; the chart starts a
+ * new bar where bucketOf says a new group begins. The oldest group is left out while older bars
+ * can still load, as it may be missing its first days; it comes back whole with them.
+ */
 export function createFeed(symbol, tf) {
   const base = multiBase(tf);
   if (base) return new MultiFeed(createFeed(symbol, base), tf);
+  // A formula of several days is the daily formula grouped, so every leg shares one grid.
+  if (isFormula(symbol)) return new FormulaFeed(symbol, tf, { createFeed, legName: displayTicker });
   const { source, ticker } = parseSymbol(symbol);
   if (source === 'BINANCE' || source === 'BINANCEF') return new BinanceFeed(source, ticker, tf);
   if (source === 'COINBASE') return new CoinbaseFeed(ticker, tf);
@@ -1249,6 +1291,7 @@ export function createFeed(symbol, tf) {
   if (source === 'OANDA') return new OandaFeed(ticker, tf);
   if (source === 'CRYPTOCAP') return new CryptocapFeed(ticker, tf);
   if (isExchangeSource(source)) return new ExchangeFeed(source, ticker, tf);
+  if (source === 'VCI') return new VciFeed(ticker, tf);
   return new YahooFeed(ticker, tf);
 }
 
@@ -1362,7 +1405,7 @@ export async function searchYahoo(query) {
 
 /**
  * Every instrument of a market, with last price and change:
- *  us-stocks (all US-listed stocks), us-etfs, binance, binancef, coinbase, bybit, bybitf, okx, okxf.
+ *  us-stocks (all US-listed stocks), us-etfs, binance, binancef, coinbase, bybit, bybitf, okx, okxf, bitstamp.
  * Returns [{ full, ticker, name, price, change, rank, sector }]; rank = popularity (higher first).
  */
 export async function loadUniverse(id) {
@@ -1409,7 +1452,7 @@ export async function loadUniverse(id) {
         };
       });
     }
-    case 'bybit': case 'bybitf': case 'okx': case 'okxf': {
+    case 'bybit': case 'bybitf': case 'okx': case 'okxf': case 'bitstamp': {
       const src = id.toUpperCase();
       return (await exchangeMarket(src)).map((r) => ({
         full: `${src}:${r.ticker}`, ticker: r.ticker + (SOURCES[src].suffix || ''), name: pairName(src, r.base, r.quote),
@@ -1432,6 +1475,8 @@ export async function loadUniverse(id) {
         sector: r.sector,
       }));
     }
+    case 'vietnam':
+      return vciUniverse();
     default:
       throw new Error(`Unknown market ${id}`);
   }
@@ -1449,7 +1494,12 @@ export async function loadUniverse(id) {
  */
 export class QuoteStream {
   constructor(onQuote, { useCredits = false } = {}) {
-    this.onQuote = onQuote;
+    this.userQuote = onQuote;
+    // Every source reports through this; a formula's legs are computed into its own quote (route).
+    this.onQuote = (full, q) => this.route(full, q);
+    this.formulas = new Map(); // a leg's full symbol -> [{ entry, i }] of the formulas using it
+    this.direct = new Set(); // the symbols asked for
+    this.last = new Map(); // full symbol -> its last quote (a formula's legs keep theirs across restarts)
     this.useCredits = useCredits;
     this.sockets = [];
     this.timers = [];
@@ -1478,10 +1528,29 @@ export class QuoteStream {
     this.unsubs = [];
     oandaStreams.delete(this);
 
-    const by = {};
+    // A formula streams its legs' quotes (each leg once, shared with the list's own symbols).
+    this.formulas = new Map();
+    const wanted = new Set();
     for (const s of this.symbols) {
+      if (!isFormula(s)) { wanted.add(s); continue; }
+      let f;
+      try { f = formulaOf(s); } catch { continue; }
+      // A leg's last quote counts right away: a streamed price isn't sent again by the next poll.
+      const entry = { full: s, ast: f.ast, quotes: f.legs.map((leg) => this.last.get(leg) || null) };
+      f.legs.forEach((leg, i) => {
+        if (!this.formulas.has(leg)) this.formulas.set(leg, []);
+        this.formulas.get(leg).push({ entry, i });
+        wanted.add(leg);
+      });
+      const fq = formulaQuote(entry.ast, entry.quotes);
+      if (fq) queueMicrotask(() => { if (gen === this.gen) this.userQuote(s, fq); });
+    }
+    for (const k of this.last.keys()) if (!wanted.has(k)) this.last.delete(k);
+    this.direct = new Set(this.symbols);
+    const by = {};
+    for (const s of wanted) {
       const { source, ticker } = parseSymbol(s);
-      (by[source] ||= []).push(ticker);
+      if (!(by[source] ||= []).includes(ticker)) by[source].push(ticker);
     }
     for (const src of ['BINANCE', 'BINANCEF']) if (by[src]) this.startBinance(src, by[src], gen);
     if (by.COINBASE) this.startCoinbase(by.COINBASE, gen);
@@ -1489,7 +1558,7 @@ export class QuoteStream {
     if (by.OANDA) { oandaStreams.add(this); this.startOanda(by.OANDA, gen); }
     if (by.EXNESS) this.startExness(by.EXNESS, gen);
     if (by.CRYPTOCAP) streamCryptocapQuotes(this, by.CRYPTOCAP, gen);
-    const yahoo = Object.entries(by).filter(([k]) => !SOURCES[k]?.crypto && k !== 'OANDA' && k !== 'EXNESS' && k !== 'CRYPTOCAP').flatMap(([, v]) => v);
+    const yahoo = Object.entries(by).filter(([k]) => !SOURCES[k]?.crypto && k !== 'OANDA' && k !== 'EXNESS' && k !== 'CRYPTOCAP' && k !== 'VCI').flatMap(([, v]) => v);
     if (yahoo.length) this.startYahoo(yahoo, gen);
   }
 
@@ -1556,6 +1625,19 @@ export class QuoteStream {
 
   emit(full, price, open) {
     this.onQuote(full, { price, change: open ? ((price - open) / open) * 100 : null });
+  }
+
+  /** A source's quote: to the listener (unless it's only a formula's leg), and into the formulas using it. */
+  route(full, q) {
+    const deps = this.formulas.get(full);
+    this.last.set(full, q);
+    if (!deps || this.direct.has(full)) this.userQuote(full, q);
+    if (!deps) return;
+    for (const { entry, i } of deps) {
+      entry.quotes[i] = q;
+      const fq = formulaQuote(entry.ast, entry.quotes);
+      if (fq) this.userQuote(entry.full, fq);
+    }
   }
 
   startBinance(src, tickers, gen) {

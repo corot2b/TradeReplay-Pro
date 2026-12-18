@@ -1,6 +1,6 @@
 // Bar Count
-// TradeReplay Pro community script by CoRoT2b, shared under the MIT license.
-// Discussion, updates and likes: https://github.com/NXION-XD/TradeReplay-Pro/issues/25
+// Wickline community script by Tonylo-lab, shared under the MIT license.
+// Discussion, updates and likes: https://github.com/keptaduona/wickline/issues/25
 
 // Auto: common Yahoo US equities reset at New York 09:30; other symbols at Beijing 08:00.
 // Use an explicit preset for unrecognized markets; Custom supports any reset hour/minute and IANA zone.
@@ -30,7 +30,7 @@ const customZone = input('Custom IANA time zone (blank = Beijing)', '');
 
 if (timeframe.intraday && timeframe.seconds > 0) {
   if (typeof time_utc === 'undefined') {
-    throw new Error('Bar Count requires a TradeReplay Pro build with the UTC-time script API. Update the application first.');
+    throw new Error('Bar Count requires a Wickline build with the UTC-time script API. Update the application first.');
   }
   const every = Math.max(1, Math.min(100, Math.round(everyInput)));
   const recentBars = Math.max(1, Math.min(3000, Math.round(recentInput)));

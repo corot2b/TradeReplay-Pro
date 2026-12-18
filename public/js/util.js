@@ -1,4 +1,5 @@
 import { locale } from './i18n.js';
+import { writeBlocked } from './storage-lock.js';
 
 const flushHooks = new Set();
 
@@ -29,7 +30,7 @@ export const store = {
     }
   },
   set(key, value) {
-    if (globalThis.__trLoggingOut) return;
+    if (globalThis.__trLoggingOut || writeBlocked(`tradereplay.${key}`)) return;
     try {
       localStorage.setItem(`tradereplay.${key}`, JSON.stringify(value));
       notifySync(`tradereplay.${key}`, value);

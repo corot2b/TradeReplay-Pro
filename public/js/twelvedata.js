@@ -198,6 +198,7 @@ export async function tdBars(ticker, tf, { before = null, outputsize = 5000, sin
       type: m.type || '',
       precision,
       tzOffset: pair ? 0 : tzOffset(m.exchange_timezone),
+      exchangeTz: pair ? null : m.exchange_timezone || null,
       sessionOpen,
     },
     bars,

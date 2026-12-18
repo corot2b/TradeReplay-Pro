@@ -21,7 +21,7 @@ function setup(feed) {
     loadGen: 0, tf: tfById('1h'), state: { symbol: 'EXNESS:XAUUSD' }, hooks: {},
     bars: [], meta: { tzOffset: 0 }, session: { id: 'session-test', startDate: '2024-01-01' },
     replay: { clock: 1704074400, key: 'old-15m', all: [{ time: 1704067200 }], idx: 0, step: 3600 },
-    _cacheReplayData: noop, pauseReplay: noop, closeReplayMicro: noop, q: () => ({}),
+    _cacheReplayData: noop, pauseReplay: noop, closeReplayMicro: noop, clearFuture: noop, q: () => ({}),
     showError(message) { this.error = message; }, setStatus: noop, updateTitle: noop,
     _replayCacheKey: () => 'new-1h', _cachedReplayData: () => null,
     drawings: { setContext: noop, setBars: noop }, main: { setData: noop }, live: new Map(),

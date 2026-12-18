@@ -7,6 +7,7 @@
 
 import en from './lang/en.js';
 
+
 /** name: in its own language (the picker shows it as is); locale: the Intl default for numbers and dates. */
 export const LANGUAGES = [
   { id: 'en', name: 'English', locale: 'en-US' },
@@ -84,6 +85,7 @@ export function savedLang() {
 
 /** Saves the language (null: follow the system). The caller reloads the page. */
 export function setLang(id) {
+  if (writeBlocked(KEY)) return; // setups were just imported (storage-lock.js)
   try {
     if (VALID_LANGS.has(id)) localStorage.setItem(KEY, JSON.stringify(id));
     else localStorage.removeItem(KEY);

@@ -4,6 +4,9 @@ import { notifySync, uid } from './util.js';
 import { sanitizeResult } from './script-sanitize.js';
 import { usesUtcTime } from './script-time.js';
 import { t } from './i18n.js';
+import { appVersion } from './env.js';
+import { cleanVersion } from './script-version.js';
+import { writeBlocked } from './storage-lock.js';
 
 const KEY = 'tradereplay.scripts';
 const TIMEOUT_MS = 3000;
@@ -29,9 +32,13 @@ export function packBars(bars, includeUtc = false) {
 }
 
 export class ScriptError extends Error {
-  /** `halted`: the script ran too long and was stopped (the message is in the UI language, so test this, not the text). */
-  constructor(message, { line = null, logs = [], restarted = false, halted = false } = {}) {
+  /**
+   * `halted`: the script ran too long and was stopped (the message is in the UI language, so test this, not the text).
+   * `requires`: the newer Wickline version the script needs (the message says so in the UI language).
+   */
+  constructor(message, { line = null, logs = [], restarted = false, halted = false, requires = null } = {}) {
     super(message);
+    this.requires = requires;
     this.line = line;
     this.logs = logs;
     this.restarted = restarted;
@@ -97,7 +104,10 @@ class ScriptWorker {
     } else {
       const line = Number.isInteger(data.line) && data.line > 0 ? data.line : null;
       const logs = Array.isArray(data.logs) ? data.logs.slice(0, 200).map((l) => (typeof l === 'string' ? l.slice(0, 1000) : '')) : [];
-      p.reject(new ScriptError(typeof data.error === 'string' ? data.error.slice(0, 500) : t('scr.error'), { line, logs }));
+      const requires = cleanVersion(data.requires);
+      const message = requires ? t('scr.needsVersion', { version: requires, current: cleanVersion(data.current) || '?' })
+        : typeof data.error === 'string' ? data.error.slice(0, 500) : t('scr.error');
+      p.reject(new ScriptError(message, { line, logs, requires }));
     }
     this.idle();
   }
@@ -148,7 +158,9 @@ class ScriptEngine {
     const k = key == null || key === '' ? codeKey(src) : `script:${key}`;
     return new Promise((resolve, reject) => {
       // The bars are packed now, so a run that has to wait for a worker still uses the bars of this moment.
-      this.dispatch(k, { id: ++this.seq, code: src, data: packBars(bars, usesUtcTime(src)), inputs, ctx, timeoutMs, resolve, reject });
+      // Every run knows this app's version, so a script's `requires` is checked wherever it runs.
+      const runCtx = { ...ctx, appVersion: appVersion() };
+      this.dispatch(k, { id: ++this.seq, code: src, data: packBars(bars, usesUtcTime(src)), inputs, ctx: runCtx, timeoutMs, resolve, reject });
     });
   }
 
@@ -199,6 +211,7 @@ function readAll() {
 }
 
 function writeAll(list) {
+  if (writeBlocked(KEY)) return; // setups were just imported (storage-lock.js)
   try {
     localStorage.setItem(KEY, JSON.stringify(list));
     notifySync(KEY, list);

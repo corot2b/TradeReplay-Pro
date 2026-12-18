@@ -6,9 +6,9 @@ import { setTrendColors } from './indicators.js';
 
 const PALETTES = {
   dark: {
-    accent: '#2563EB', bg: '#08090C', panel: '#101218', surface: '#101218', border: '#202531',
-    text: '#E5E7EB', text2: '#9CA3AF', muted: '#7C8494',
-    chartBg: '#0B0D12', grid: '#161922', scaleText: '#8B92A0', crosshair: '#6B7280',
+    accent: '#2563EB', bg: '#000000', panel: '#000000', surface: '#000000', border: '#1C1C1F',
+    text: '#F3F4F6', text2: '#A1A1AA', muted: '#71717A',
+    chartBg: '#000000', grid: '#111114', scaleText: '#8A8A94', crosshair: '#52525B',
     up: '#10B981', down: '#EF4444',
     tones: {
       backtest: '#2563EB',
@@ -69,8 +69,8 @@ function cssVars(p, mode) {
     '--chart-bg': p.chartBg,
     '--panel': p.panel,
     '--surface': p.surface,
-    '--panel-2': mix(p.panel, p.text, dark ? 0.07 : 0.05),
-    '--hover': mix(p.panel, p.text, dark ? 0.11 : 0.06),
+    '--panel-2': dark ? '#08080A' : mix(p.panel, p.text, 0.05),
+    '--hover': dark ? '#121215' : mix(p.panel, p.text, 0.06),
     '--border': p.border,
     '--text': p.text,
     '--text-2': p.text2,
@@ -103,7 +103,7 @@ export function applyAppearance() {
   const vars = cssVars(p, mode);
   const root = document.documentElement.style;
   for (const [k, v] of Object.entries(vars)) root.setProperty(k, v);
-  store.set('paint', { v: 7, mode, vars });
+  store.set('paint', { v: 8, mode, vars });
   setTrendColors(p.up, p.down);
   setChartPalette(mode, {
     bg: p.chartBg, text: p.scaleText, grid: p.grid, border: p.border, crosshair: p.crosshair,

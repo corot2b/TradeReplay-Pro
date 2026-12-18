@@ -139,7 +139,7 @@ function publish(eventFile, kindArg) {
   const kind = kindArg === 'strategy' || kindArg === 'indicator' ? kindArg : value.kind;
   const id = scriptId(number, value.name);
   const file = `scripts/${id}.js`;
-  const body = fileHeader({ name: value.name, author, issue: number }) + value.code;
+  const body = fileHeader({ name: value.name, author, issue: number, code: value.code }) + value.code;
   const sha256 = contentHash(body);
   const stamp = now();
   const before = readIndex();
@@ -192,7 +192,7 @@ async function likes() {
   for (const s of index.scripts) {
     if (!s.issue) continue;
     const r = await fetch(`https://api.github.com/repos/${repo}/issues/${s.issue}`, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'tradereplay-community', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'wickline-community', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
     if (!r.ok) { console.log(`#${s.issue}: HTTP ${r.status}`); continue; }
     const n = likesOf(await r.json());
@@ -223,12 +223,12 @@ async function seed() {
     const tags = TAG_WORDS.filter((w) => hay.includes(`-${w}-`) || hay.includes(`-${w}s-`)).slice(0, 5);
     const id = scriptId(null, name);
     const file = `scripts/${id}.js`;
-    const body = fileHeader({ name, author: 'TradeReplay Pro' }) + t.code;
+    const body = fileHeader({ name, author: 'Backframe', code: t.code }) + t.code;
     // Seeds keep a stable order: one second apart, in the editor's template order.
     const created = new Date(Date.parse(stamp) - (TEMPLATES.length - k++) * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
     const sha256 = contentHash(body);
     const updated = codeUpdated(index.scripts.find((s) => !s.issue && s.id === id), sha256, stamp);
-    ({ index } = upsertEntry(index, { id, issue: null, name, description, kind, tags, author: 'TradeReplay Pro', created, updated, likes: 0, file, size: Buffer.byteLength(body), sha256 }));
+    ({ index } = upsertEntry(index, { id, issue: null, name, description, kind, tags, author: 'Wickline', created, updated, likes: 0, file, size: Buffer.byteLength(body), sha256 }));
     mkdirSync(path.join(DIR, 'scripts'), { recursive: true });
     writeFileSync(path.join(DIR, file), body);
   }

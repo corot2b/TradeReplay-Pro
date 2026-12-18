@@ -8,6 +8,7 @@ import { $, esc, store, fixed } from './util.js';
 import { fmtCap } from './screener.js';
 import { t, locale } from './i18n.js';
 import { getChartSettings } from './chart-settings.js';
+import { appZone, instantText } from './time-display.js';
 
 const NEWS_EVERY = 30000;
 const CALENDAR_EVERY = 60000;
@@ -42,6 +43,7 @@ export function newsSymbol(full) {
   const [src, raw = ''] = full.includes(':') ? full.split(':') : ['YAHOO', full];
   if (src === 'YAHOO') return raw.toUpperCase();
   if (src === 'CRYPTOCAP') return ''; // the whole crypto market (TOTAL, BTC.D…): no single coin's news
+  if (src.toUpperCase() === 'FORMULA') return ''; // a formula of several symbols (#69): no news of its own
   return raw.toUpperCase().replace(/[-/]?(USDT|USDC|BUSD|FDUSD|USD|EUR|BTC)$/, '') || raw.toUpperCase();
 }
 
@@ -339,7 +341,7 @@ export class NewsPanel {
     };
     const trending = this.news?.trending?.length && !symbolView
       ? `<div class="nw-trending"><span class="muted">${t('news.trending')}</span>${this.news.trending.map((tk) => this.chip(tk, this.news.quotes)).join('')}</div>` : '';
-    const updated = data ? new Date(data.updated).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) : '';
+    const updated = data ? instantText(data.updated, appZone(), locale) : '';
     const sourcesNote = data && !symbolView ? `${t('news.sourcesNote', { ok: data.feeds.ok, total: data.feeds.total })} ` : '';
     let list;
     if (!data) list = `<div class="st-empty"><b>${this.error ? t('news.loadError') : t('common.loading')}</b><span>${esc(this.error || '')}</span></div>`;

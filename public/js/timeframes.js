@@ -99,6 +99,9 @@ export const NATIVE = {
   bybit: { '1m': '1', '3m': '3', '5m': '5', '15m': '15', '30m': '30', '1h': '60', '2h': '120', '4h': '240', '6h': '360', '12h': '720', '1D': 'D', '1W': 'W', '1M': 'M' },
   // OKX's 6h and longer bars default to Hong Kong time; the "utc" ones start at 00:00 UTC like everyone else's.
   okx: { '1m': '1m', '3m': '3m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1H', '2h': '2H', '4h': '4H', '6h': '6Hutc', '12h': '12Hutc', '1D': '1Dutc', '1W': '1Wutc', '1M': '1Mutc' },
+  // Bitstamp's OHLC step in seconds. Its 3-day step is left out: 3D is grouped from 1D like every
+  // multi-day timeframe. Weeks and months are grouped from days.
+  bitstamp: { '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '2h': 7200, '4h': 14400, '6h': 21600, '12h': 43200, '1D': 86400 },
   // Not Yahoo's 90m: it restarts at the open and close (8:30, 9:30 … 15:30, 16:00), which the
   // server's merging of close points would fold together. 90m from 30m has the same 60 days.
   yahoo: { '1m': '1m', '2m': '2m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '60m', '1D': '1d', '1W': '1wk', '1M': '1mo' },
@@ -109,6 +112,8 @@ export const NATIVE = {
     '1D': 'D', '1W': 'W', '1M': 'M',
   },
   exness: { '1m': '1m', '1h': '1h' },
+  // VCI's chart endpoint serves minutes, hours and days; weeks and months are grouped from days.
+  vci: { '1m': '1m', '1h': '1h', '1D': '1D' },
 };
 
 // Days of intraday history Yahoo serves per interval: 1m about a week, hourly two years, the
@@ -268,6 +273,17 @@ export function sessionStart(t, open = null, starts = null) {
   }
   if (open == null || !Number.isFinite(open)) return null;
   return Math.floor((t - open) / DAY) * DAY + open;
+}
+
+/**
+ * US stocks with 24/5: where the overnight session holding chart time t (New York time) began, 20:00
+ * the evening before; null outside 20:00-4:00.
+ */
+export function overnightStart(t) {
+  const day = Math.floor(t / DAY) * DAY, tod = t - day;
+  if (tod >= 20 * 3600) return day + 20 * 3600;
+  if (tod < 4 * 3600) return day - 4 * 3600;
+  return null;
 }
 
 /** The session open (seconds after midnight) seen in intraday bars: the earliest first bar of a day. */

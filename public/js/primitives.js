@@ -184,7 +184,10 @@ export class Countdown {
         const d = new Date(last.time * 1000);
         end = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / 1000;
       }
-      remaining = end - (Date.now() / 1000 + (v.meta.tzOffset || 0));
+      // Intraday bars know their own instant; older ones only have chart time, so they use today's offset.
+      remaining = !tf.daily && Number.isFinite(last.utcTime)
+        ? last.utcTime + tf.sec - Date.now() / 1000
+        : end - (Date.now() / 1000 + (v.meta.tzOffset || 0));
     }
     const visible = show && remaining > 0 && remaining <= tf.sec + 60;
     const text = visible ? fmtRemaining(remaining) : '';

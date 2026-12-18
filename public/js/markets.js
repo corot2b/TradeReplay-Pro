@@ -1,8 +1,9 @@
 // Curated instrument lists for the Markets panel. Every symbol can be charted, and anything
-// else Yahoo, Binance, Coinbase, Bybit or OKX lists can be found with the symbol search.
+// else Yahoo, Binance, Coinbase, Bybit, OKX or Bitstamp lists can be found with the symbol search.
 // Group titles and filter labels are in the UI language; ids, universes and names are not.
 
 import { t } from './i18n.js';
+import { VCI_INDICES } from './vci.js';
 
 const y = (rows) => rows.map(([s, name]) => ({ full: `YAHOO:${s}`, name }));
 const bn = (src, rows) => rows.map(([s, name]) => ({ full: `${src}:${s}`, name }));
@@ -20,6 +21,8 @@ export const MARKET_GROUPS = [
   { id: 'all:bybitf', title: t('mk.g.allBybitf'), universe: 'bybitf', filterLabel: t('mk.f.allQuoteCoins') },
   { id: 'all:okx', title: t('mk.g.allOkx'), universe: 'okx', filterLabel: t('mk.f.allQuoteCoins') },
   { id: 'all:okxf', title: t('mk.g.allOkxf'), universe: 'okxf', filterLabel: t('mk.f.allQuoteCoins') },
+  { id: 'all:bitstamp', title: t('mk.g.allBitstamp'), universe: 'bitstamp', filterLabel: t('mk.f.allQuoteCurrencies') },
+  { id: 'all:vietnam', title: t('mk.g.allVietnam'), universe: 'vietnam' },
   {
     id: 'indices', title: t('mk.g.indices'),
     items: y([
@@ -32,6 +35,10 @@ export const MARKET_GROUPS = [
       ['^AXJO', 'S&P/ASX 200 (Australia)'], ['^STI', 'Straits Times (Singapore)'], ['^GSPTSE', 'S&P/TSX (Canada)'],
       ['^BVSP', 'Bovespa (Brazil)'], ['^MXX', 'IPC (Mexico)'],
     ]),
+  },
+  {
+    id: 'vn-indices', title: t('mk.g.vnIndices'),
+    items: VCI_INDICES.map(([ticker, name]) => ({ full: `VCI:${ticker}`, name })),
   },
   {
     id: 'us', title: t('mk.g.us'),
@@ -69,6 +76,23 @@ export const MARKET_GROUPS = [
       ['2317.TW', 'Hon Hai (Foxconn)'], ['RELIANCE.NS', 'Reliance Industries'], ['TCS.NS', 'Tata Consultancy'],
       ['INFY.NS', 'Infosys'], ['HDFCBANK.NS', 'HDFC Bank'], ['BHP.AX', 'BHP'], ['CBA.AX', 'Commonwealth Bank'],
       ['CSL.AX', 'CSL'], ['D05.SI', 'DBS'], ['BABA', 'Alibaba (US)'], ['PDD', 'PDD Holdings'], ['TSM', 'TSMC (US)'],
+    ]),
+  },
+  {
+    id: 'India', title: t('mk.g.india'),
+    items: y([
+      ['ADANIENT.NS', 'Adani Enterprises'], ['ADANIPORTS.NS', 'Adani Ports'], ['APOLLOHOSP.NS', 'Apollo Hospitals'],
+      ['ASIANPAINT.NS', 'Asian Paints'], ['AXISBANK.NS', 'Axis Bank'], ['BAJAJ-AUTO.NS', 'Bajaj Auto'], ['BAJFINANCE.NS', 'Bajaj Finance'],
+      ['BAJAJFINSV.NS', 'Bajaj Finserv'], ['BEL.NS', 'Bharat Electronics'], ['BHARTIARTL.NS', 'Bharti Airtel'], ['BSE.NS', 'BSE'], ['CIPLA.NS', 'Cipla'],
+      ['COALINDIA.NS', 'Coal India'], ['DRREDDY.NS', 'Dr. Reddy’s Laboratories'], ['EICHERMOT.NS', 'Eicher Motors'], ['ETERNAL.NS', 'Eternal (Zomato)'],
+      ['GRASIM.NS', 'Grasim Industries'], ['HCLTECH.NS', 'HCL Technologies'], ['HDFCBANK.NS', 'HDFC Bank'], ['HDFCLIFE.NS', 'HDFC Life'], ['HINDALCO.NS', 'Hindalco Industries'],
+      ['HINDUNILVR.NS', 'Hindustan Unilever'], ['ICICIBANK.NS', 'ICICI Bank'], ['INFY.NS', 'Infosys'], ['INDIGO.NS', 'InterGlobe Aviation (IndiGo)'],
+      ['ITC.NS', 'ITC'], ['JIOFIN.NS', 'Jio Financial Services'], ['JSWSTEEL.NS', 'JSW Steel'], ['KOTAKBANK.NS', 'Kotak Mahindra Bank'],
+      ['LT.NS', 'Larsen & Toubro'], ['M&M.NS', 'Mahindra & Mahindra'], ['MARUTI.NS', 'Maruti Suzuki'], ['MAXHEALTH.NS', 'Max Healthcare'],
+      ['NESTLEIND.NS', 'Nestle India'], ['NTPC.NS', 'NTPC'], ['ONGC.NS', 'ONGC'], ['POWERGRID.NS', 'Power Grid Corporation'], ['RELIANCE.NS', 'Reliance Industries'],
+      ['SBILIFE.NS', 'SBI Life Insurance'], ['SHRIRAMFIN.NS', 'Shriram Finance'], ['SBIN.NS', 'State Bank of India'], ['SUNPHARMA.NS', 'Sun Pharmaceutical'],
+      ['TCS.NS', 'Tata Consultancy Services'], ['TATACONSUM.NS', 'Tata Consumer Products'], ['TMPV.NS', 'Tata Motors Passenger Vehicles'],
+      ['TATASTEEL.NS', 'Tata Steel'], ['TECHM.NS', 'Tech Mahindra'], ['TITAN.NS', 'Titan Company'], ['TRENT.NS', 'Trent'], ['ULTRACEMCO.NS', 'UltraTech Cement'],
     ]),
   },
   {
@@ -156,3 +180,12 @@ export const MARKET_GROUPS = [
 ];
 
 export const marketCount = () => MARKET_GROUPS.reduce((n, g) => n + (g.items?.length || 0), 0);
+
+// The asset class each curated group belongs to. The symbol search reuses these lists, so a new
+// group belongs here too (a group missing from the map is simply not offered in the search).
+export const GROUP_ASSET = {
+  indices: 'indices', 'vn-indices': 'indices', bonds: 'indices',
+  us: 'stocks', europe: 'stocks', asia: 'stocks', India: 'stocks', etfs: 'stocks',
+  forex: 'forex', commodities: 'futures', futures: 'futures',
+  crypto: 'crypto', perps: 'crypto', coinbase: 'crypto',
+};

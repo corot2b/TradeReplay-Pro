@@ -364,7 +364,39 @@ export function renderSessionDetailHtml({
           ${equityAreaSvg(m.equityPts, { width: 760, height: 235, showXAxis: true, showDots: true })}
         </div>
       </section>
-    ` : '<div class="fxr-card">No sessions yet. Click + New session above.</div>'}
+    ` : `
+      <div class="fxr-empty-sessions">
+        <svg class="es-wireframe" viewBox="0 0 360 150" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect x="20" y="10" width="320" height="34" rx="8" stroke="#1F1F24" stroke-width="1.2"/>
+          <rect x="34" y="21" width="76" height="12" rx="4" fill="#18181C"/>
+          <rect x="150" y="21" width="36" height="12" rx="4" fill="#18181C"/>
+          <rect x="220" y="21" width="36" height="12" rx="4" fill="#18181C"/>
+          <rect x="304" y="18" width="22" height="18" rx="4" stroke="#27272A" stroke-width="1.2"/>
+          <rect x="20" y="54" width="192" height="82" rx="10" stroke="#1F1F24" stroke-width="1.2"/>
+          <defs>
+            <linearGradient id="esWave" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#3F3F46" stop-opacity="0.55"/>
+              <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          <path d="M22 108 C50 86, 72 122, 102 102 C128 84, 148 118, 174 96 C190 84, 200 76, 210 70 L210 134 L22 134 Z" fill="url(#esWave)"/>
+          <path d="M22 108 C50 86, 72 122, 102 102 C128 84, 148 118, 174 96 C190 84, 200 76, 210 70" stroke="#52525B" stroke-width="1.4" fill="none"/>
+          <rect x="224" y="54" width="116" height="82" rx="10" stroke="#1F1F24" stroke-width="1.2"/>
+          <rect x="236" y="68" width="40" height="7" rx="3" fill="#232328"/>
+          <rect x="284" y="68" width="44" height="7" rx="3" fill="#1B1B20"/>
+          <rect x="236" y="83" width="32" height="7" rx="3" fill="#1B1B20"/>
+          <rect x="284" y="83" width="40" height="7" rx="3" fill="#232328"/>
+          <rect x="236" y="98" width="42" height="7" rx="3" fill="#232328"/>
+          <rect x="284" y="98" width="30" height="7" rx="3" fill="#1B1B20"/>
+          <rect x="236" y="113" width="36" height="7" rx="3" fill="#1B1B20"/>
+          <rect x="284" y="113" width="44" height="7" rx="3" fill="#232328"/>
+        </svg>
+        <h2>Sessions is where your backtesting lives</h2>
+        <p>Pick a market, choose a date, and start testing just like a real trading session</p>
+        <button type="button" class="es-cta" data-fxr-act="new-backtest">Create your first session</button>
+        <button type="button" class="es-link" data-rail="education">Learn how sessions work</button>
+      </div>
+    `}
 
     <div class="fxr-grid-2 fxr-perf-duo">
       <section class="fxr-card fxr-chart-card">

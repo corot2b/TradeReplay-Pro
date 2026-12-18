@@ -9,16 +9,24 @@ import { tfIdOf } from './timeframes.js';
 import { INDICATORS, PALETTE, UP, DOWN, defaultParams, indicatorLabel, optionLabel, heikinAshi, heikinAshiAt } from './indicators.js';
 import { DrawingLayer, DRAW_COLORS, SIZE_TOOLS, SYMBOL_SIZE, TEXT_EDIT_TOOLS, TOOLS, isSymbol } from './drawings.js';
 import { ShiftDragMeasure } from './shift-measure.js';
+import { BarInspector, barChange, barIndexAt, placeBox } from './bar-inspector.js';
 import { PriceAxisActions } from './price-axis-actions.js';
 import { alertLineStyle, alertAtCoordinate, ALERT_LINE_ID_PREFIX } from './alert-line-style.js';
 import { applyEntryVisibility, isHidden, setHiddenFlag, syncMarkers } from './entry-visibility.js';
 import { closeFibPanel, fibPanelId, openFibPanel } from './fib-panel.js';
+import { closeAvwapPanel, openAvwapPanel, avwapPanelId } from './avwap-panel.js';
+import { closeVpPanel, openVpPanel, vpPanelId } from './vp-panel.js';
+import { openDrawingSettingsModal, closeDrawingSettingsModal } from './drawing-settings-modal.js';
+import { ChartEventsOverlay } from './chart-events.js';
 import { closePointEditor, editablePoints, openPointEditor, pointEditorId, refreshPointEditor } from './point-editor.js';
 import { STROKE_STYLES, STROKE_TOOLS, STROKE_WIDTH, clampWidth, strokeOf } from './stroke.js';
 import { BandFill, Countdown, SessionBreaks, SessionZones, TradeLines, sessionConfig } from './primitives.js';
 import { engine, scriptStore } from './scripts.js';
 import { canRunCommunity } from './community.js';
-import { LIMITS, coerceParam, coerceParams, safeColor } from './script-sanitize.js';
+import { LIMITS, coerceParams, normalizeColorInput, safeColor, validInputKey } from './script-sanitize.js';
+import { bindSettingsSelects, closeSettingsSelects, positionSettingsPanel, readSettingsInput, renderSettingsInputs, settingsKeydown, settingsLayout, visibleParams } from './script-settings.js';
+import { ScriptDrawings } from './script-drawings.js';
+import { collectScriptNotices } from './script-notices.js';
 import { esc, formatNumber, formatVolume, uid, withAlpha, fixed, decimalComma, store } from './util.js';
 import { t, lang, locale } from './i18n.js';
 import { createTemplates, drawingStyleOf, stylePatch } from './templates.js';
@@ -32,6 +40,10 @@ import {
 import { planFromPositionDrawing } from './order-drawer.js';
 import { formingReplayBar } from './replay-execution.js';
 export { formingReplayBar } from './replay-execution.js';
+import { chosenZone, clockSeconds, chartSeconds, crosshairText, tickText } from './time-display.js';
+import { settings as appSettings } from './env.js';
+import { futureTimes } from './future-times.js';
+import { VolumeProfileLayer } from './volume-profile-layer.js';
 
 const DAY = 86400;
 const INDICATOR_MIN_MS = 50; // Batch expensive full-history calculations separately from candle motion.
@@ -230,8 +242,8 @@ function normalizeIndicator(i) {
   if (i.type === 'script') {
     // The script declares its settings when it runs (applyScriptResult coerces them then); keep plain values.
     const params = {};
-    for (const [k, v] of Object.entries(i.params && typeof i.params === 'object' ? i.params : {})) {
-      if (/^in\d{1,3}$/.test(k) && (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string')) {
+    for (const [k, v] of Object.entries(i.params && typeof i.params === 'object' ? i.params : {}).slice(0, LIMITS.inputs)) {
+      if (validInputKey(k) && (typeof v === 'number' && Number.isFinite(v) || typeof v === 'boolean' || typeof v === 'string')) {
         params[k] = typeof v === 'string' ? v.slice(0, LIMITS.text) : v;
       }
     }
@@ -337,7 +349,7 @@ function plotColor(inst, plot) {
 }
 
 /** Turns a script run result into an indicator definition the chart understands. */
-function scriptDef(res) {
+export function scriptDef(res) {
   return {
     name: res.meta.name,
     short: res.meta.short || res.meta.name,
@@ -345,14 +357,16 @@ function scriptDef(res) {
     precision: res.meta.precision ?? undefined,
     script: true,
     strategy: !!res.meta.strategy,
+    inputsInLegend: res.meta.inputsInLegend !== false,
     params: res.inputs.map((i) => ({
       key: i.key, label: i.title, def: i.def,
       type: i.type === 'number' ? undefined : i.type,
       options: i.options,
+      group: i.group, inline: i.inline, hideLabel: i.hideLabel, tooltip: i.tooltip,
       min: i.min ?? -1e12, max: i.max ?? 1e12,
       step: i.step ?? (Number.isInteger(i.def) ? 1 : 0.01),
     })),
-    plots: res.plots.map((p) => ({ key: p.key, title: p.title, color: p.color, colorsArr: p.colors, type: p.type, width: p.width })),
+    plots: res.plots.map((p) => ({ key: p.key, title: p.title, color: p.color, colorsArr: p.colors, type: p.type, width: p.width, editable: p.editable !== false })),
     levels: res.hlines.map((h) => h.price),
     levelColors: res.hlines.map((h) => h.color),
     fills: res.fills.map((f) => ({ ...f, consts: res.consts })),
@@ -363,28 +377,71 @@ function scriptDef(res) {
 // Indicator settings popover (one shared element for all charts)
 // ---------------------------------------------------------------------------
 
-const settings = { el: null, view: null, id: null };
+const settings = { el: null, view: null, id: null, anchor: null, pos: null, drag: null };
 
 function initSettings() {
   if (settings.el) return;
   settings.el = document.getElementById('ind-settings');
   const onEdit = (e) => settings.view?.onSettingsInput(settings.id, e.target);
   settings.el.addEventListener('input', onEdit);
-  settings.el.addEventListener('change', (e) => { if (e.target.type === 'checkbox' || e.target.tagName === 'SELECT') onEdit(e); });
+  settings.el.addEventListener('change', onEdit);
+  settings.el.addEventListener('keydown', (e) => settingsKeydown(e, settings.el, () => closeSettings(true)));
   settings.el.addEventListener('click', (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
-    if (act === 'close') closeSettings();
+    if (act === 'close') closeSettings(true);
     if (act === 'defaults') settings.view?.resetIndicator(settings.id);
   });
+  settings.el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('input, select, textarea, button, .ss-select-menu')) return;
+    closeSettingsSelects(); // a fixed dropdown menu would stay behind while the panel moves
+    const panel = settings.el;
+    settings.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: parseFloat(panel.style.left) || 0, top: parseFloat(panel.style.top) || 0 };
+    settings.pos = { left: settings.drag.left, top: settings.drag.top };
+    panel.classList.add('dragging');
+    if (panel.setPointerCapture) panel.setPointerCapture(e.pointerId);
+  });
+  settings.el.addEventListener('pointermove', (e) => {
+    const drag = settings.drag;
+    if (!drag || drag.id !== e.pointerId) return;
+    const x = Math.max(8, Math.min(drag.left + e.clientX - drag.x, window.innerWidth - settings.el.offsetWidth - 12));
+    const y = Math.max(8, Math.min(drag.top + e.clientY - drag.y, window.innerHeight - settings.el.offsetHeight - 12));
+    settings.pos = { left: x, top: y };
+    settings.el.style.left = `${x}px`;
+    settings.el.style.top = `${y}px`;
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    settings.el.addEventListener(type, (e) => {
+      if (settings.drag?.id !== e.pointerId) return;
+      settings.drag = null;
+      settings.el.classList.remove('dragging');
+    });
+  }
   document.addEventListener('mousedown', (e) => {
     if (!settings.el.hidden && !settings.el.contains(e.target) && !e.target.closest('[data-act="settings"]')) closeSettings();
   });
+  window.addEventListener('resize', () => {
+    if (settings.el.hidden) return;
+    if (settings.pos) {
+      const x = Math.max(8, Math.min(settings.pos.left, window.innerWidth - settings.el.offsetWidth - 12));
+      const y = Math.max(8, Math.min(settings.pos.top, window.innerHeight - settings.el.offsetHeight - 12));
+      settings.pos = { left: x, top: y };
+      settings.el.style.left = `${x}px`;
+      settings.el.style.top = `${y}px`;
+    } else if (settings.anchor) {
+      positionSettingsPanel(settings.el, settings.anchor, { width: window.innerWidth, height: window.innerHeight });
+    }
+  });
 }
 
-export function closeSettings() {
+export function closeSettings(restoreFocus = false) {
+  closeSettingsSelects();
   if (settings.el) settings.el.hidden = true;
+  if (restoreFocus && settings.anchor?.isConnected) settings.anchor.focus();
   settings.view = null;
   settings.id = null;
+  settings.anchor = null;
+  settings.pos = null;
+  settings.drag = null;
 }
 
 export const settingsOpen = () => !!settings.el && !settings.el.hidden;
@@ -422,7 +479,25 @@ export class ChartView {
       </div>
       <div class="pane-legends" id="${legendId}-panes"></div>
       <div class="draw-bar" hidden>
-        <div class="db-colors">${DRAW_COLORS.map((c) => `<button data-color="${c}" style="--c:${c}" aria-label="${t('chart.colorAria', { color: c })}"></button>`).join('')}</div>
+        <span class="db-grip" title="Drag toolbar" aria-hidden="true">
+          <svg viewBox="0 0 12 18" width="10" height="16" fill="currentColor"><circle cx="3" cy="3" r="1.2"/><circle cx="9" cy="3" r="1.2"/><circle cx="3" cy="9" r="1.2"/><circle cx="9" cy="9" r="1.2"/><circle cx="3" cy="15" r="1.2"/><circle cx="9" cy="15" r="1.2"/></svg>
+        </span>
+        <button data-db="tpl" title="${t('tpl.drawButton')}" aria-label="${t('tpl.drawButton')}" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><path d="M16.75 13.75v6M13.75 16.75h6" stroke-linecap="round"/></svg>
+        </button>
+        <span class="db-sep" aria-hidden="true"></span>
+        <button type="button" class="db-pill-btn db-width-btn" data-db="width-pop" title="Line width, style &amp; color" aria-label="Line width, style and color">1px</button>
+        <span class="db-sep" aria-hidden="true"></span>
+        <button data-db="fib" title="${t('common.settings')}" aria-label="${t('common.settings')}">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg>
+        </button>
+        <span class="db-sep" aria-hidden="true"></span>
+        <button data-db="lock" title="${t('draw.lock')}" aria-label="${t('draw.lock')}" aria-pressed="false">${ICON_UNLOCK}</button>
+        <button data-db="delete" title="${t('chart.deleteDel')}" aria-label="${t('chart.deleteDel')}">${ICON_TRASH}</button>
+        <button type="button" data-db="more-pop" title="More actions" aria-label="More actions">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>
+        </button>
+        <div class="db-colors" hidden>${DRAW_COLORS.map((c) => `<button data-color="${c}" style="--c:${c}" aria-label="${t('chart.colorAria', { color: c })}"></button>`).join('')}</div>
         <div class="db-stroke" hidden>
           ${STROKE_STYLES.map((s) => `<button data-stroke="${s}" title="${t(`draw.style.${s}`)}" aria-label="${t(`draw.style.${s}`)}">${strokeIcon(s)}</button>`).join('')}
           <label class="db-width" title="${t('draw.width')}"><input type="number" min="${STROKE_WIDTH.min}" max="${STROKE_WIDTH.max}" step="1" aria-label="${t('draw.width')}">px</label>
@@ -438,11 +513,8 @@ export class ChartView {
         <button data-db="alert" title="${t('chart.alertAtPrice')}" aria-label="${t('chart.alertAtPrice')}" hidden>${ICON_BELL}</button>
         <button data-db="labels" class="db-labels" aria-label="Toggle drawing labels" hidden>${ICON_LABELS}</button>
         <button data-db="edit" title="${t('draw.edit')}" aria-label="${t('draw.edit')}" hidden>${ICON_EDIT}</button>
-        <button data-db="fib" title="${t('common.settings')}" aria-label="${t('common.settings')}" hidden>${ICON_GEAR}</button>
-        <button data-db="tpl" title="${t('tpl.drawButton')}" aria-label="${t('tpl.drawButton')}" aria-haspopup="dialog">${ICON_TEMPLATE}</button>
-        <button data-db="duplicate" title="${t('draw.duplicate')}" aria-label="${t('draw.duplicate')}">${ICON_DUPLICATE}</button>
-        <button data-db="lock" title="${t('draw.lock')}" aria-label="${t('draw.lock')}" aria-pressed="false">${ICON_UNLOCK}</button>
-        <button data-db="delete" title="${t('chart.deleteDel')}" aria-label="${t('chart.deleteDel')}">${ICON_TRASH}</button>
+        <button data-db="avwap" title="${t('common.settings')}" aria-label="${t('common.settings')}" hidden>${ICON_GEAR}</button>
+        <button data-db="duplicate" title="${t('draw.duplicate')}" aria-label="${t('draw.duplicate')}" hidden>${ICON_DUPLICATE}</button>
       </div>
       <div class="hist-hint" hidden>
         <span class="ha-text"></span>
@@ -469,13 +541,24 @@ export class ChartView {
       <div class="overlay error" hidden></div>`;
     host.append(this.el);
     this.chartEl = this.el.querySelector('.chart-host');
+    // The clock the labels use, read once: the settings dialog reloads the page after saving.
+    this.tzZone = chosenZone();
+    // Empty bars right of the last candle (issue #31), read once like the clock. They are also the
+    // right margin the chart opens with; with none, the old 10-bar margin stays (without dates).
+    this.futureBars = appSettings.futureBars;
 
     this.meta = { precision: 2, name: '', exchange: '', symbol: '', tzOffset: 0 };
     const initOpts = chartOptions(currentTheme, this);
     this.chart = LWC.createChart(this.chartEl, {
       ...initOpts,
       autoSize: true,
-      timeScale: { ...initOpts.timeScale, barSpacing: 8, timeVisible: true, secondsVisible: false },
+      // Month names and the crosshair's date in the UI language ('23 Nov '26'; 2026-11-23 in zh/ja).
+      localization: {
+        locale,
+        ...(lang === 'en' ? {} : { dateFormat: 'yyyy-MM-dd' }),
+        ...(this.tzZone ? { timeFormatter: (t) => crosshairText(this.meta, t, this.tzZone, this.tf?.daily, lang) } : {}),
+      },
+      timeScale: { ...initOpts.timeScale, rightOffset: this.futureBars || 10, barSpacing: 8, timeVisible: true, secondsVisible: false },
     });
     document.fonts?.ready.then(() => {
       if (!this.destroyed && this.chart) this.chart.applyOptions({ layout: { fontFamily: uiFontFamily() } });
@@ -556,12 +639,20 @@ export class ChartView {
         style: cs.events?.sessionBreaksStyle || 'dotted',
       };
     });
+    // The future's time points: a series with no values on a hidden scale of its own, so only the
+    // time scale sees them (labels, crosshair, drawings). this.bars never holds them (syncFuture).
+    this.future = [];
+    this.futureKey = '';
+    this.futureSeries = this.chart.addSeries(LWC.LineSeries, {
+      priceScaleId: 'wl-future', lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
+    }, 0);
 
     VIEWS.add(this);
     this.bindEvents();
     this.rebuildSeries();
     this.applyChartChrome();
     this.priceAxisActions = new PriceAxisActions(this);
+    this.eventsOverlay = new ChartEventsOverlay(this);
     for (const c of this.state.compares) this.startCompare(c);
   }
 
@@ -652,6 +743,65 @@ export class ChartView {
     return { layer: this.drawings, host: this.chartEl, point };
   }
 
+  /** (x, y) of a mouse event in the plot area of any pane (x from the time scale's left edge), or null. */
+  plotPoint(e, clamp = false) {
+    const r = this.chartEl.getBoundingClientRect();
+    const ts = this.chart.timeScale();
+    const left = this.chart.priceScale('left').width();
+    let x = e.clientX - r.left - left, y = e.clientY - r.top;
+    const w = ts.width(), h = r.height - ts.height();
+    if (clamp) { x = Math.max(0, Math.min(w, x)); y = Math.max(0, Math.min(h, y)); }
+    return x >= 0 && x <= w && y >= 0 && y <= h ? { x, y } : null;
+  }
+
+  /** Press-and-hold readout: crosshair, legend and a box with the candle under the pointer (bar-inspector.js). */
+  inspectBarAt(e) {
+    if (!this.main || !this.bars.length) return false;
+    const p = this.plotPoint(e, true);
+    if (!p) return false;
+    const i = barIndexAt(this.chart.timeScale().coordinateToLogical(p.x), this.bars.length);
+    if (i < 0) return false;
+    const b = this.bars[i], pt = this.mainPoint(i);
+    const pane = this.chart.panes()[0], paneEl = pane?.getHTMLElement();
+    const py = paneEl ? e.clientY - paneEl.getBoundingClientRect().top : -1;
+    const hover = py >= 0 && py <= pane.getHeight() ? this.main.coordinateToPrice(py) : null;
+    this.chart.setCrosshairPosition(Number.isFinite(hover) ? hover : (pt.close ?? pt.value), pt.time, this.main);
+    this.updateLegend({ time: pt.time });
+    this.hooks.onCrosshair?.(this, { point: p, time: pt.time });
+
+    let box = this.el.querySelector('.bar-inspect');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'bar-inspect';
+      box.setAttribute('role', 'status');
+      this.el.append(box);
+    }
+    const f = (v) => (Number.isFinite(v) ? this.formatPrice(v) : '—');
+    const cls = b.close >= b.open ? 'up' : 'down';
+    const c = barChange(b);
+    const sign = c && c.change >= 0 ? '+' : '';
+    const chg = c ? `${sign}${f(c.change)}${c.pct == null ? '' : ` (${sign}${fixed(c.pct, 2)}%)`}` : '—';
+    const row = (label, value) => `<span>${esc(label)}</span><b class="${cls}">${value}</b>`;
+    box.innerHTML = row(t('common.open'), f(b.open)) + row(t('common.high'), f(b.high))
+      + row(t('common.low'), f(b.low)) + row(t('common.closePrice'), f(b.close)) + row(t('common.change'), chg);
+    box.hidden = false;
+    const cell = this.el.getBoundingClientRect(), host = this.chartEl.getBoundingClientRect();
+    const at = placeBox(e.clientX - host.left, e.clientY - host.top, box.offsetWidth, box.offsetHeight,
+      host.width - this.chart.priceScale('right').width(), host.height - this.chart.timeScale().height());
+    box.style.left = `${at.left + host.left - cell.left}px`;
+    box.style.top = `${at.top + host.top - cell.top}px`;
+    return true;
+  }
+
+  endBarInspect() {
+    const box = this.el.querySelector('.bar-inspect');
+    if (box) box.hidden = true;
+    if (this.destroyed) return;
+    this.chart.clearCrosshairPosition();
+    this.updateLegend(null);
+    this.hooks.onCrosshair?.(this, { point: null, time: null });
+  }
+
   /** Hit a visible alert line/title/price label, without stealing drawing or trading gestures. */
   alertLineHit(e) {
     const d = this.drawings;
@@ -675,7 +825,6 @@ export class ChartView {
     if (!label && d.hitTest(x - left, y)) return null; // ordinary drawing bodies retain priority
     return { id: a.id, label };
   }
-
   // --- events ----------------------------------------------------------------
   bindEvents() {
     this.shiftMeasure = new ShiftDragMeasure(this.chartEl, this.drawings, {
@@ -688,6 +837,15 @@ export class ChartView {
         return { x: Math.max(0, Math.min(this.chart.timeScale().width(), p.x)),
           y: Math.max(0, Math.min(this.chart.panes()[0].getHeight(), p.y)) };
       },
+    });
+    this.barInspector = new BarInspector(this.chartEl, {
+      canStart: () => !this.destroyed && !this.rebuilding && !this.replayPick && !this.drag && !!this.main && this.bars.length > 0
+        && this.drawings.tool === 'cursor' && !this.drawings.pending && !this.drawings.drag && !this.drawings.measuring
+        && !this.drawings.erasing && !this.shiftMeasure?.session && this.q('.overlay.loading').hidden,
+      // A hold on an alert line belongs to the alert (click to select, drag to move), not to the readout.
+      inside: (e) => !!this.plotPoint(e) && !this.alertLineHit(e),
+      show: (e) => this.inspectBarAt(e),
+      end: () => this.endBarInspect(),
     });
     this.el.addEventListener('pointerdown', (e) => {
       if (!e.target.closest('.lg-toggle')) this.hooks.onActivate?.(this);
@@ -881,6 +1039,7 @@ export class ChartView {
       if (isDrawingTool()) return;
       if (!start || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
       if (this.dragged) { this.dragged = false; return; }
+      if (this.replayPick) { this.pickReplayAt(this.paneCoords(e)); return; }
       const alert = this.alertLineHit(e);
       if (alert) { e.preventDefault(); this.hooks.onEditAlertLine(this, alert.id); return; }
       this.drawings.handleClick({ point: this.paneCoords(e), shift: e.shiftKey });
@@ -894,7 +1053,8 @@ export class ChartView {
         this.hoveredAlertId = typeof id === 'string' && id.startsWith(ALERT_LINE_ID_PREFIX) ? id.slice(ALERT_LINE_ID_PREFIX.length) : null;
       }
       if (real || this.chart.drawingCrosshair) this.drawings.handleMove(param);
-      if (real && !this.drag) {
+      if (this.replayPick) this.movePick(param);
+      else if (real && !this.drag) {
         this.chartEl.style.cursor = this.bracketPick ? 'crosshair' : (param.point && this.paperHit(param.point.y, 8) ? 'ns-resize' : (!param.sourceEvent.buttons && this.alertLineHit(param.sourceEvent) ? 'pointer' : ''));
       }
       this.updateLegend(param);
@@ -911,6 +1071,7 @@ export class ChartView {
       this.syncAlpacaHint(range);
       this.positionPaperHud();
       this.applyHighLowLines();
+      this.eventsOverlay?.schedule();
       if (!this.loading && this.bars.length && Date.now() >= (this._suppressRangeUntil || 0)) {
         const cur = captureVisibleUtcRange(this.chart.timeScale(), (time) => this.utcAt(time));
         const tgt = this._syncTargetUtc;
@@ -962,9 +1123,9 @@ export class ChartView {
       else alpacaHintClosed.add(`${this.state.symbol}|${this.tf.id}`); // this chart only
     });
 
-    this.resizeObserver = new ResizeObserver(() => { this.positionPaneLegends(); this.positionPaperHud(); });
+    this.resizeObserver = new ResizeObserver(() => { this.positionPaneLegends(); this.positionPaperHud(); this.eventsOverlay?.schedule(); });
     this.resizeObserver.observe(this.chartEl);
-    this.chartEl.addEventListener('mouseup', () => requestAnimationFrame(() => { this.positionPaneLegends(); this.positionPaperHud(); }));
+    this.chartEl.addEventListener('mouseup', () => requestAnimationFrame(() => { this.positionPaneLegends(); this.positionPaperHud(); this.eventsOverlay?.schedule(); }));
 
     const onLegendClick = (e) => {
       const btn = e.target.closest('button[data-act]');
@@ -997,18 +1158,28 @@ export class ChartView {
     });
 
     const bar = this.q('.draw-bar');
+    const VP_TYPES = new Set(['vprofile', 'frvp', 'fvpr', 'anchoredVp', 'periodicVp', 'sessionVp', 'vrvp', 'sessionVpHd']);
     bar.addEventListener('click', (e) => {
       const color = e.target.closest('[data-color]')?.dataset.color;
       if (color) { this.drawings.updateSelected({ color }); return; }
       const style = e.target.closest('[data-stroke]')?.dataset.stroke;
       if (style) { this.drawings.updateSelected({ style }); return; }
       const act = e.target.closest('[data-db]')?.dataset.db;
-      if (act === 'delete') this.drawings.deleteSelected();
-      if (act === 'duplicate') this.drawings.duplicateSelected();
+      if (act === 'delete') { this.closeDbPop(); this.drawings.deleteSelected(); }
+      if (act === 'duplicate') { this.closeDbPop(); this.drawings.duplicateSelected(); }
       if (act === 'tpl') {
+        this.closeDbPop();
         const btn = e.target.closest('[data-db="tpl"]');
         if (popoverOpen('tpl-draw') && drawTpl.view === this) closeDrawTemplates();
-        else { closeFibPanel(); closePointEditor(); drawTpl.view = this; renderDrawTemplates(btn); }
+        else { closeFibPanel(); closeAvwapPanel(); closeVpPanel(); closePointEditor(); drawTpl.view = this; renderDrawTemplates(btn); }
+      }
+      if (act === 'width-pop') {
+        const btn = e.target.closest('[data-db="width-pop"]');
+        this.toggleDbWidthPop(btn);
+      }
+      if (act === 'more-pop') {
+        const btn = e.target.closest('[data-db="more-pop"]');
+        this.toggleDbMorePop(btn);
       }
       if (act === 'lock') this.drawings.toggleLockSelected();
       if (act === 'labels') {
@@ -1023,8 +1194,46 @@ export class ChartView {
         const d = this.drawings.selected;
         if (d) this.hooks.onDrawingTrade?.(this, d, act === 'trade-buy' ? 'buy' : 'sell');
       }
-      if (act === 'fib') this.toggleFibPanel(e.target.closest('[data-db="fib"]'));
+      if (act === 'fib') {
+        this.closeDbPop();
+        const anchor = e.target.closest('[data-db="fib"]');
+        const sel = this.drawings.selected;
+        if (sel && VP_TYPES.has(sel.type)) this.toggleVpPanel(anchor);
+        else if (sel?.type === 'fib') this.toggleFibPanel(anchor);
+        else if (sel?.type === 'avwap') this.toggleAvwapPanel(anchor);
+        else if (sel) this.openDrawingStyleModal(sel);
+      }
+      if (act === 'avwap') this.toggleAvwapPanel(e.target.closest('[data-db="avwap"]'));
       if (act === 'edit') this.togglePointEditor(e.target.closest('[data-db="edit"]'));
+    });
+
+    // Drag grip so the floating drawing pill can be repositioned anywhere over the chart.
+    const grip = bar.querySelector('.db-grip');
+    grip?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX, startY = e.clientY;
+      const r = bar.getBoundingClientRect();
+      const pr = this.el.getBoundingClientRect();
+      const origLeft = r.left - pr.left;
+      const origTop = r.top - pr.top;
+      bar.style.right = 'auto';
+      bar.style.bottom = 'auto';
+      bar.style.transform = 'none';
+      bar.style.left = `${origLeft}px`;
+      bar.style.top = `${origTop}px`;
+      const onMove = (ev) => {
+        const lx = Math.max(8, Math.min(pr.width - r.width - 8, origLeft + ev.clientX - startX));
+        const ty = Math.max(8, Math.min(pr.height - r.height - 8, origTop + ev.clientY - startY));
+        bar.style.left = `${lx}px`;
+        bar.style.top = `${ty}px`;
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
     });
     bar.querySelector('.db-text').addEventListener('input', (e) => this.drawings.updateSelected({ text: e.target.value }));
     bar.querySelector('.db-text').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
@@ -1058,6 +1267,160 @@ export class ChartView {
     openFibPanel(anchor, d, {
       onChange: (fib) => this.drawings.updateSelected({ fib }),
       onReset: () => this.drawings.updateSelected({ fib: undefined, labels: undefined }),
+      onCoordChange: (drawing) => this.drawings.updateSelected({ p1: drawing.p1, p2: drawing.p2 }),
+    });
+  }
+
+  openDrawingStyleModal(d) {
+    closeFibPanel();
+    closeAvwapPanel();
+    closeVpPanel();
+    closeSettings();
+    closeDrawTemplates();
+    const title = TOOLS[d.type]?.label || 'Drawing';
+    openDrawingSettingsModal(d, {
+      title,
+      onChange: (updated) => {
+        if (!updated) return;
+        this.drawings.updateSelected({
+          color: updated.color,
+          fillColor: updated.fillColor,
+          lineWidth: updated.lineWidth,
+          extendLeft: updated.extendLeft,
+          extendRight: updated.extendRight,
+          midline: updated.midline,
+          midColor: updated.midColor,
+          priceLabels: updated.priceLabels,
+          timeLabels: updated.timeLabels,
+          label: updated.label,
+          textColor: updated.textColor,
+          size: updated.size,
+          p1: updated.p1,
+          p2: updated.p2,
+        });
+      },
+    });
+  }
+
+  toggleAvwapPanel(anchor) {
+    const d = this.drawings.selected;
+    if (!d || d.type !== 'avwap') return;
+    if (avwapPanelId() === d.id) { closeAvwapPanel(); return; }
+    closeFibPanel(); closeVpPanel(); closeSettings(); closeDrawTemplates();
+    openAvwapPanel(anchor, d, {
+      onChange: (avwap) => this.drawings.updateSelected({ avwap }),
+      onReset: () => this.drawings.updateSelected({ avwap: undefined }),
+    });
+  }
+
+  closeDbPop() {
+    if (this._dbPop) { this._dbPop.remove(); this._dbPop = null; this._dbPopKind = null; }
+    if (this._dbPopOutside) { document.removeEventListener('mousedown', this._dbPopOutside); this._dbPopOutside = null; }
+  }
+
+  _openDbPop(anchor, kind, html, bind) {
+    if (this._dbPop && this._dbPopKind === kind) { this.closeDbPop(); return; }
+    this.closeDbPop();
+    closeDrawTemplates();
+    const pop = document.createElement('div');
+    pop.className = 'db-pop';
+    pop.innerHTML = html;
+    document.body.append(pop);
+    this._dbPop = pop;
+    this._dbPopKind = kind;
+    bind?.(pop);
+    const r = anchor.getBoundingClientRect();
+    pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 224))}px`;
+    pop.style.top = `${Math.max(8, Math.min(r.bottom + 8, window.innerHeight - pop.offsetHeight - 12))}px`;
+    this._dbPopOutside = (e) => {
+      if (!pop.contains(e.target) && !anchor.contains(e.target)) this.closeDbPop();
+    };
+    setTimeout(() => { if (this._dbPopOutside) document.addEventListener('mousedown', this._dbPopOutside); }, 0);
+  }
+
+  toggleDbWidthPop(anchor) {
+    const d = this.drawings.selected;
+    if (!d) return;
+    const { style, width } = strokeOf(d);
+    const curW = d.lineWidth || width || 1;
+    const html = `
+      <div class="db-pop-label">Line Width</div>
+      <div class="db-pop-row">
+        ${[1, 2, 3, 4].map((w) => `<button type="button" class="db-pop-chip${curW === w ? ' on' : ''}" data-pw="${w}">${w}px</button>`).join('')}
+      </div>
+      <div class="db-pop-label">Line Style</div>
+      <div class="db-pop-row">
+        ${['solid', 'dashed', 'dotted'].map((s) => `<button type="button" class="db-pop-chip${style === s ? ' on' : ''}" data-ps="${s}">${s[0].toUpperCase()}${s.slice(1)}</button>`).join('')}
+      </div>
+      <div class="db-pop-label">Color</div>
+      <div class="db-pop-row">
+        ${DRAW_COLORS.map((c) => `<button type="button" class="db-pop-swatch${d.color === c ? ' on' : ''}" data-pc="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join('')}
+      </div>
+    `;
+    this._openDbPop(anchor, 'width', html, (pop) => {
+      pop.addEventListener('click', (e) => {
+        const pw = e.target.closest('[data-pw]')?.dataset.pw;
+        if (pw) {
+          const nw = clampWidth(Number(pw));
+          this.drawings.updateSelected({ width: nw, lineWidth: nw });
+          pop.querySelectorAll('[data-pw]').forEach((b) => b.classList.toggle('on', Number(b.dataset.pw) === nw));
+          const btn = this.q('[data-db="width-pop"]');
+          if (btn) btn.textContent = `${nw}px`;
+        }
+        const ps = e.target.closest('[data-ps]')?.dataset.ps;
+        if (ps) {
+          this.drawings.updateSelected({ style: ps });
+          pop.querySelectorAll('[data-ps]').forEach((b) => b.classList.toggle('on', b.dataset.ps === ps));
+        }
+        const pc = e.target.closest('[data-pc]')?.dataset.pc;
+        if (pc) {
+          this.drawings.updateSelected({ color: pc });
+          pop.querySelectorAll('[data-pc]').forEach((b) => b.classList.toggle('on', b.dataset.pc === pc));
+        }
+      });
+    });
+  }
+
+  toggleDbMorePop(anchor) {
+    const d = this.drawings.selected;
+    if (!d) return;
+    const html = `
+      <button type="button" class="db-pop-item" data-pm="duplicate"><span>Duplicate</span></button>
+      <button type="button" class="db-pop-item" data-pm="edit"${editablePoints(d).length ? '' : ' hidden'}><span>Coordinates</span></button>
+      <button type="button" class="db-pop-item" data-pm="labels"${['long', 'short', 'avwap'].includes(d.type) ? '' : ' hidden'}><span>${d.labels === false ? 'Show labels' : 'Hide labels'}</span></button>
+      <button type="button" class="db-pop-item" data-pm="alert"${d.type === 'hline' || d.type === 'hray' ? '' : ' hidden'}><span>Add price alert</span></button>
+      <button type="button" class="db-pop-item" data-pm="settings"><span>Settings…</span></button>
+      <button type="button" class="db-pop-item" data-pm="delete" style="color:#EF4444;"><span>Remove</span></button>
+    `;
+    this._openDbPop(anchor, 'more', html, (pop) => {
+      pop.addEventListener('click', (e) => {
+        const pm = e.target.closest('[data-pm]')?.dataset.pm;
+        if (!pm) return;
+        this.closeDbPop();
+        if (pm === 'duplicate') this.drawings.duplicateSelected();
+        else if (pm === 'edit') this.togglePointEditor(anchor);
+        else if (pm === 'labels') this.drawings.updateSelected({ labels: d.labels === false ? undefined : false });
+        else if (pm === 'alert') this.hooks.onCreateAlert?.(this, d.p1.price);
+        else if (pm === 'settings') this.q('[data-db="fib"]')?.click();
+        else if (pm === 'delete') this.drawings.deleteSelected();
+      });
+    });
+  }
+
+  /** The sliders icon on any Volume Profile drawing: Inputs | Style | Coordinates | Visibility modal (vp-panel.js). */
+  toggleVpPanel(anchor) {
+    const d = this.drawings.selected;
+    const VP_TYPES = new Set(['vprofile', 'frvp', 'fvpr', 'anchoredVp', 'periodicVp', 'sessionVp', 'vrvp', 'sessionVpHd']);
+    if (!d || !VP_TYPES.has(d.type)) return;
+    if (vpPanelId() === d.id) { closeVpPanel(); return; }
+    closeFibPanel();
+    closeAvwapPanel();
+    closeSettings();
+    closeDrawTemplates();
+    openVpPanel(anchor, d, {
+      onChange: (vp) => this.drawings.updateSelected({ vp }),
+      onReset: () => this.drawings.updateSelected({ vp: undefined }),
+      onCoordChange: (drawing) => this.drawings.updateSelected({ p1: drawing.p1, p2: drawing.p2 }),
     });
   }
 
@@ -1065,6 +1428,8 @@ export class ChartView {
   openPointEditorFor(d, anchor) {
     if (!d || !editablePoints(d).length) return;
     closeFibPanel();
+    closeAvwapPanel();
+    closeVpPanel();
     closeSettings();
     closeDrawTemplates();
     openPointEditor(anchor, d, {
@@ -1072,6 +1437,8 @@ export class ChartView {
       daily: this.tf.daily,
       precision: this.meta?.precision ?? 2,
       decimalComma: (1.5).toLocaleString(locale).includes(','),
+      toDisplay: (t) => clockSeconds(this.meta, t, this.tzZone, this.tf.daily),
+      fromDisplay: (t) => chartSeconds(this.meta, t, this.tzZone, this.tf.daily),
       onChange: (patch) => this.drawings.updateSelected(patch),
     });
   }
@@ -1087,19 +1454,21 @@ export class ChartView {
     const bar = this.q('.draw-bar');
     bar.hidden = !d;
     if (!d || fibPanelId() !== d.id) closeFibPanel(); // the panel belongs to the Fib that was selected
+    if (!d || avwapPanelId() !== d.id) closeAvwapPanel();
+    if (!d || vpPanelId() !== d.id) closeVpPanel(); // likewise for a volume profile
     if (drawTpl.view === this && (!d || drawTpl.id !== d.id)) closeDrawTemplates(); // and the templates to that drawing
     if (!d || pointEditorId() !== d.id) closePointEditor();
     else refreshPointEditor(d); // dragged or edited: show the new values
-    if (!d) return;
+    if (!d) { this.closeDbPop(); return; }
     bar.querySelectorAll('[data-color]').forEach((b) => b.classList.toggle('on', b.dataset.color === d.color));
     const text = bar.querySelector('.db-text');
     const symbol = isSymbol(d.type);
     const hasSize = SIZE_TOOLS.has(d.type);
     const hasText = TEXT_EDIT_TOOLS.has(d.type);
-    text.hidden = !hasText;
+    text.hidden = true;
     if (hasText && document.activeElement !== text) text.value = d.text || '';
     const size = bar.querySelector('.db-size');
-    size.hidden = !hasSize;
+    size.hidden = true;
     if (hasSize) {
       const defSize = d.type === 'text' ? 14 : (symbol ? SYMBOL_SIZE.default : 13);
       const curSize = d.size ?? defSize;
@@ -1113,19 +1482,22 @@ export class ChartView {
       requestAnimationFrame(() => { text.focus(); });
     }
     const stroke = bar.querySelector('.db-stroke');
-    stroke.hidden = !STROKE_TOOLS.has(d.type);
+    stroke.hidden = true;
     if (!stroke.hidden) {
       const { style, width } = strokeOf(d);
       stroke.querySelectorAll('[data-stroke]').forEach((b) => b.classList.toggle('on', b.dataset.stroke === style));
       const input = stroke.querySelector('input');
       if (document.activeElement !== input) input.value = width;
     }
-    bar.querySelector('[data-db="alert"]').hidden = !(d.type === 'hline' || d.type === 'hray');
-    bar.querySelector('.db-colors').hidden = ['fib', 'long', 'short', 'measure'].includes(d.type);
+    bar.querySelector('[data-db="alert"]').hidden = true;
+    bar.querySelector('.db-colors').hidden = true;
     const labels = bar.querySelector('[data-db="labels"]');
-    labels.hidden = !['long', 'short', 'avwap'].includes(d.type); // a Fib's labels are in its settings
-    bar.querySelector('[data-db="fib"]').hidden = d.type !== 'fib';
-    bar.querySelector('[data-db="edit"]').hidden = !editablePoints(d).length;
+    labels.hidden = true;
+    bar.querySelector('[data-db="fib"]').hidden = false;
+    bar.querySelector('[data-db="avwap"]').hidden = true;
+    bar.querySelector('[data-db="edit"]').hidden = true;
+    const wBtn = bar.querySelector('[data-db="width-pop"]');
+    if (wBtn) wBtn.textContent = `${d.lineWidth || strokeOf(d).width || 1}px`;
     const lock = bar.querySelector('[data-db="lock"]');
     lock.classList.toggle('on', !!d.locked);
     lock.innerHTML = d.locked ? ICON_LOCK : ICON_UNLOCK;
@@ -1138,6 +1510,7 @@ export class ChartView {
     labels.setAttribute('aria-pressed', String(shown));
     this.updateDrawBarTrade(d);
     if (d.type === 'long' || d.type === 'short') this.hooks.onDrawingSync?.(this, d);
+    if (!d) this.closeDbPop();
   }
 
   updateDrawBarTrade(d = this.drawings.selected) {
@@ -1597,6 +1970,14 @@ export class ChartView {
       first.attachPrimitive(prim);
       entry.fillPrims.push({ prim, target: first });
     }
+    if (def.vpLayer) {
+      // A canvas layer of its own (volume profile): the anchor series stays invisible. The settings
+      // are read through a getter on every frame, so editing them in the dialog applies at once
+      // (onSettingsInput only re-sets the series data; it does not recreate series).
+      const prim = new VolumeProfileLayer(this, () => ({ ...inst.params, ...def.vpLayer }));
+      first.attachPrimitive(prim);
+      entry.layerPrims = [{ prim, target: first }];
+    }
     if (isHidden(inst)) applyEntryVisibility(entry); // hidden with the eye button: stays hidden when rebuilt
   }
 
@@ -1609,11 +1990,15 @@ export class ChartView {
   }
 
   removeEntrySeries(entry) {
+    this.clearScriptDrawings(entry);
+    entry.noticeState = null;
     const was = this.rebuilding;
     this.rebuilding = true;
     try {
       for (const { prim, target } of entry.fillPrims || []) { try { target.detachPrimitive(prim); } catch { /* gone */ } }
       entry.fillPrims = [];
+      for (const { prim, target } of entry.layerPrims || []) { try { target.detachPrimitive(prim); } catch { /* gone */ } }
+      entry.layerPrims = [];
       entry.levelLines = [];
       try { entry.markersApi?.detach(); } catch { /* gone */ }
       entry.markersApi = null;
@@ -1696,6 +2081,7 @@ export class ChartView {
     entry.lastRun = performance.now();
     const times = this.bars.map((b) => b.time);
     const dataGen = this.dataGen;
+    const noticeScope = JSON.stringify([script.code, entry.inst.params, this.state.symbol, this.tf.id, dataGen, times[0]]);
     engine().run(script.code, this.bars, entry.inst.params, { tfSec: this.tf.sec, symbol: this.state.symbol, tzOffset: this.meta.tzOffset, strategy: entry.inst.strategy }, entry.inst.scriptId)
       .then((res) => {
         if (this.destroyed || this.live.get(entry.inst.id) !== entry) return;
@@ -1704,9 +2090,18 @@ export class ChartView {
         entry.error = null;
         entry.name = script.name;
         this.applyScriptResult(entry, res, times, hadError);
+        // The notice extension is optional on legacy results; ordinary plot runs need none of it.
+        if (Array.isArray(res.notices)) {
+          entry.noticeState = collectScriptNotices(entry.noticeState, noticeScope, times.at(-1), res.notices,
+            !!this.replay || isHidden(entry.inst) || !!entry.offChart);
+          // One toast per run, however many notices it has; the app names the script and limits the rate.
+          if (entry.noticeState.pending.length) this.hooks.onScriptNotices?.(this, entry, entry.noticeState.pending);
+        } else entry.noticeState = null;
       })
       .catch((err) => {
         if (this.destroyed || this.live.get(entry.inst.id) !== entry) return;
+        this.clearScriptDrawings(entry);
+        entry.noticeState = null;
         if (err.restarted) { entry.again = true; return; } // another script hung; just try again
         entry.halted = !!err.halted; // timed out (scripts.js); the message is in the UI language
         entry.error = err.line ? t('chart.err.scriptLine', { line: err.line, message: err.message }) : err.message;
@@ -1743,6 +2138,7 @@ export class ChartView {
       if (!structural && !entry.inst.colors?.[plot.key]) api.applyOptions({ color: plot.color });
       api.setData(times.map((t, i) => this.seriesPoint(entry, plot, i, t)));
     }
+    this.applyScriptDrawings(entry, res.drawings || [], times);
     // Markers go on the price series for overlays, else on the script's own first plot.
     const target = def.overlay ? this.main : entry.series[0]?.api;
     if (res.markers.length && target) {
@@ -1767,6 +2163,29 @@ export class ChartView {
     else this.updateLegend(this.lastCrosshair);
     if (changedParams) this.hooks.onChange?.(this);
     if (res.strategy) this.hooks.onStrategy?.(this, entry);
+  }
+
+  clearScriptDrawings(entry) {
+    if (entry.drawPrim && entry.drawTarget) {
+      try { entry.drawTarget.detachPrimitive(entry.drawPrim); } catch { /* series/chart already removed */ }
+    }
+    entry.drawPrim = null;
+    entry.drawTarget = null;
+    entry.drawData = [];
+  }
+
+  /** A script's draw.* output: on the price series for overlays, else on its own first plot (like markers). */
+  applyScriptDrawings(entry, drawings, times) {
+    const target = entry.def.overlay ? this.main : entry.series[0]?.api;
+    if (!target || !drawings.length) { this.clearScriptDrawings(entry); return; }
+    if (!entry.drawPrim || entry.drawTarget !== target) {
+      this.clearScriptDrawings(entry);
+      entry.drawTarget = target;
+      entry.drawPrim = new ScriptDrawings(() => entry.drawData, () => THEMES[currentTheme]);
+      target.attachPrimitive(entry.drawPrim);
+    }
+    entry.drawData = drawings.map((d) => ({ ...d, t1: times[d.i1], t2: times[d.i2] }));
+    entry.drawPrim.setHidden(isHidden(entry.inst) || !!entry.offChart);
   }
 
   /** Trade markers and entry→exit lines on the price series for a backtest result. */
@@ -1891,6 +2310,7 @@ export class ChartView {
   /** Scrolls the chart to show bars a..b (e.g. one backtest trade). */
   focusBars(a, b) {
     const pad = Math.max(10, Math.round((b - a) * 0.6));
+    this.viewResetPending = null; // this view replaces the latest-bars one
     this.chart.timeScale().setVisibleLogicalRange({ from: a - pad, to: b + pad });
   }
 
@@ -1929,11 +2349,13 @@ export class ChartView {
     this.hoveredAlertId = null;
     this.priceAxisActions?.close();
     this.shiftMeasure?.cancel();
+    this.barInspector?.cancel();
     this.rebuilding = true;
     try {
       for (const entry of [...this.live.values()]) this.removeIndicatorSeries(entry);
       if (this.watermark) { try { this.watermark.detach(); } catch {} this.watermark = null; }
       if (this.main) {
+        this.clearFuture(); // set again by renderAll, after the new main series has the bars
         this.main.detachPrimitive(this.drawings);
         this.main.detachPrimitive(this.countdown);
         this.alertLines = []; this.extLine = null;
@@ -2054,7 +2476,7 @@ export class ChartView {
     this.hooks.onChange?.(this);
   }
 
-  setTool(tool) { this.priceAxisActions?.close(); this.shiftMeasure?.cancel(); this.drawings.setTool(tool); }
+  setTool(tool) { this.priceAxisActions?.close(); this.shiftMeasure?.cancel(); this.barInspector?.cancel(); this.drawings.setTool(tool); }
   cancelDrawing() { return this.drawings.cancel(); }
   deleteSelectedDrawing() { return this.drawings.deleteSelected(); }
   duplicateSelectedDrawing() { return this.drawings.duplicateSelected(); }
@@ -2072,6 +2494,10 @@ export class ChartView {
       return;
     }
     const i = this.indexAtOrBefore(utc + (this.meta.tzOffset || 0));
+    // Another chart's crosshair in its empty future (issue #31): past this chart's last candle too.
+    if (i === this.bars.length - 1 && utc + (this.meta.tzOffset || 0) >= this.bars[i].time + this.tf.sec) {
+      this.chart.clearCrosshairPosition(); this.updateLegend(null); return;
+    }
     const range = this.chart.timeScale().getVisibleLogicalRange();
     const offScreen = range && (i < Math.floor(range.from) || i > Math.ceil(range.to));
     if (i < 0 || offScreen) { this.chart.clearCrosshairPosition(); this.updateLegend(null); return; }
@@ -2198,9 +2624,13 @@ export class ChartView {
   }
 
   destroy() {
+    this.closeDbPop();
     this.priceAxisActions?.destroy();
+    this.eventsOverlay?.destroy();
     this.shiftMeasure?.destroy();
     if (this.watermark) { try { this.watermark.detach(); } catch {} this.watermark = null; }
+    this.barInspector?.destroy();
+    closeDrawingSettingsModal();
     this.destroyed = true;
     clearInterval(this.replay?.timer);
     VIEWS.delete(this);
@@ -2331,6 +2761,7 @@ export class ChartView {
     this.hoveredAlertId = null;
     this.priceAxisActions?.close();
     this.shiftMeasure?.cancel();
+    this.barInspector?.cancel();
     const gen = ++this.loadGen;
     this.loading = true;
     this.pauseReplay();
@@ -2487,11 +2918,17 @@ export class ChartView {
       if (this.feed === f) this.feed = null;
       if (this.replay) this.meta = previousMeta;
       this.bars = [];
+      this.clearFuture();
       this.main.setData([]);
-      for (const entry of this.live.values()) for (const { api } of entry.series) api.setData([]);
+      this.dataGen = (this.dataGen || 0) + 1; // a script run still pending is for the bars just dropped
+      for (const entry of this.live.values()) {
+        for (const { api } of entry.series) api.setData([]);
+        this.clearScriptDrawings(entry);
+        entry.noticeState = null;
+      }
       this.seriesLen = 0;
       this.drawings.setContext(this.state.symbol, tf.sec);
-      this.drawings.setBars(this.bars);
+      this.drawings.setBars(this.bars, 10 ** -(this.meta?.precision ?? 2));
       this.setStatus('error');
       this.showError(e.message || String(e), e.code);
       this.updateTitle();
@@ -2542,6 +2979,7 @@ export class ChartView {
       }
       this._suppressRangeUntil = Date.now() + 150;
       this.renderAll(false); // the chart keeps its scroll position when data is prepended
+      if (from == null && this.viewResetPending) this.resetView(); // the latest bars, not yet drawn
       added = older.length;
       return added;
     } catch (e) {
@@ -2617,9 +3055,10 @@ export class ChartView {
    */
   askHistory(ask, { resume = null, noThanks = null } = {}) {
     const box = this.q('.hist-ask');
-    box.querySelector('.ha-text').textContent = t('hist.ask', { size: formatBytes(ask.bytes, locale), symbol: this.ticker, tf: this.tf.id });
+    // ask.symbol: one symbol of a formula chart, whose history is what downloads.
+    box.querySelector('.ha-text').textContent = t('hist.ask', { size: formatBytes(ask.bytes, locale), symbol: ask.symbol ? displayTicker(ask.symbol) : this.ticker, tf: this.tf.id });
     box.hidden = false;
-    this.histAsk = { ask, resume, noThanks, symbol: this.state.symbol, tf: this.tf.id };
+    this.histAsk = { ask, resume, noThanks, symbol: ask.symbol || this.state.symbol, chart: this.state.symbol, tf: this.tf.id };
   }
 
   async answerHistory(yes) {
@@ -2631,7 +3070,7 @@ export class ChartView {
     try {
       const { id } = await startDownload(a.symbol, a.tf, a.ask.from, a.ask.to ?? null);
       const state = await whenDownloaded(id);
-      if (state === 'done' && this.state.symbol === a.symbol && this.tf.id === a.tf) a.resume?.();
+      if (state === 'done' && this.state.symbol === a.chart && this.tf.id === a.tf) a.resume?.();
     } catch (e) {
       this.hooks.onReplay?.(this, 'notice', e.message);
     }
@@ -2670,16 +3109,22 @@ export class ChartView {
     this.dirtyFrom = Infinity;
     if (this.state.chartType === 'heikin') this.ha = heikinAshi(this.bars);
     if (resetView || newBars) this.dataGen = (this.dataGen || 0) + 1; // other bars altogether (symbol, timeframe, a replay's window)
+    if (resetView || newBars) this.clearFuture(); // the old bars' future must not sit among the new bars
     this.main.setData(this.bars.map((_, i) => this.mainPoint(i)));
     for (const entry of this.live.values()) {
       // A script's lines hold the old bars until its worker answers. Cleared now, or their times stay on
       // the time scale next to the new ones, and the view jumps when they're replaced.
-      if ((resetView || newBars) && entry.script) for (const { api } of entry.series) api.setData([]);
+      if ((resetView || newBars) && entry.script) {
+        for (const { api } of entry.series) api.setData([]);
+        this.clearScriptDrawings(entry);
+        entry.noticeState = null;
+      }
       this.computeAndSet(entry);
     }
     for (const e of this.compareEntries.values()) this.renderCompare(e);
     this.seriesLen = this.bars.length;
-    this.drawings.setBars(this.bars);
+    this.drawings.setBars(this.bars, 10 ** -(this.meta?.precision ?? 2));
+    this.syncFuture();
     this.sessionBreaks?.requestUpdate();
     this.chart.barInterval = this.tf.sec;
     this.chart.applyOptions({ timeScale: { timeVisible: !this.tf.daily } });
@@ -2691,6 +3136,7 @@ export class ChartView {
     this.applyPaperMarkers();
     this.positionPaperHud();
     this.updateToLatest();
+    this.eventsOverlay?.schedule();
   }
 
   restoreTimeframeRange() {
@@ -2735,7 +3181,47 @@ export class ChartView {
     for (const s of series) {
       try { s.priceScale().applyOptions({ autoScale: true }); } catch { /* series without a scale */ }
     }
-    this.chart.timeScale().setVisibleLogicalRange({ from: Math.max(-5, n - 150), to: n + 10 });
+    this.chart.timeScale().setVisibleLogicalRange({ from: Math.max(-5, n - 150), to: n + (this.futureBars || 10) });
+    // The chart applies this range on its next frame, by bar number. Older bars prepended before that
+    // frame would leave the view 1,000 bars back, so loadOlderNow sets it again while this is pending.
+    const mark = this.viewResetPending = {};
+    requestAnimationFrame(() => { if (this.viewResetPending === mark) this.viewResetPending = null; });
+  }
+
+  /**
+   * Keeps `futureBars` empty time points after the last bar (issue #31), none while replaying (the
+   * replay must not show what comes next). Only a new last bar changes them: when it lands on the
+   * first empty point, one point is appended; otherwise the few points are set again.
+   */
+  syncFuture() {
+    if (!this.futureSeries) return;
+    const count = this.replay ? 0 : this.futureBars;
+    const last = this.bars[this.bars.length - 1];
+    const key = count && last ? `${this.tf.id}|${count}|${last.time}` : '';
+    if (key === this.futureKey) return;
+    const prev = this.future;
+    const next = key ? futureTimes(this.bars, this.tf, count, { crypto: this.isCrypto }) : [];
+    this.futureKey = key;
+    this.future = next;
+    const shifted = next.length > 0 && next.length === prev.length && last.time === prev[0]
+      && next.every((t, i) => i === next.length - 1 || t === prev[i + 1]);
+    try {
+      if (shifted) this.futureSeries.update({ time: next[next.length - 1] });
+      else this.futureSeries.setData(next.map((time) => ({ time })));
+    } catch (e) {
+      console.warn('Future time points:', e);
+      this.future = [];
+    }
+    this.drawings.setFuture(this.future);
+  }
+
+  /** Drops the empty future points (new bars on the way, or the main series rebuilt). */
+  clearFuture() {
+    if (!this.futureSeries || (!this.futureKey && !this.future.length)) return;
+    this.futureKey = '';
+    this.future = [];
+    this.futureSeries.setData([]);
+    this.drawings.setFuture([]);
   }
 
   /** The "go to the latest candle" button: shown while the newest candle is off the right edge (issue #7). */
@@ -2809,10 +3295,14 @@ export class ChartView {
     }
     const lastNew = newBars[newBars.length - 1].time;
     const times = new Set(newBars.map((b) => b.time));
+    // 24/5: the overnight history comes 15 minutes late, after candles built from live trades, so official
+    // bars can be missing among them (the feed says when: lateBars). Then take the official tail too.
+    const end = this.bars[this.bars.length - 1].time;
+    const late = !!this.feed?.lateBars && newBars.some((b) => b.time < end && this.indexOfTime(b.time) < 0);
 
     for (let i = this.bars.length - 1; i >= 0 && this.bars[i].time >= first; i--) {
       const t = this.bars[i].time;
-      if (t <= lastNew && !times.has(t)) {
+      if (late || (t <= lastNew && !times.has(t))) {
         // Bars built from ticks don't line up with the official ones: take the official tail.
         const ahead = this.bars.filter((b) => b.time > lastNew);
         this.bars = this.bars.filter((b) => b.time < first).concat(newBars.map((b) => ({ ...b })), ahead);
@@ -2862,7 +3352,8 @@ export class ChartView {
       console.warn('Live update fell back to a full redraw:', e);
       this.renderAll(false);
     }
-    this.drawings.setBars(this.bars);
+    this.syncFuture(); // a new bar moves the empty future along; a tick inside the last bar does nothing
+    this.drawings.setBars(this.bars, 10 ** -(this.meta?.precision ?? 2));
     this.applyAuxLines();
     this.updateLegend(this.lastCrosshair);
     this.positionPaperHud();
@@ -2932,6 +3423,7 @@ export class ChartView {
   startReplayPick() {
     this.priceAxisActions?.close();
     this.shiftMeasure?.cancel();
+    this.barInspector?.cancel();
     if (!this.bars.length || !this.feed) return false;
     if (this.replay) { this.toggleReplayPlay(); return true; }
     if (this.session) { this.startSessionReplay(this.session); return true; }
@@ -3120,6 +3612,7 @@ export class ChartView {
     const range = this.chart.timeScale().getVisibleLogicalRange();
     const width = range ? Math.max(30, range.to - range.from) : 150;
     this.renderAll(false, true);
+    this.viewResetPending = null; // this view replaces the latest-bars one
     this.chart.timeScale().setVisibleLogicalRange({ from: i - width * 0.8, to: i + width * 0.2 });
     this.replay.clock = opts.clock ?? this.replayClock();
     this.setStatus('replay');
@@ -4169,6 +4662,7 @@ export class ChartView {
   }
 
   entryLabel(entry) {
+    if (entry.def?.inputsInLegend === false) return entry.def.short || entry.def.name;
     const showInputs = getChartSettings().statusLine.indInputs;
     if (entry.def) return showInputs ? indicatorLabel(entry.def, entry.inst) : entry.def.name;
     return entry.name || scriptStore.get(entry.inst.scriptId)?.name || t('chart.script');
@@ -4358,42 +4852,45 @@ export class ChartView {
   }
 
   // --- indicator settings ----------------------------------------------------------
-  openSettings(id, anchor) {
-    const entry = this.live.get(id);
-    if (!entry?.def) return;
+  /** The settings panel's body (title, fields, actions); re-rendered when conditional fields flip. */
+  settingsBody(entry) {
     const { inst, def } = entry;
-    const el = settings.el;
-    const colorPlots = def.plots.filter((p) => !p.colorFn && !p.colorsArr);
-    // Every value is escaped: settings come from saved state and from scripts (see coerceParams).
-    const field = (p) => {
-      const v = inst.params[p.key] ?? p.def;
-      const key = esc(p.key);
-      if (p.type === 'select') {
-        return `<select data-param="${key}">${(p.options || []).map((o) => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${esc(optionLabel(p, o))}</option>`).join('')}</select>`;
-      }
-      if (p.type === 'bool') return `<input type="checkbox" data-param="${key}"${v ? ' checked' : ''}>`;
-      if (p.type === 'color') return `<input type="color" data-param="${key}" value="${esc(coerceParam(v, p))}">`;
-      if (p.type === 'text') return `<input type="text" data-param="${key}" value="${esc(v)}">`;
-      return `<input type="number" data-param="${key}" value="${esc(v)}" min="${esc(p.min)}" max="${esc(p.max)}" step="${esc(p.step)}">`;
-    };
-    el.innerHTML = `
-      <div class="pop-title">${esc(def.name)}</div>
-      ${def.params.map((p) => `<label class="pop-field"><span>${esc(p.label)}</span>${field(p)}</label>`).join('')}
+    const colorPlots = def.plots.filter((p) => p.editable !== false && !p.colorFn && !p.colorsArr);
+    return `
+      <div class="pop-title" id="study-settings-title">${esc(def.name)}</div>
+      ${renderSettingsInputs(def.params, inst.params, { optionLabel, normalizeColorInput })}
       ${colorPlots.map((p) => `
         <label class="pop-field"><span>${t('chart.plotColor', { title: esc(p.title) })}</span>
-          <input type="color" data-color="${esc(p.key)}" value="${/^#[0-9a-f]{6}$/i.test(plotColor(inst, p)) ? plotColor(inst, p) : '#4FA3F7'}">
+          <input type="color" data-color="${esc(p.key)}" aria-label="${esc(t('chart.plotColor', { title: p.title }))}" title="${esc(t('chart.plotColor', { title: p.title }))}" value="${normalizeColorInput(plotColor(inst, p)) || '#4FA3F7'}">
         </label>`).join('')}
       ${!def.params.length && !colorPlots.length ? `<p class="pop-note">${t('chart.noSettings')}</p>` : ''}
       <div class="pop-actions">
         <button class="btn-ghost" data-act="defaults">${t('chart.defaults')}</button>
         <button class="btn-primary" data-act="close">${t('common.done')}</button>
       </div>`;
+  }
+
+  openSettings(id, anchor) {
+    initSettings();
+    const entry = this.live.get(id);
+    if (!entry?.def) return;
+    const { inst, def } = entry;
+    const el = settings.el;
+    el.classList.toggle('script-settings-grouped', settingsLayout(def.params).grouped);
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-labelledby', 'study-settings-title');
+    // The reusable renderer escapes script metadata and keeps the existing data-param edit path.
+    closeSettingsSelects();
+    el.innerHTML = this.settingsBody(entry);
+    bindSettingsSelects(); // custom dropdowns (delegated; idempotent)
     el.hidden = false;
     settings.view = this;
     settings.id = id;
-    const r = anchor.getBoundingClientRect();
-    el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 12))}px`;
-    el.style.top = `${Math.max(8, Math.min(r.bottom + 6, window.innerHeight - el.offsetHeight - 12))}px`;
+    settings.anchor = anchor;
+    settings.pos = null;
+    settings.drag = null;
+    positionSettingsPanel(el, anchor, { width: window.innerWidth, height: window.innerHeight });
+    el.querySelector('input:not([type="hidden"]), select, textarea, button')?.focus({ preventScroll: true });
   }
 
   onSettingsInput(id, t) {
@@ -4402,23 +4899,47 @@ export class ChartView {
     if (t.dataset.param) {
       const spec = entry.def.params.find((p) => p.key === t.dataset.param);
       if (!spec) return;
-      let v;
-      if (spec.type === 'bool') v = t.checked;
-      else if (spec.type === 'color') v = coerceParam(t.value, spec);
-      else if (spec.type === 'select' || spec.type === 'text') v = t.value.slice(0, LIMITS.text);
-      else {
-        v = Number(t.value);
-        if (t.value === '' || !Number.isFinite(v) || v < spec.min || v > spec.max) return;
-        if (spec.step >= 1) v = Math.round(v);
-      }
+      const v = readSettingsInput(spec, t, { normalizeColorInput, textLimit: LIMITS.text });
+      t.setAttribute('aria-invalid', String(v === undefined));
+      const current = Object.hasOwn(entry.inst.params, spec.key) ? entry.inst.params[spec.key] : undefined;
+      if (v === undefined || v === (current ?? spec.def)) return;
+      // Conditional fields (`when`): note what is shown now, so an edit that flips visibility
+      // (e.g. Session → Custom) re-renders the panel, while typing in a shown field does not
+      // (the caret would be lost).
+      const shownBefore = entry.def.params.some((p) => p.when) ? visibleParams(entry.def.params, entry.inst.params).map((p) => p.key).join(',') : null;
       entry.inst.params[spec.key] = v;
       if (this.bars.length) this.computeAndSet(entry);
       const name = entry.row?.querySelector('.lg-name');
       if (name) name.textContent = this.entryLabel(entry);
+      if (shownBefore !== null && visibleParams(entry.def.params, entry.inst.params).map((p) => p.key).join(',') !== shownBefore) {
+        const el = settings.el, scrollTop = el.scrollTop;
+        closeSettingsSelects();
+        el.innerHTML = this.settingsBody(entry);
+        el.scrollTop = scrollTop;
+        if (settings.pos) { // a dragged panel stays where the user put it, clamped to the window
+          const x = Math.max(8, Math.min(settings.pos.left, window.innerWidth - el.offsetWidth - 12));
+          const y = Math.max(8, Math.min(settings.pos.top, window.innerHeight - el.offsetHeight - 12));
+          el.style.left = `${x}px`;
+          el.style.top = `${y}px`;
+        } else if (settings.anchor) positionSettingsPanel(el, settings.anchor, { width: window.innerWidth, height: window.innerHeight });
+        // Refocus the edited control (the swapped DOM dropped it): the dropdown button for
+        // selects, else the control carrying this data-param, restoring the caret for text.
+        const wrap = [...el.querySelectorAll('.ss-dropdown')].find((w) => w.dataset.select === spec.key);
+        const ctl = wrap?.querySelector('.ss-select-btn') ?? [...el.querySelectorAll('[data-param]')].find((n) => n.dataset.param === spec.key);
+        if (ctl) {
+          ctl.focus({ preventScroll: true });
+          if ((spec.type === 'text' || spec.type === 'textarea') && typeof ctl.value === 'string') {
+            try { ctl.setSelectionRange(ctl.value.length, ctl.value.length); } catch { /* no caret API */ }
+          }
+        }
+      }
     } else if (t.dataset.color) {
-      entry.inst.colors = { ...entry.inst.colors, [t.dataset.color]: t.value };
-      entry.series.find((x) => x.plot.key === t.dataset.color)?.api.applyOptions({ color: t.value });
-    }
+      const plot = entry.def.plots.find((p) => p.key === t.dataset.color && p.editable !== false && !p.colorFn && !p.colorsArr);
+      const color = normalizeColorInput(t.value);
+      if (!plot || !color || color === entry.inst.colors?.[plot.key]) return;
+      entry.inst.colors = { ...entry.inst.colors, [plot.key]: color };
+      entry.series.find((x) => x.plot.key === plot.key)?.api.applyOptions({ color });
+    } else return;
     this.updateLegend(this.lastCrosshair);
     this.hooks.onChange?.(this);
   }

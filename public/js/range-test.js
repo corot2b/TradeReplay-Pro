@@ -5,6 +5,7 @@
 // other exchanges), from the exchange's API a page at a time going back.
 
 import { createFeed } from './datafeed.js';
+import { isFormula } from './formula.js';
 import { historyReady, startDownload, followDownload, cancelDownload } from './history.js';
 
 /** Most API pages (about 1,000 bars each) fetched going back, where there's no downloaded history. */
@@ -45,7 +46,8 @@ export async function loadRangeBars(symbol, tf, from, to, { onStep = () => {}, r
     run.meta = { ...init?.meta };
 
     // 1. Download what's missing, with progress (it also shows in the status bar's downloads).
-    if (await d.historyReady()) {
+    // (A formula's symbols download on their own charts: its bars come from the API pages below.)
+    if (!isFormula(symbol) && await d.historyReady()) {
       // Chart time → UTC: crypto charts show local time (shift), stocks their exchange's (tzOffset).
       // A day either side covers that whatever it is.
       const off = f.shift ?? init?.meta?.tzOffset ?? 0;

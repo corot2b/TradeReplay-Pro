@@ -3,8 +3,11 @@
 
 import { TA } from './indicators.js';
 import { runBacktest } from './backtest.js';
-import { LIMITS, normalizeColorInput, markerSize } from './script-sanitize.js';
+import { LIMITS, normalizeColorInput, normalizeTimeInput, validInputKey, markerSize, safeColor } from './script-sanitize.js';
 import { usesUtcTime } from './script-time.js';
+import { createDrawingApi } from './script-drawings-data.js';
+import { NOTICE_LIMITS } from './script-notices.js';
+import { cleanVersion, tooOld } from './script-version.js';
 
 // Scripts can be shared publicly, so take away everything that reaches the network, the app's
 // storage or the page before any script runs. (`(() => {}).constructor('return this')()` gets around
@@ -88,7 +91,7 @@ function run({ code, data, inputs = {}, ctx = {} }) {
 
   const out = {
     meta: { name: 'Untitled script', short: '', overlay: false, precision: null },
-    inputs: [], plots: [], hlines: [], fills: [], markers: [], consts: {},
+    inputs: [], plots: [], hlines: [], fills: [], markers: [], consts: {}, drawings: [], notices: [],
   };
 
   const toSeries = (v, what) => {
@@ -113,6 +116,18 @@ function run({ code, data, inputs = {}, ctx = {} }) {
   for (const [k, fn] of Object.entries(TA.bars)) ta[k] = (...args) => fn(bars, ...args);
   Object.freeze(ta);
 
+  // A script can name the Wickline version it needs; an older app says so instead of failing on
+  // an API it doesn't have. An unknown app version (the community check, a static copy) never blocks.
+  const versionError = (version) => Object.assign(
+    new Error(`This script needs Backframe ${version} or newer (this is ${ctx.appVersion}). Update Backframe to run it.`), { requires: version });
+  const requires = (opts) => {
+    if (opts.requires === undefined) return;
+    const version = cleanVersion(opts.requires);
+    if (!version) throw new Error(`requires: use an app version such as '0.1.24', got ${JSON.stringify(opts.requires)}`);
+    out.meta.requires = version;
+    if (tooOld(ctx.appVersion, version)) throw versionError(version);
+  };
+
   // --- strategy (backtesting) ------------------------------------------------
   const strat = { declared: false, props: {}, entries: [], closes: [], exits: [], onBar: null };
   const toWhen = (when, what) => {
@@ -126,6 +141,7 @@ function run({ code, data, inputs = {}, ctx = {} }) {
   };
   const DIRS = { long: 'long', short: 'short', buy: 'long', sell: 'short' };
   const strategy = (name, opts = {}) => {
+    requires(opts);
     strat.declared = true;
     out.meta.name = String(name || 'Untitled strategy').slice(0, 60);
     out.meta.short = String(opts.shortName || '').slice(0, 30);
@@ -171,6 +187,14 @@ function run({ code, data, inputs = {}, ctx = {} }) {
 
   const api = {
     strategy,
+    draw: createDrawingApi(n, out.drawings, safeColor, !!ctx.noPlots),
+    notify(key, text) {
+      if (ctx.noPlots) return;
+      if (out.notices.length >= NOTICE_LIMITS.perRun) return; // extra notices are dropped; the script keeps running
+      if (typeof key === 'string' && key.length && typeof text === 'string') {
+        out.notices.push({ key: key.slice(0, NOTICE_LIMITS.key), text: text.slice(0, NOTICE_LIMITS.text) });
+      }
+    },
     // data
     open, high, low, close, volume, time, time_utc, hl2, hlc3, ohlc4, n,
     bar_index: Array.from({ length: n }, (_, i) => i),
@@ -178,35 +202,46 @@ function run({ code, data, inputs = {}, ctx = {} }) {
     symbol: ctx.symbol || '',
     // declarations
     indicator(name, opts = {}) {
+      requires(opts);
       out.meta.name = String(name || 'Untitled script').slice(0, 60);
       out.meta.short = String(opts.shortName || '').slice(0, 30);
       out.meta.overlay = !!opts.overlay;
+      if (opts.inputsInLegend === false) out.meta.inputsInLegend = false;
       if (opts.precision != null) out.meta.precision = Math.max(0, Math.min(10, Math.round(opts.precision)));
     },
     input(title, def, opts = {}) {
       if (out.inputs.length >= LIMITS.inputs) throw new Error(`input(): a script can have at most ${LIMITS.inputs} inputs`);
-      const key = `in${out.inputs.length}`;
-      // Only an explicit declaration enables the picker; hex-looking text and normal selects stay as-is.
+      if (opts.key !== undefined && !validInputKey(opts.key)) throw new Error(`input("${title}"): key must be an ASCII identifier of at most 48 characters`);
+      const key = opts.key ?? `in${out.inputs.length}`;
+      if (out.inputs.some((p) => p.key === key)) throw new Error(`input("${title}"): duplicate key "${key}"`);
+      // Native controls are opt-in; ordinary strings and selects keep their existing inference.
       // Explicit color wins over options, and never copies option lists or numeric constraints.
-      const type = opts.type === 'color' ? 'color' : typeof def === 'boolean' ? 'bool' : typeof def === 'string' ? (opts.options ? 'select' : 'text') : 'number';
+      const explicit = ['color', 'time', 'textarea'].includes(opts.type) ? opts.type : null;
+      const type = explicit || (typeof def === 'boolean' ? 'bool' : typeof def === 'string' ? (opts.options ? 'select' : 'text') : 'number');
       if (type === 'color') {
         def = normalizeColorInput(def);
         if (def === null) throw new Error(`input("${title}"): color default must be a #RRGGBB string (six hex digits)`);
       }
+      if (type === 'time' && !normalizeTimeInput(def)) throw new Error(`input("${title}"): a time default must be HH:MM (00:00–23:59)`);
+      if (type === 'textarea' && typeof def !== 'string') throw new Error(`input("${title}"): default must be text`);
       if (type === 'number' && !Number.isFinite(def)) throw new Error(`input("${title}"): default must be a number, true/false or text`);
       if (typeof def === 'string' && def.length > LIMITS.text) throw new Error(`input("${title}"): text can be at most ${LIMITS.text} characters`);
       const options = type === 'select' ? Array.from(opts.options, String) : undefined;
       if (options && (options.length > LIMITS.options || options.some((o) => o.length > LIMITS.optionText))) {
         throw new Error(`input("${title}"): at most ${LIMITS.options} options of up to ${LIMITS.optionText} characters`);
       }
+      const metadataText = (v, max) => typeof v === 'string' ? v.slice(0, max) : undefined;
       out.inputs.push({ key, title: String(title), def, type, options,
-        min: type === 'color' ? undefined : opts.min, max: type === 'color' ? undefined : opts.max, step: type === 'color' ? undefined : opts.step });
-      const v = inputs[key];
+        min: type === 'color' ? undefined : opts.min, max: type === 'color' ? undefined : opts.max, step: type === 'color' ? undefined : opts.step,
+        group: metadataText(opts.group, 60), inline: metadataText(opts.inline, 40), hideLabel: opts.hideLabel === true,
+        tooltip: metadataText(opts.tooltip, 240) });
+      const v = Object.hasOwn(inputs, key) ? inputs[key] : undefined;
       if (type === 'color') return normalizeColorInput(v) || def;
       if (v === undefined) return def;
+      if (type === 'time') return normalizeTimeInput(v) || def;
       if (type === 'number') return Number.isFinite(Number(v)) ? Number(v) : def;
       if (type === 'bool') return !!v;
-      return String(v);
+      return String(v).slice(0, LIMITS.text);
     },
     plot(series, opts = {}) {
       if (out.plots.length >= LIMITS.plots) throw new Error(`plot(): a script can draw at most ${LIMITS.plots} plots`);
@@ -224,6 +259,7 @@ function run({ code, data, inputs = {}, ctx = {} }) {
         type: STYLES.includes(opts.style) ? opts.style : 'line',
         width: opts.width ? Math.max(1, Math.min(4, Number(opts.width))) : undefined,
         values: Float64Array.from(values),
+        ...(opts.editable === false ? { editable: false } : {}),
       });
       return key;
     },
@@ -287,11 +323,15 @@ function run({ code, data, inputs = {}, ctx = {} }) {
       out.strategy = report;
     }
   } catch (e) {
+    // A script that declared a newer version can still reach a name this build lacks (say it caught
+    // the version error itself). Name the version it needs, not just the undefined name.
+    const needed = e?.requires || (e instanceof ReferenceError && tooOld(ctx.appVersion, out.meta.requires) ? out.meta.requires : null);
+    if (needed) return { ok: false, error: versionError(needed).message, requires: needed, current: ctx.appVersion, line: null, logs };
     return { ok: false, error: `${e.name || 'Error'}: ${e.message}`, line: errorLine(e, names), logs };
   }
   // A backtest over a date range shows only its report: a value per bar for each plot would be a lot
   // of memory over a million bars, for lines nobody sees.
-  if (ctx.noPlots) { out.plots = []; out.fills = []; }
+  if (ctx.noPlots) { out.plots = []; out.fills = []; out.drawings = []; out.notices = []; }
   return { ok: true, result: { ...out, logs } };
 }
 

@@ -9,6 +9,9 @@ import { tradesCsv } from './csv.js';
 import { t, lang, locale } from './i18n.js';
 import { loadRangeBars, RangeCancelled, rangeTimeout } from './range-test.js';
 import { formatBytes } from './history.js';
+import { chosenZone, clockSeconds, crosshairText, tickText } from './time-display.js';
+
+const TZ = chosenZone();
 
 /** Most points drawn per line on the Overview chart (a range test can have a million bars): enough
  *  for any screen's width, and few enough to all fit in the chart. */
@@ -33,9 +36,9 @@ const pct = (v, sign = true) => (v == null || !Number.isFinite(v) ? '—' : `${v
 const num = (v, d = 2) => (v == null || !Number.isFinite(v) ? (v === Infinity ? '∞' : '—') : fixed(v, d));
 const cls = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
 
-function fmtTime(ts, daily) {
+function fmtTime(ts, daily, meta) {
   if (!Number.isFinite(ts)) return '—';
-  const d = new Date(ts * 1000);
+  const d = new Date(clockSeconds(meta, ts, TZ, daily) * 1000);
   const p = (x) => String(x).padStart(2, '0');
   const date = `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`;
   return daily ? date : `${date} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
@@ -376,7 +379,7 @@ export class StrategyTester {
       const daily = this.view?.tf.daily;
       const late = rg && rg.start > rg.from + 5 * 86400; // the data starts later than asked
       const alpaca = late && rg.alpacaHint ? ` <button type="button" class="st-link" data-st="alpaca" title="${esc(t('st.range.alpacaHint'))}">${esc(t('hist.alpacaAdd'))}</button>` : '';
-      const span = rg ? `${esc(t('st.range.span', { from: fmtTime(rg.start, true), to: fmtTime(rg.end, true) }))}${late ? ` (${esc(t('st.range.dataFrom', { date: fmtTime(rg.start, daily) }))})${alpaca}` : ''} · ` : '';
+      const span = rg ? `${esc(t('st.range.span', { from: fmtTime(rg.start, true, this.view?.meta), to: fmtTime(rg.end, true, this.view?.meta) }))}${late ? ` (${esc(t('st.range.dataFrom', { date: fmtTime(rg.start, daily, this.view?.meta) }))})${alpaca}` : ''} · ` : '';
       this.content.innerHTML = `${kpis}<div class="st-chart-wrap"><div class="st-legend">
         <span><i style="background:#4FA3F7"></i>${esc(t('st.equity'))}</span><span><i style="background:#8E8A82"></i>${esc(t('st.buyHold'))}</span><span><i style="background:#EC5246"></i>${esc(t('st.drawdown'))}</span>
         <span class="muted">${span}${esc(t('st.bars', { n: r.equity.length.toLocaleString(locale) }))} · ${esc(this.describeProps(r.props))}</span></div><div class="st-chart"></div></div>`;
@@ -406,11 +409,18 @@ export class StrategyTester {
     this.chart = LWC.createChart(host, {
       autoSize: true,
       layout: { background: { type: LWC.ColorType.Solid, color: th.bg }, textColor: th.text, fontSize: 11, panes: { separatorColor: th.separator } },
-      localization: { locale, ...(lang === 'en' ? {} : { dateFormat: 'yyyy-MM-dd' }) }, // as the main chart
+      localization: {
+        locale,
+        ...(lang === 'en' ? {} : { dateFormat: 'yyyy-MM-dd' }), // as the main chart
+        ...(TZ ? { timeFormatter: (t) => crosshairText(this.view?.meta, t, TZ, this.view?.tf.daily, lang) } : {}),
+      },
       grid: { vertLines: { color: th.grid }, horzLines: { color: th.grid } },
       rightPriceScale: { borderColor: th.border },
       // minBarSpacing: the whole test fits the width (the library's default, 0.5 px a point, can't show 4,000)
-      timeScale: { borderColor: th.border, timeVisible: !this.view?.tf.daily, minBarSpacing: 0.05 },
+      timeScale: {
+        borderColor: th.border, timeVisible: !this.view?.tf.daily, minBarSpacing: 0.05,
+        ...(TZ ? { tickMarkFormatter: (t, type) => tickText(this.view?.meta, t, TZ, this.view?.tf.daily, type, locale) } : {}),
+      },
       crosshair: { mode: LWC.CrosshairMode.Normal },
     });
     const fmt = { type: 'price', precision: 2, minMove: 0.01 };
@@ -493,13 +503,13 @@ export class StrategyTester {
     const MAX = 1000;
     const open = r.openTrades.map((o) => `<tr class="st-open" data-ei="${o.entryIndex}" data-xi="${times.length - 1}">
         <td>${t('st.open')}</td><td class="${o.side === 'long' ? 'up' : 'down'}">${side(o.side)}</td>
-        <td>${esc(o.id)}</td><td>${fmtTime(times[o.entryIndex], daily)}</td><td>${p(o.entryPrice)}</td>
+        <td>${esc(o.id)}</td><td>${fmtTime(times[o.entryIndex], daily, this.view?.meta)}</td><td>${p(o.entryPrice)}</td>
         <td colspan="3" class="muted">${t('st.stillOpen')}</td><td>${num(o.qty, 4)}</td>
         <td class="${cls(o.pnl)}">${money(o.pnl, true)} <small>${pct(o.pnlPct)}</small></td><td></td><td></td><td></td></tr>`).join('');
     const body = rows.slice(0, MAX).map(({ tr, k, cum: c }) => `<tr data-ei="${tr.entryIndex}" data-xi="${tr.exitIndex}">
         <td>${k}</td><td class="${tr.side === 'long' ? 'up' : 'down'}">${side(tr.side)}</td>
-        <td>${esc(tr.id)}</td><td>${fmtTime(times[tr.entryIndex], daily)}</td><td>${p(tr.entryPrice)}</td>
-        <td>${esc(reasonText(tr.reason))}</td><td>${fmtTime(times[tr.exitIndex], daily)}</td><td>${p(tr.exitPrice)}</td>
+        <td>${esc(tr.id)}</td><td>${fmtTime(times[tr.entryIndex], daily, this.view?.meta)}</td><td>${p(tr.entryPrice)}</td>
+        <td>${esc(reasonText(tr.reason))}</td><td>${fmtTime(times[tr.exitIndex], daily, this.view?.meta)}</td><td>${p(tr.exitPrice)}</td>
         <td>${num(tr.qty, 4)}</td>
         <td class="${cls(tr.pnl)}">${money(tr.pnl, true)} <small>${pct(tr.pnlPct)}</small></td>
         <td class="up">${money(tr.runup)}</td><td class="down">${money(-tr.drawdown)}</td>
@@ -518,7 +528,12 @@ export class StrategyTester {
     if (!entry?.report) return;
     // Every field quoted; script text that a spreadsheet would run as a formula is kept as text (csv.js).
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([tradesCsv(entry.report.trades, entry.times)], { type: 'text/csv' }));
+    const daily = this.view?.tf.daily;
+    // Exchange time: a feed with no exchange zone (crypto) shows intraday bars on this PC's clock, daily bars as UTC days.
+    const zone = !daily && TZ ? (TZ === 'utc' ? 'UTC' : TZ)
+      : (this.view?.meta?.exchangeTz || (daily ? 'UTC' : Intl.DateTimeFormat().resolvedOptions().timeZone || 'local'));
+    const times = TZ ? entry.times.map((t) => clockSeconds(this.view?.meta, t, TZ, daily)) : entry.times;
+    a.href = URL.createObjectURL(new Blob([tradesCsv(entry.report.trades, times, zone)], { type: 'text/csv' }));
     // An ASCII file name; a name with no Latin letters or digits (a translated one) becomes "strategy".
     const name = entry.def.name.replace(/[^\w-]+/g, '_');
     a.download = `${/[A-Za-z0-9]/.test(name) ? name : 'strategy'}_${this.view.ticker.replace(/[^\w.-]/g, '')}_${this.view.state.tf}.csv`;

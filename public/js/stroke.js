@@ -6,7 +6,7 @@ export const STROKE_WIDTH = { min: 1, max: 20, default: 2 };
 
 /** Drawings whose line or border can be styled and resized in thickness. */
 export const STROKE_TOOLS = new Set([
-  'trend', 'ray', 'extended', 'arrow', 'channel', 'hline', 'hray', 'vline', 'avwap',
+  'trend', 'ray', 'extended', 'arrow', 'channel', 'hline', 'hray', 'vline', 'avwap', 'priceNote',
   'trendAngle', 'infoLine', 'regressionTrend', 'flatChannel', 'disjointChannel',
   'pitchfork', 'schiffPitchfork', 'modSchiffPitchfork', 'insidePitchfork',
   'fibExtension', 'fibTrendExt', 'fibProjection', 'fibChannel', 'fibTimeZone', 'fibFan',

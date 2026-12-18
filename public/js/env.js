@@ -7,6 +7,7 @@
 //           Stocks come from Yahoo through it, no key needed.
 
 import { store } from './util.js';
+import { FUTURE_BARS_DEFAULT, futureBarsSetting } from './future-times.js';
 
 const listeners = new Set();
 
@@ -21,6 +22,10 @@ export const settings = {
   get oandaToken() { return store.get('oandaToken', ''); },
   get oandaEnv() { return store.get('oandaEnv', 'auto'); },
   get oandaAccountId() { return store.get('oandaAccountId', ''); },
+  /** The clock chart labels use: 'exchange' (the default), 'local', 'utc' or an IANA zone name. */
+  get chartTimeZone() { return store.get('chartTimeZone', 'exchange'); },
+  /** Empty bars right of the last candle, with dates on the time axis (issue #31); 0: none. */
+  get futureBars() { return futureBarsSetting(store.get('futureBars', FUTURE_BARS_DEFAULT)); },
   set(key, value) {
     store.set(key, value);
     listeners.forEach((fn) => fn(key));
@@ -32,6 +37,7 @@ export const onSettingsChange = (fn) => listeners.add(fn);
 let mode = null;
 let detecting = null;
 let features = [];
+let version = null;
 let detectedBase = '';
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
@@ -85,6 +91,7 @@ export function dataMode() {
         const j = await probeHealth(apiUrl('api/health'), 2200);
         mode = 'server';
         features = Array.isArray(j?.features) ? j.features : [];
+        version = mode === 'server' && typeof j.version === 'string' ? j.version.slice(0, 20) : null;
         return mode;
       } catch {
         // Fall through to local server discovery on remote static hosts (e.g. GitHub Pages)
@@ -100,6 +107,7 @@ export function dataMode() {
           detectedBase = hit.base;
           mode = 'server';
           features = Array.isArray(hit.j?.features) ? hit.j.features : [];
+          version = typeof hit.j?.version === 'string' ? hit.j.version.slice(0, 20) : null;
           return mode;
         } catch {
           detectedBase = '';
@@ -107,6 +115,7 @@ export function dataMode() {
       }
       mode = 'static';
       features = [];
+      version = null;
       return mode;
     })();
   }
@@ -122,7 +131,14 @@ export async function reprobeDataMode() {
   detectedBase = '';
   return dataMode();
 }
+/** Whether the server (once dataMode() has answered) offers a feature, e.g. 'bitstamp'. */
+export const serverHas = (feature) => mode === 'server' && features.includes(feature);
 
+/**
+ * This page's version, as its own server reports it (the desktop app, `npm start`), or null when
+ * unknown. A server elsewhere (apiBase) may run a different version than this page.
+ */
+export const appVersion = () => (settings.apiBase.trim() ? null : version);
 /**
  * Whether this page's own server keeps downloaded history (js/history.js). Only for the server the
  * page came from: its history endpoints answer nothing else.

@@ -2,7 +2,7 @@
 // (watchlist, markets, alerts), search, indicators dialog, script editor, pop-out windows
 // and keyboard shortcuts. Each chart is a ChartView.
 
-import { parseSymbol, displayTicker, SOURCES, loadUniverse, extendedHours } from './datafeed.js';
+import { parseSymbol, displayTicker, SOURCES, loadUniverse, extendedHours, overnightHours } from './datafeed.js';
 import { tfById, tfIdOf } from './timeframes.js';
 import { TimeframeBar, IntervalBox } from './timeframe-ui.js';
 import { INDICATORS, CATEGORIES, categoryLabel } from './indicators.js';
@@ -18,9 +18,14 @@ import { FavoriteToolsState, FavoriteToolsBar } from './favorite-tools.js';
 import { MiddleMouseEraser } from './middle-mouse-eraser.js';
 import { ReplayDock } from './replay-dock.js';
 import { chartModeNow, setChartMode, hasChartFeature } from './chart-mode.js';
-import { SymbolSearch } from './search.js';
+import { SymbolSearch, searchAll } from './search.js';
 import { QuoteList } from './quote-list.js';
-import { cleanList, isSection, sectionName, symbolsOf, addSection, renameSection, removeSection, moveEntry } from './watchlist.js';
+import {
+  cleanList, isSection, sectionName, symbolsOf, addSection, renameSection, removeSection, moveEntry,
+  loadWatchlists, addList, renameList, removeList, updateList, clickSort,
+} from './watchlist.js';
+import { resolveSymbols, addSymbols, bulkAddNotice } from './symbol-list.js';
+import { isFormula, formulaEditText } from './formula.js';
 import { MarketBrowser } from './market-browser.js';
 import { MARKET_GROUPS } from './markets.js';
 import { AlertManager, CONDITIONS, alertText, chime } from './alerts.js';
@@ -28,11 +33,17 @@ import { alertLineStyle } from './alert-line-style.js';
 import { ScriptEditor } from './script-editor.js';
 import { StrategyTester } from './strategy-tester.js';
 import { scriptStore, TEMPLATES } from './scripts.js';
+import { createNoticeLimiter, noticeMessage } from './script-notices.js';
 import {
   loadCommunity, communityHtml, communityCount, communityEntry, installedCopy, installCommunity, fetchCommunityCode,
   setCommunityView, likeUrl, isOfficial, authorLabel,
 } from './community.js';
-import { settings, apiUrl, dataMode } from './env.js';
+import { settings, apiUrl, dataMode, appVersion } from './env.js';
+import { downloadFile } from './csv.js';
+import { collectSetups, setupsFile, setupsFileName, readSetupsFile, replaceSetups, isSetupKey, SETUPS_MAX_BYTES } from './setups.js';
+import { blockWrites, writeBlocked } from './storage-lock.js';
+import { futureBarsSetting } from './future-times.js';
+import { chosenZone, utcSuffix } from './time-display.js';
 import { tdCheckKey } from './twelvedata.js';
 import { checkForUpdate } from './update.js';
 import { initHistoryUI, openHistorySettings, openOandaSettings, initOandaUI } from './history-ui.js';
@@ -46,10 +57,13 @@ import { closePointEditor, pointEditorId } from './point-editor.js';
 import { createBackNavigation } from './nav-back.js';
 import { HeatmapPanel, groupName as sectorName } from './heatmap.js';
 import { OptionsPanel } from './options.js';
+import { initVaultUI } from './vault-ui.js';
+import { openEmojiPicker, closeEmojiPicker } from './emoji-picker.js';
 import { $, esc, store, formatNumber, smartDecimals, fixed, registerFlushHook } from './util.js';
 import { workspaceStorageStatus } from './workspace-storage.js';
 import { getChartSettings, onChartSettingsChange } from './chart-settings.js';
 import { SettingsDialog } from './settings-dialog.js';
+import { initThemedSelects } from './themed-select.js';
 import { drawingKeyAction } from './key-actions.js';
 import { t, lang, locale, applyI18n, LANGUAGES, savedLang, setLang } from './i18n.js';
 import {
@@ -58,6 +72,8 @@ import {
 
 // index.html's text in the UI language, before any code below reads or rewrites it.
 applyI18n();
+// Every <select> opens the app's own list in place of the operating system's (js/themed-select.js).
+initThemedSelects();
 
 const POPOUT = new URLSearchParams(location.search).get('popout') === '1';
 if (POPOUT) document.body.classList.add('popout', 'wl-closed');
@@ -164,6 +180,10 @@ const TOOL_ICONS = {
 
   // Trading Tools
   long: svg(`<rect x="4" y="4" width="16" height="8" ${S}/><rect x="4" y="12" width="16" height="6" ${S} stroke-dasharray="2 2"/><path d="M12 9V6" ${S}/>`),
+  // Anchored VWAP: a pin at the anchor and the average curving away from it.
+  avwap: svg(`<path d="M5 17c4 0 5-7 9-7s3 3 6 3" ${S}/>${dot(5, 17)}<path d="M5 21v-4" ${S}/>`),
+  // Fixed-range volume profile: a histogram beside the selected range.
+  vprofile: svg(`<path d="M4 21h16" ${S}/><rect x="6" y="13" width="3" height="7" fill="currentColor"/><rect x="11" y="7" width="3" height="13" fill="currentColor"/><rect x="16" y="10" width="3" height="10" fill="currentColor"/>`),
   short: svg(`<rect x="4" y="6" width="16" height="6" ${S} stroke-dasharray="2 2"/><rect x="4" y="12" width="16" height="8" ${S}/><path d="M12 15v3" ${S}/>`),
   riskReward: svg(`<rect x="5" y="5" width="14" height="7" ${S}/><rect x="5" y="12" width="14" height="7" ${S}/><path d="M9 9h6M9 16h6" ${S}/>`),
   barsPattern: svg(`<path d="M6 17V9M10 15V6M14 18v-7M18 13V5" ${S}/>`),
@@ -216,9 +236,8 @@ const magnetIcon = (mode) => svg(`<path d="M7 9v2a5 5 0 0 0 10 0V9" stroke="curr
     + (mode === 'strong' ? '<circle cx="14.5" cy="20.5" r="1.4" fill="currentColor"/>' : '')));
 const MAGNET_LABEL = { off: t('app.tool.magnetOff'), weak: t('app.tool.magnetWeak'), strong: t('app.tool.magnetStrong') };
 let magnetMode = MAGNET_MODES.includes(store.get('magnet', 'off')) ? store.get('magnet', 'off') : 'off';
-const TOOL_KEYS = { trend: 'Alt+T', hline: 'Alt+H', vline: 'Alt+V', rect: 'Alt+R', fib: 'Alt+F', channel: 'Alt+C', measure: 'Alt+M', text: 'Alt+X', avwap: 'Alt+W', arrowUp: 'Alt+↑', arrowDown: 'Alt+↓' };
+const TOOL_KEYS = { trend: 'Alt+T', hline: 'Alt+H', vline: 'Alt+V', rect: 'Alt+R', fib: 'Alt+F', channel: 'Alt+C', measure: 'Alt+M', text: 'Alt+X', avwap: 'Alt+W', arrowUp: 'Alt+↑', arrowDown: 'Alt+↓', vprofile: 'Alt+P' };
 const toolIcon = (id) => TOOL_ICONS[id] || TOOL_ICONS.trend;
-
 const TOOL_GROUPS = [
   { id: 'cursor', label: 'Cursor', tools: ['cursor', 'pointer', 'dot', 'eraser'] },
   { id: 'lines', label: 'Lines', tools: ['trend', 'ray', 'extended', 'hline', 'vline', 'hray', 'trendAngle', 'infoLine', 'arrow'] },
@@ -226,10 +245,10 @@ const TOOL_GROUPS = [
   { id: 'fib', label: 'Fibonacci', tools: ['fib', 'fibExtension', 'fibTrendExt', 'fibProjection', 'fibChannel', 'fibTimeZone', 'fibFan', 'fibArc', 'fibCircle', 'fibSpiral', 'fibWedge', 'fibExpansion'] },
   { id: 'shapes', label: 'Shapes', tools: ['rect', 'rotatedRect', 'circle', 'ellipse', 'triangle', 'polyline', 'polygon', 'curve', 'arc', 'path', 'brush', 'highlighter', 'arrowMarker', 'arrowUp', 'arrowDown'] },
   { id: 'patterns', label: 'Patterns', tools: ['xabcd', 'abcd', 'headShoulders', 'cyclicLines', 'timeCycles'] },
-  { id: 'text', label: 'Text & Notes', tools: ['text', 'note', 'anchoredText', 'anchoredNote', 'label', 'priceLabel', 'callout', 'comment', 'stickyNote', 'emojiMarker'] },
+  { id: 'text', label: 'Text & Notes', tools: ['text', 'note', 'anchoredText', 'anchoredNote', 'label', 'priceLabel', 'callout', 'comment', 'stickyNote', 'emojiMarker', 'priceNote'] },
   { id: 'measure', label: 'Measurement', tools: ['measure', 'priceMeasure', 'timeMeasure', 'priceRange', 'dateRange', 'datePriceRange'] },
   { id: 'positions', label: 'Trading Tools', tools: ['long', 'short', 'riskReward', 'barsPattern', 'ghostFeed', 'forecast', 'forecastRange'] },
-  { id: 'vp', label: 'Volume Profile', tools: ['frvp', 'fvpr', 'anchoredVp', 'periodicVp', 'sessionVp', 'vrvp', 'sessionVpHd'] },
+  { id: 'vp', label: 'Volume Profile', tools: ['frvp', 'fvpr', 'anchoredVp', 'periodicVp', 'sessionVp', 'vrvp', 'sessionVpHd', 'vprofile'] },
   { id: 'gann', label: 'Gann', tools: ['gannBox', 'gannFan', 'gannSquare', 'gannSquareFixed', 'gannSquare9', 'gannWheel'] },
   { id: 'elliott', label: 'Elliott Wave', tools: ['elliottImpulse', 'elliottCorrection', 'elliottTriangle', 'elliottDouble', 'elliottTriple'] },
   { id: 'advanced', label: 'Advanced Tools', tools: ['avwap', 'vwap', 'sessionHL', 'prevDayHL', 'prevWeekHL', 'prevMonthHL', 'ohlcLevels', 'srZone', 'sdZone', 'orderBlock', 'fvgZone', 'liquidityZone'] },
@@ -297,6 +316,7 @@ function loadWorkspace(mode = chartMode, fromHash = true) {
 
 let saveTimer = null;
 function flushWorkspace() {
+  if (writeBlocked('tradereplay.workspace')) return;
   clearTimeout(saveTimer);
   saveTimer = null;
   ws.charts = ws.charts.map((s, i) => views[i]?.state || s);
@@ -325,6 +345,7 @@ function persistWorkspace(mode = chartMode) {
   clearTimeout(saveTimer);
   saveTimer = null;
   ws.charts = ws.charts.map((s, i) => views[i]?.state || s);
+  if (writeBlocked('tradereplay.workspace')) return;
   if (!POPOUT) store.set(workspaceKey(mode), ws);
 }
 
@@ -346,6 +367,7 @@ function applyMt5(state) {
     ? (lastMt5?.positions || []) : [];
   for (const v of views) v.setLivePositions(positions);
 }
+const allowNotice = createNoticeLimiter(); // notify() toasts, per script
 
 // Resolve the real element under the pointer, even while the workspace owns pointer capture.
 new MiddleMouseEraser(chartsEl, (event) => {
@@ -361,7 +383,7 @@ function createView(state) {
     onActivate: (x) => setActive(x),
     onChange: (x) => {
       saveWorkspace();
-      if (x === activeView) { syncHeader(); syncTitle(); watchlistList.setActive(x.state.symbol); tester.render(); newsPanel.syncSymbol(); optionsPanel.syncSymbol(); }
+      if (x === activeView) { syncHeader(); syncTitle(); watchlistList.setActive(x.state.symbol); marketsList.setActive(x.state.symbol); tester.render(); newsPanel.syncSymbol(); optionsPanel.syncSymbol(); }
       trading.onViewChange(x);
       if (!x.loading && x.bars.length) {
         if (x === activeView && syncSettings().time) {
@@ -392,6 +414,11 @@ function createView(state) {
       }
     },
     onStrategy: (x, entry) => tester.onResult(x, entry),
+    onScriptNotices: (x, entry, notices) => {
+      // Named, and limited per script (on every chart it runs on), so one script can't flood the screen.
+      const { show, more } = allowNotice(entry.inst.scriptId ?? entry.inst.id, notices.length);
+      if (show) toast(noticeMessage(t, { script: entry.name, ticker: displayTicker(x.state.symbol), text: notices[0].text, more }));
+    },
     onAlpacaKey: () => openAlpacaKey(),
     onStatus: (x) => { if (x === activeView) syncStatus(); },
     onUpdate: (x) => { if (x === activeView) syncTitle(); trading.onChartUpdate(x); },
@@ -424,7 +451,7 @@ function createView(state) {
     onDrawingHistory: (x) => { if (x === activeView) syncDrawingHistory(); },
     onMaximize: (x) => setMaximized(maximized === x ? null : x),
     onPopout: popout,
-    onSearch: (x) => { setActive(x); search.open('open'); },
+    onSearch: (x) => { setActive(x); openSymbolSearch(x); },
     onEditScript: (x, id) => { if (id) editor.edit(id); },
     onSettings: (x) => (x?.source === 'OANDA' ? openOandaKey() : openSettings('data')),
     onChartSettings: (x, tab) => { setActive(x); settingsDialog.open(tab || 'symbol', x); },
@@ -791,6 +818,19 @@ $('#ext-btn').addEventListener('click', () => {
   toast(extendedHours.on ? t('app.ext.on') : t('app.ext.off'));
 });
 
+// 24/5: the overnight session as candles too (US stocks, with an Alpaca key). It adds to extended
+// hours, so turning it on turns those on as well.
+$('#night-btn').addEventListener('click', () => {
+  const on = !(extendedHours.on && overnightHours.on);
+  overnightHours.on = on;
+  if (on) extendedHours.on = true;
+  for (const v of views) {
+    if (v.source === 'YAHOO' && !tfById(v.state.tf).daily) v.load();
+  }
+  syncHeader();
+  toast(on ? t('app.night.on') : t('app.night.off'));
+});
+
 /**
  * Hides header button labels, a group at a time, until every button fits (rather than fixed
  * breakpoints, which break whenever a button is added or fonts differ).
@@ -912,17 +952,23 @@ function syncHeader() {
   const intraday = !tfById(v.state.tf).daily;
   $('#ext-btn').hidden = !(v.source === 'YAHOO' && intraday);
   $('#ext-btn').classList.toggle('on', extendedHours.on);
+  // 24/5 only where the server can add the overnight session (a US stock or ETF, with an Alpaca key).
+  $('#night-btn').hidden = !(v.source === 'YAHOO' && intraday && typeof v.meta?.overnight === 'boolean');
+  $('#night-btn').classList.toggle('on', extendedHours.on && overnightHours.on);
   $('#chart-type').value = v.state.chartType;
   queueMicrotask(fitHeader);
   $('#log-btn').classList.toggle('on', v.state.logScale);
   $('#rp-btn').classList.toggle('on', !!(v.replay || v.replayPick));
   $('#rp-btn').title = v.replay || v.replayPick ? t('app.hdr.rpExit') : t('app.hdr.rpTip');
   const src = SOURCES[v.source];
-  $('#source').textContent = src?.crypto
+  $('#source').textContent = v.source === 'FORMULA' ? t('formula.sourceNote')
+    : src?.crypto
     ? t('app.src.crypto', { name: src.name })
-    : modeNow === 'static'
-      ? t('app.src.static')
-      : t('app.src.yahoo');
+    : v.source === 'VCI'
+      ? t('app.src.vci')
+      : modeNow === 'static'
+        ? t('app.src.static')
+        : t('app.src.yahoo');
 }
 
 // ---------------------------------------------------------------------------
@@ -978,6 +1024,16 @@ function populateDataSourcesForm() {
   openHistorySettings(); // downloaded history: only with the app's own server
   openOandaSettings();
   $('#set-lang').value = savedLang() ?? '';
+  const tz = $('#set-tz');
+  tz.value = settings.chartTimeZone;
+  if (!tz.value) tz.value = 'exchange';
+  // "(UTC+2) Madrid": how far each zone is from UTC right now.
+  for (const o of tz.options) {
+    o.dataset.label ??= o.textContent;
+    const suffix = o.value === 'utc' ? '' : utcSuffix(o.value);
+    o.textContent = suffix ? `(${suffix}) ${o.dataset.label}` : o.dataset.label;
+  }
+  $('#set-future-bars').value = settings.futureBars;
   $('#set-td-key').value = settings.tdKey;
   $('#set-td-rate').value = settings.tdRate;
   $('#set-api').value = settings.apiBase;
@@ -1087,6 +1143,8 @@ async function saveProxySettings() {
 
 $('#settings-btn').addEventListener('click', () => settingsDialog.open(undefined, activeView));
 $('#data-mode').addEventListener('click', () => openSettings('data'));
+// A pop-out or another window changed the chart clock or future bars: reload it.
+addEventListener('storage', (e) => { if (e.key === 'tradereplay.chartTimeZone' || e.key === 'tradereplay.futureBars') location.reload(); });
 $('#set-test').addEventListener('click', async () => {
   const status = $('#set-status');
   const key = $('#set-td-key').value.trim();
@@ -1108,10 +1166,84 @@ $('#settings-form').addEventListener('submit', async (e) => {
   settings.set('tdKey', $('#set-td-key').value.trim());
   settings.set('tdRate', Math.max(1, Math.round(Number($('#set-td-rate').value) || 8)));
   settings.set('apiBase', $('#set-api').value.trim());
+  settings.set('chartTimeZone', $('#set-tz').value);
+  settings.set('futureBars', futureBarsSetting($('#set-future-bars').value));
   setLang($('#set-lang').value || null); // '' = follow the system
   settingsModal.hidden = true;
   location.reload(); // simplest way to reconnect every chart with the new sources
 });
+
+// ---------------------------------------------------------------------------
+// Setups file: export everything to one file, import it on another computer (js/setups.js)
+// ---------------------------------------------------------------------------
+
+const setupsChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('wickline-setups') : null;
+const IMPORTED_FLAG = 'tradereplay.setupsImported'; // sessionStorage: the notice after the reload
+
+/** Stops every save of a setup in this window and reloads it with the imported ones. */
+function reloadWithImportedSetups() {
+  blockWrites(isSetupKey);
+  clearTimeout(saveTimer);
+  // A pop-out keeps its own chart in the address; the main window's #s=…&tf= would override the imported chart.
+  if (!POPOUT) history.replaceState(null, '', `${location.pathname}${location.search}`);
+  location.reload();
+}
+// Another window imported setups: stop saving this window's old ones, and show the new ones.
+setupsChannel?.addEventListener('message', (e) => { if (e.data === 'imported') reloadWithImportedSetups(); });
+
+function setupsStatus(text, cls = '') {
+  const status = $('#set-status');
+  status.textContent = text;
+  status.className = `form-note set-status${cls ? ` ${cls}` : ''}`;
+}
+
+$('#set-export').addEventListener('click', () => {
+  clearTimeout(saveTimer);
+  writeWorkspace(); // the charts as they are now, not as of the last save
+  const now = new Date();
+  const name = setupsFileName(now);
+  downloadFile(name, JSON.stringify(setupsFile({ data: collectSetups(), appVersion: appVersion() || null, now })), 'application/json');
+  setupsStatus(t('app.set.setupsExported', { file: name }), 'ok');
+});
+
+const importInput = $('#set-import-file');
+$('#set-import').addEventListener('click', () => importInput.click());
+importInput.addEventListener('change', async () => {
+  const file = importInput.files?.[0];
+  importInput.value = ''; // the same file can be picked again
+  if (!file) return;
+  setupsStatus('');
+  if (file.size > SETUPS_MAX_BYTES) { setupsStatus(t('app.set.setupsBig'), 'bad'); return; }
+  let read;
+  try {
+    read = readSetupsFile(await file.text());
+  } catch (err) {
+    const key = { big: 'app.set.setupsBig', newer: 'app.set.setupsNewer', empty: 'app.set.setupsEmpty' }[err?.code] || 'app.set.setupsBad';
+    setupsStatus(t(key), 'bad');
+    return;
+  }
+  const date = new Date(read.exported).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  let ask = t('app.set.setupsAsk', { file: file.name.slice(0, 80), date });
+  if (read.skipped) ask += ` ${t('app.set.setupsSkipped', { count: read.skipped })}`;
+  if (!await askConfirm(ask, { ok: t('app.set.setupsReplace') })) return;
+  setupsChannel?.postMessage('imported'); // pop-outs stop saving before the new setups land, then reload
+  try {
+    replaceSetups(read.data);
+  } catch {
+    setupsStatus(t('app.set.setupsFull'), 'bad'); // the old setups were put back
+    return;
+  }
+  try { sessionStorage.setItem(IMPORTED_FLAG, '1'); } catch { /* no notice then */ }
+  settingsModal.hidden = true;
+  reloadWithImportedSetups();
+});
+
+try {
+  if (sessionStorage.getItem(IMPORTED_FLAG)) {
+    sessionStorage.removeItem(IMPORTED_FLAG);
+    setTimeout(() => toast(t('app.set.setupsImported'), 3500), 300);
+  }
+} catch { /* no sessionStorage */ }
 
 function syncStatus() {
   const s = activeView?.status || 'connecting';
@@ -1402,6 +1534,8 @@ function syncFavoriteButtons() {
     const on = favoriteTools.has(id);
     const title = t(on ? 'draw.favorites.remove' : 'draw.favorites.add', { tool: TOOLS[id].label });
     button.classList.toggle('on', on);
+    button.classList.toggle('fav', on);
+    button.classList.toggle('active', on);
     button.setAttribute('aria-pressed', String(on));
     button.setAttribute('aria-label', title);
     button.title = title;
@@ -1436,6 +1570,19 @@ function selectTool(tool) {
     store.set('toolGroups', groupTool);
     renderToolbar();
   }
+  if (tool === 'emojiMarker') {
+    const anchor = document.querySelector('#toolbar [data-group="text"]') || $('#toolbar');
+    if (anchor) {
+      openEmojiPicker(anchor, (emoji) => {
+        if (activeView?.drawings) activeView.drawings._nextEmoji = emoji;
+        activeView?.setTool('emojiMarker');
+        setToolUI('emojiMarker');
+        toast(`Selected ${emoji} — click chart to place`);
+      });
+    }
+  } else {
+    closeEmojiPicker();
+  }
   activeView?.setTool(tool);
   setToolUI(tool);
 }
@@ -1449,25 +1596,53 @@ function cycleMagnet() {
   toast(MAGNET_LABEL[magnetMode]);
 }
 
+const TOOL_HINTS = {
+  trend: 'Draw a diagonal support or resistance line between two points.',
+  ray: 'Draw a line starting at one point and extending infinitely right.',
+  extended: 'Draw a trendline extending infinitely in both directions.',
+  hline: 'Mark a horizontal price level across the entire chart.',
+  vline: 'Mark a vertical time line for a key session or event.',
+  channel: 'Draw parallel trendlines to frame price channels.',
+  fib: 'Plot Fibonacci retracement levels between swing high and low.',
+  rect: 'Highlight a consolidation zone, order block, or demand/supply box.',
+  measure: 'Measure price delta, percentage change, and bars between two points.',
+  long: 'Plan a long trade with entry, stop-loss, target, and R:R ratio.',
+  short: 'Plan a short trade with entry, stop-loss, target, and R:R ratio.',
+  emojiMarker: 'Open the categorized emoji picker and pin reactions onto bars.',
+  text: 'Place an editable text note directly on the chart.',
+  avwap: 'Anchor Volume Weighted Average Price from any chosen bar.',
+  vprofile: 'Plot volume distribution across price levels inside a range.',
+};
+
 $('#toolbar').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b || !activeView) return;
   if (b.dataset.more) {
     const g = TOOL_GROUPS.find((x) => x.id === b.dataset.more);
-    const renderRows = (ids) => ids.map((id) => `<div class="tool-menu-row">
-      <button class="layout-opt" data-pick="${id}">${toolIcon(id)}<span>${TOOLS[id].label}</span><kbd>${TOOL_KEYS[id] || ''}</kbd></button>
-      <button type="button" class="tool-favorite" data-favorite="${id}"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg></button>
-    </div>`).join('');
-    toolMenu.innerHTML = `<div class="tool-menu-search"><input type="search" id="tool-search-input" placeholder="Search all tools..." autocomplete="off"></div><div id="tool-menu-list">${renderRows(g.tools)}</div>`;
+    const cur = activeView?.drawings.tool || 'cursor';
+    const renderRow = (id) => `<div class="dm-item${id === cur ? ' on' : ''}">
+      <button type="button" class="dm-pick" data-pick="${id}">${toolIcon(id)}<span class="dm-label">${esc(TOOLS[id].label)}</span>${TOOL_KEYS[id] ? `<kbd class="dm-key">${esc(TOOL_KEYS[id])}</kbd>` : ''}</button>
+      <button type="button" class="dm-info" data-info="${id}" title="${esc(TOOL_HINTS[id] || TOOLS[id].label)}" aria-label="About ${esc(TOOLS[id].label)}">i</button>
+      <button type="button" class="dm-star" data-favorite="${id}"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg></button>
+    </div>`;
+    const renderRows = (ids, heading = '') => {
+      if (!ids.length) return `<div class="dm-section">No matching tools</div>`;
+      return `${heading ? `<div class="dm-section">${esc(heading)}</div>` : ''}${ids.map(renderRow).join('')}`;
+    };
+    const renderGrouped = (q) => {
+      if (!q) return renderRows(g.tools, g.label);
+      return TOOL_GROUPS.map((grp) => {
+        const hits = grp.tools.filter((id) => TOOLS[id].label.toLowerCase().includes(q) || id.toLowerCase().includes(q));
+        return hits.length ? renderRows(hits, grp.label) : '';
+      }).join('') || `<div class="dm-section">No matching tools</div>`;
+    };
+    toolMenu.innerHTML = `<div class="tool-menu-search"><input type="search" id="tool-search-input" placeholder="Search all tools..." autocomplete="off"></div><div id="tool-menu-list">${renderGrouped('')}</div>`;
     syncFavoriteButtons();
     openMenu(toolMenu, b.closest('.tool-group'), { side: true });
     const searchEl = toolMenu.querySelector('#tool-search-input');
     searchEl?.addEventListener('input', () => {
       const q = searchEl.value.trim().toLowerCase();
-      const list = q
-        ? Object.keys(TOOLS).filter((id) => TOOLS[id].label.toLowerCase().includes(q) || id.toLowerCase().includes(q))
-        : g.tools;
-      toolMenu.querySelector('#tool-menu-list').innerHTML = renderRows(list);
+      toolMenu.querySelector('#tool-menu-list').innerHTML = renderGrouped(q);
       syncFavoriteButtons();
     });
     return;
@@ -1484,6 +1659,13 @@ $('#toolbar').addEventListener('click', (e) => {
 toolMenu.addEventListener('click', (e) => {
   const star = e.target.closest('[data-favorite]');
   if (star) { e.stopPropagation(); favoriteTools.toggle(star.dataset.favorite); return; }
+  const info = e.target.closest('[data-info]');
+  if (info) {
+    e.stopPropagation();
+    const id = info.dataset.info;
+    toast(`${TOOLS[id]?.label || id}: ${TOOL_HINTS[id] || 'Select and click on the chart to draw.'}`);
+    return;
+  }
   const b = e.target.closest('[data-pick]');
   if (!b) return;
   toolMenu.hidden = true;
@@ -1738,10 +1920,34 @@ scriptStore.onChange(() => { if (!indModal.hidden) renderIndicatorList(); });
 // Side panel: watchlist, markets, alerts
 // ---------------------------------------------------------------------------
 
-// Symbols and section headings in order (public/js/watchlist.js); collapsed sections by name.
-let watchSymbols = cleanList(store.get('watchlist', DEFAULT_WATCHLIST)) || [...DEFAULT_WATCHLIST];
-const collapsedSections = new Set(store.get('watchlistCollapsed', []));
-const saveCollapsed = () => store.set('watchlistCollapsed', [...collapsedSections]);
+// Several named watchlists (public/js/watchlist.js), one shown at a time: "watchlists" holds them
+// all, "watchlistActive" the shown one's id. A list saved before there were several ("watchlist",
+// with its collapsed sections in "watchlistCollapsed") becomes the first one, unchanged. Those two
+// keys keep a copy of the shown list, so an older version of the app still opens it.
+const loaded = loadWatchlists({
+  lists: store.get('watchlists', null),
+  active: store.get('watchlistActive', null),
+  legacy: store.get('watchlist', null),
+  legacyCollapsed: store.get('watchlistCollapsed', []),
+  fallback: DEFAULT_WATCHLIST,
+  firstName: t('wl.list.numbered', { n: 1 }),
+});
+let watchLists = loaded.lists;
+let activeListId = loaded.active;
+const shownList = () => watchLists.find((l) => l.id === activeListId) || watchLists[0];
+// The shown list: symbols and section headings in order; its collapsed sections by name.
+let watchSymbols = shownList().list;
+const collapsedSections = new Set(shownList().collapsed);
+function saveWatchlists() {
+  store.set('watchlists', watchLists);
+  store.set('watchlistActive', activeListId);
+  store.set('watchlist', watchSymbols);
+  store.set('watchlistCollapsed', [...collapsedSections]);
+}
+const saveCollapsed = () => {
+  watchLists = updateList(watchLists, activeListId, { collapsed: [...collapsedSections] });
+  saveWatchlists();
+};
 const watchlistList = new QuoteList($('#wl-rows'), {
   onSelect: (full) => activeView?.setSymbol(full),
   onRemove: (full) => setWatchlist(watchSymbols.filter((s) => s !== full)),
@@ -1757,7 +1963,8 @@ const watchlistList = new QuoteList($('#wl-rows'), {
       if (collapsedSections.delete(name)) { collapsedSections.add(next.name); saveCollapsed(); }
       setWatchlist(next.list);
     },
-    onRemove: (name) => {
+    onRemove: async (name) => {
+      if (!await askConfirm(t('wl.confirmDeleteSection', { name }))) return;
       if (collapsedSections.delete(name)) saveCollapsed();
       setWatchlist(removeSection(watchSymbols, name));
     },
@@ -1768,7 +1975,8 @@ const watchlistList = new QuoteList($('#wl-rows'), {
 
 function setWatchlist(list) {
   watchSymbols = cleanList(list) || [];
-  store.set('watchlist', watchSymbols);
+  watchLists = updateList(watchLists, activeListId, { list: watchSymbols });
+  saveWatchlists();
   watchlistList.setItems(watchSymbols.map((e) => (isSection(e)
     ? { section: sectionName(e), collapsed: collapsedSections.has(sectionName(e)) }
     : { full: e })));
@@ -1890,6 +2098,98 @@ $('#wl-sec-add').addEventListener('click', () => {
   watchlistList.editSection(name); // type its name right away
 });
 $('#wl-browse').addEventListener('click', () => showTab('markets'));
+
+// Several watchlists (#55): pick one, add, rename (in place of the picker) and delete (never the last).
+const listPicker = $('#wl-list');
+const listName = $('#wl-list-name');
+function renderListPicker() {
+  listPicker.innerHTML = watchLists.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('');
+  listPicker.value = activeListId;
+  $('#wl-list-del').disabled = watchLists.length < 2;
+}
+function showList(id) {
+  if (!watchLists.some((l) => l.id === id)) return;
+  activeListId = id;
+  collapsedSections.clear();
+  for (const name of shownList().collapsed) collapsedSections.add(name);
+  watchlistList.el.scrollTop = 0;
+  setWatchlist(shownList().list);
+  renderListPicker();
+}
+function editListName() {
+  listName.value = shownList().name;
+  listPicker.hidden = true;
+  listName.hidden = false;
+  listName.focus();
+  listName.select();
+}
+function finishListName(save) {
+  if (listName.hidden) return;
+  listName.hidden = true;
+  listPicker.hidden = false;
+  if (save) { watchLists = renameList(watchLists, activeListId, listName.value); saveWatchlists(); }
+  renderListPicker();
+}
+listPicker.addEventListener('change', () => showList(listPicker.value));
+listName.addEventListener('keydown', (e) => {
+  e.stopPropagation(); // typing a name mustn't trigger the chart's shortcuts
+  if (e.key === 'Enter') finishListName(true);
+  if (e.key === 'Escape') finishListName(false);
+});
+listName.addEventListener('blur', () => finishListName(true));
+$('#wl-list-new').addEventListener('click', () => {
+  const next = addList(watchLists, t('wl.list.numbered', { n: watchLists.length + 1 }));
+  watchLists = next.lists;
+  showList(next.id);
+  editListName(); // type its name right away
+});
+$('#wl-list-rename').addEventListener('click', editListName);
+$('#wl-list-del').addEventListener('click', async () => {
+  const list = shownList();
+  if (watchLists.length < 2 || !await askConfirm(t('wl.list.confirmDelete', { name: list.name }))) return;
+  const next = removeList(watchLists, list.id, activeListId);
+  watchLists = next.lists;
+  showList(next.active);
+});
+
+// The change (#91) and % change headers: high to low, low to high, then the list's own order.
+// One column is sorted at a time. The view only: the saved order stays.
+let watchSort = { by: 'pct', mode: null };
+const sortHeads = { abs: $('#wl-sort-abs'), pct: $('#wl-sort') };
+for (const [by, head] of Object.entries(sortHeads)) {
+  head.addEventListener('click', () => {
+    watchSort = clickSort(watchSort, by);
+    watchlistList.setSort(watchSort.mode, watchSort.by);
+    for (const [col, h] of Object.entries(sortHeads)) {
+      const mode = col === watchSort.by ? watchSort.mode : null;
+      if (mode) h.dataset.sort = mode; else delete h.dataset.sort;
+      h.querySelector('.wl-sort-arrow').textContent = mode === 'desc' ? '▼' : mode === 'asc' ? '▲' : '';
+    }
+  });
+}
+
+// ↑ ↓ move through the watchlist or the Markets list, whichever was clicked (or focused) last (#58).
+let keyList = null; // 'watchlist' | 'markets' | null
+const listOf = (el) => {
+  const box = el instanceof Element ? el.closest('[data-panel], .side-tabs [data-tab]') : null;
+  const which = box?.dataset.panel ?? box?.dataset.tab;
+  return which === 'watchlist' || which === 'markets' ? which : null;
+};
+document.addEventListener('pointerdown', (e) => { keyList = listOf(e.target); }, true);
+document.addEventListener('focusin', (e) => { const which = listOf(e.target); if (which) keyList = which; });
+let stepTimer;
+/** Moves the highlight one row (dir ±1) and opens that symbol like a click; false when no list is in play. */
+function stepList(dir, repeat) {
+  const list = keyList === 'markets' ? marketsList : keyList === 'watchlist' ? watchlistList : null;
+  const rows = keyList === 'markets' ? $('#mk-rows') : $('#wl-rows');
+  if (!list || rows.offsetParent === null) return false; // no list chosen, or it's hidden
+  const full = list.step(dir);
+  clearTimeout(stepTimer);
+  // Holding the key flips through rows quickly; the chart loads once it settles.
+  if (full && repeat) stepTimer = setTimeout(() => list.opts.onSelect(full), 150);
+  else if (full) list.opts.onSelect(full);
+  return true;
+}
 
 // Alerts
 const alertModal = $('#alert-modal');
@@ -2056,8 +2356,25 @@ const search = new SymbolSearch({
     else if (mode === 'session') dashboard?.setSessionSymbol(full);
     else activeView?.setSymbol(full);
   },
+  // A typed or pasted list (#56): each symbol through the same search, then one notice for all of them.
+  onAddMany: async (tokens) => {
+    const listId = activeListId;
+    toast(t('wl.bulk.looking', { n: tokens.length }), 60000);
+    const { found, missing } = await resolveSymbols(tokens, searchAll);
+    const into = listId === activeListId ? watchSymbols : watchLists.find((l) => l.id === listId)?.list;
+    if (!into) return;
+    const { list, added, skipped } = addSymbols(into, found);
+    if (added.length && listId === activeListId) setWatchlist(list);
+    else if (added.length) { watchLists = updateList(watchLists, listId, { list }); saveWatchlists(); }
+    toast(bulkAddNotice({ added: added.length, skipped, missing }), 6000);
+  },
 });
-$('#symbol-btn').addEventListener('click', () => search.open('open'));
+/** The symbol search for a chart: a formula chart's opens with its formula, to change it (#69). */
+function openSymbolSearch(v = activeView) {
+  const sym = v?.state.symbol;
+  search.open('open', isFormula(sym) ? formulaEditText(sym) : '');
+}
+$('#symbol-btn').addEventListener('click', () => openSymbolSearch());
 
 // ---------------------------------------------------------------------------
 // Keyboard
@@ -2074,7 +2391,6 @@ for (const type of ['touchstart', 'touchmove']) {
 document.addEventListener('gesturestart', (e) => {
   if (!(e.target instanceof Element && e.target.closest('.chart-host, .tr-chart-engine'))) e.preventDefault();
 }, { passive: false, capture: true });
-
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (search.isOpen) { search.close(); return; }
@@ -2090,7 +2406,10 @@ document.addEventListener('keydown', (e) => {
     selectTool('cursor');
     return;
   }
-  if (isTyping(e) || anyModal() || !activeView) return;
+  if (isTyping(e) || anyModal() || confirmOpen() || !activeView) return;
+  // ↑ ↓ after clicking the watchlist or Markets: the previous / next symbol there (#58).
+  if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey
+    && stepList(e.key === 'ArrowDown' ? 1 : -1, e.repeat)) { e.preventDefault(); return; }
   // Drawings: delete, duplicate Ctrl+D, undo Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z (Cmd on a Mac); see js/key-actions.js.
   const act = drawingKeyAction(e);
   if (act === 'delete' && activeView.deleteSelectedDrawing()) { e.preventDefault(); return; }
@@ -2109,7 +2428,7 @@ document.addEventListener('keydown', (e) => {
   if (e.altKey && !e.ctrlKey && !e.metaKey) {
     const k = e.key.toLowerCase();
     if (k === 'a') { openAlertDialog(); e.preventDefault(); return; }
-    const tool = { t: 'trend', h: 'hline', v: 'vline', r: 'rect', f: 'fib', c: 'channel', m: 'measure', x: 'text', w: 'avwap', arrowup: 'arrowUp', arrowdown: 'arrowDown' }[k];
+    const tool = { t: 'trend', h: 'hline', v: 'vline', r: 'rect', f: 'fib', c: 'channel', m: 'measure', x: 'text', w: 'avwap', p: 'vprofile', arrowup: 'arrowUp', arrowdown: 'arrowDown' }[k];
     if (tool) { selectTool(tool); e.preventDefault(); }
     return;
   }
@@ -2127,9 +2446,16 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// Clock (charts show exchange time for stocks and your local time for crypto)
+// The status-bar clock, in the chart's clock when one is chosen (the exchange's own time is per chart).
 function tickClock() {
-  $('#clock').textContent = new Date().toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const zone = chosenZone();
+  const now = new Date();
+  const text = now.toLocaleTimeString(locale, {
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    ...(zone ? { timeZone: zone === 'utc' ? 'UTC' : zone } : {}),
+  });
+  const suffix = utcSuffix(zone);
+  $('#clock').textContent = suffix ? `${text} ${suffix}` : text;
 }
 setInterval(tickClock, 1000);
 tickClock();
@@ -2148,6 +2474,7 @@ window.addEventListener('hashchange', () => {
 let ws = loadWorkspace();
 renderToolbar();
 setWatchlist(watchSymbols);
+renderListPicker();
 renderAlerts();
 syncChartModeUI();
 applyLayout(ws.layout);
@@ -2267,7 +2594,12 @@ if (!POPOUT) {
   };
   dashBtn?.addEventListener('click', () => dashboard.show());
   dashBtn?.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dashboard.show(); } });
+  const analyticsBtn = $('#analytics-btn');
+  analyticsBtn?.addEventListener('click', () => dashboard.openAnalytics());
 }
+
+// Encrypted on-device per-profile vault & login modal (OPFS folder + IndexedDB fallback).
+initVaultUI();
 
 // Every date, time, colour and select popup is the app's own panel (js/picker.js).
 initPickers();

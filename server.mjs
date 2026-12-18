@@ -19,16 +19,17 @@ import { parseFeed, buildNameIndex, buildStories, rankStories, CRYPTO } from './
 import { parseFomc, shapeEcon, shapeEarnings } from './lib/calendar.mjs';
 import { MARKETS, MARKET_ORDER, FX_FALLBACK, usCountries, quoteCapUsd, shapeIntlEarnings, shapeListings, mergeMarkets } from './lib/markets.mjs';
 import { HEATMAP_MARKETS, heatmapMarket, marketStocks } from './lib/heatmap-markets.mjs';
+import { vciBars, vciGranularity, vciListing, vciMeta, vciQuotes, VCI_TZ_OFFSET } from './lib/vci.mjs';
 import { metalFutures } from './lib/search-aliases.mjs';
 import { optionsQuery, optionsBody } from './lib/options.mjs';
 import { communityFile, isCommunityPath } from './lib/community.mjs';
 import { envProxy, onServerProxyChange, setServerProxy } from './lib/proxy.mjs';
-import { parseTf, yahooPlan, basePlan, aggregateSessions, sessionStart } from './public/js/timeframes.js';
+import { parseTf, yahooPlan, basePlan, aggregateSessions, sessionStart, overnightStart } from './public/js/timeframes.js';
 import { offsetAt } from './lib/tz.mjs';
-import { History } from './lib/history.mjs';
+import { History, ALPACA_NIGHT } from './lib/history.mjs';
 import { CryptocapStore } from './lib/cryptocap.mjs';
 import { monthOf } from './lib/history-store.mjs';
-import { alpacaSymbol, alpacaBars, inUsSession, isBinanceProvider } from './lib/history-sources.mjs';
+import { alpacaSymbol, alpacaBars, inUsSession, isUsOvernight, isBinanceProvider, withOvernightBars } from './lib/history-sources.mjs';
 import { oandaKey, testOanda, clearOandaCaches, handleOanda } from './lib/oanda.mjs';
 import { exnessKey, handleExness } from './lib/exness.mjs';
 import { TradeReplayDB } from './lib/db.mjs';
@@ -71,6 +72,7 @@ export const PAGE_CONNECT_SRC = [
   'https://api.exchange.coinbase.com', 'wss://ws-feed.exchange.coinbase.com',
   'https://api.bybit.com', 'https://api.bytick.com', 'wss://stream.bybit.com', 'wss://stream.bytick.com',
   'https://www.okx.com', 'https://aws.okx.com', 'wss://ws.okx.com:8443',
+  'https://www.bitstamp.net', 'wss://ws.bitstamp.net',
   'https://api.twelvedata.com', 'wss://streamer.finance.yahoo.com',
   'https://api-fxpractice.oanda.com', 'https://api-fxtrade.oanda.com',
   'https://stream-fxpractice.oanda.com', 'https://stream-fxtrade.oanda.com',
@@ -174,6 +176,79 @@ async function yahooGet(pathAndQuery, ttlMs) {
   // Yahoo rate-limits bursts; serve the last good copy rather than failing.
   if (hit && lastErr.status !== 404) return hit.data;
   throw lastErr;
+}
+
+// Vietcap (VCI): Vietnamese candles for HOSE, HNX, UPCOM and the VN indices (lib/vci.mjs maps
+// them). Its API only answers requests that look like they come from its own site, which a
+// browser page cannot fake, so the app asks this server instead.
+const VCI_BASE = 'https://trading.vietcap.com.vn';
+const VCI_LIST_URL = 'https://ai.vietcap.com.vn/api/get_all_tickers';
+const VCI_HEADERS = {
+  'User-Agent': UA, Accept: 'application/json, text/plain, */*', 'Content-Type': 'application/json',
+  Origin: VCI_BASE, Referer: `${VCI_BASE}/`,
+};
+const VCI_TICKER = /^[A-Za-z0-9_.^]{1,20}$/;
+
+async function vciFetch(url, init) {
+  const r = await fetch(url, { ...init, signal: AbortSignal.timeout(12000) });
+  const data = await r.json().catch(() => null);
+  if (!r.ok || !data) {
+    const err = new Error(`VCI HTTP ${r.status}`);
+    err.status = r.status === 404 || r.status === 403 ? r.status : 502; // 403: Vietcap blocks the caller's region
+    throw err;
+  }
+  return data;
+}
+
+/** Candles ending at `to` (unix seconds): VCI ignores `from` and returns `countBack` bars. */
+function vciChart(symbol, tf, to, count) {
+  const timeFrame = vciGranularity(tf);
+  if (!timeFrame) {
+    const err = new Error('unsupported timeframe');
+    err.status = 400;
+    throw err;
+  }
+  const end = Number.isFinite(to) && to > 0 ? Math.floor(to) : Math.floor(Date.now() / 1000);
+  const countBack = Math.max(1, Math.min(5000, Math.floor(count) || 1000));
+  return vciFetch(`${VCI_BASE}/api/chart/OHLCChart/gap-chart`, {
+    method: 'POST', headers: VCI_HEADERS,
+    body: JSON.stringify({ symbols: [symbol], from: end - countBack * 86400, to: end, timeFrame, countBack }), // VCI ignores `from`: it returns countBack bars
+  });
+}
+
+/** Every listed Vietnamese instrument, cached for six hours (it changes rarely). */
+async function vciSymbols() {
+  const key = 'vci:list';
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.t < 6 * 3600 * 1000) return hit.data;
+  const data = await vciFetch(VCI_LIST_URL, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+  const symbols = vciListing(data);
+  if (cache.size > 400) cache.clear();
+  cache.set(key, { t: Date.now(), data: { symbols } });
+  return { symbols };
+}
+
+/** Last price, reference price and percent change for a batch of instruments (one VCI request). */
+async function vciBoard(symbols) {
+  const payload = await vciFetch(`${VCI_BASE}/api/price/symbols/getList`, {
+    method: 'POST', headers: VCI_HEADERS, body: JSON.stringify({ symbols }),
+  });
+  return { quotes: vciQuotes(payload) };
+}
+
+// Bitstamp's ticker for every pair. Its CDN serves a cached copy without the CORS header Bitstamp's
+// other endpoints carry, so a page can't read it reliably and asks this server instead (its charts,
+// pairs and live trades stay direct, public/js/crypto-exchanges.js). Kept 10 seconds.
+async function bitstampTicker() {
+  const key = 'bitstamp:ticker';
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.t < 10000) return hit.data;
+  const r = await fetch('https://www.bitstamp.net/api/v2/ticker/', { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
+  const data = await r.json().catch(() => null);
+  if (!r.ok || !Array.isArray(data)) throw Object.assign(new Error(`Bitstamp HTTP ${r.status}`), { status: 502 });
+  if (cache.size > 400) cache.clear();
+  cache.set(key, { t: Date.now(), data });
+  return data;
 }
 
 // Timeframe → Yahoo request settings: yahooPlan() in public/js/timeframes.js. Any timeframe works:
@@ -305,16 +380,19 @@ function normalizeChart(json, tfCfg) {
       precision: Number.isInteger(m.priceHint) ? m.priceHint : 2,
       price: m.regularMarketPrice,
       tzOffset: off,
+      exchangeTz: tz,
       sessionOpen: sess?.open ?? null, // seconds after midnight, chart time
     },
     bars,
   };
   // For downloaded history, not sent to the page (not enumerable, so JSON leaves them out).
-  Object.defineProperty(out, 'history', { value: { base, tz, off, type: m.instrumentType || '', currency: m.currency || '' } });
+  Object.defineProperty(out, 'history', { value: { base, tz, off, type: m.instrumentType || '', currency: m.currency || '', starts: sess?.starts || [] } });
   return out;
 }
 
-async function yahooChart(symbol, tf, live, prepost = false) {
+// trusted: the request came from Wickline's own page (trustedRequest). Only then the overnight bars,
+// which may download from Alpaca with the user's key, and meta.overnight, which says a key is set.
+async function yahooChart(symbol, tf, live, prepost = false, overnight = false, trusted = false) {
   const t = parseTf(tf);
   const cfg = t && yahooPlan(t);
   if (!cfg) throw Object.assign(new Error(`Unsupported timeframe ${tf}`), { status: 400 });
@@ -340,8 +418,42 @@ async function yahooChart(symbol, tf, live, prepost = false) {
   const out = normalizeChart(json, { ...cfg, prepost: prepost && !cfg.daily });
   noteYahoo(symbol, cfg, prepost && !cfg.daily, out, live);
   if (fromMinutes && !out.bars.length && out.meta.type === 'OPTION') return { ...out, bars: (await minutes()).bars };
-  if (!live && !cfg.aggregate) return freshenTail(symbol, cfg, json, out, prepost);
-  return out;
+  const done = !live && !cfg.aggregate ? await freshenTail(symbol, cfg, json, out, prepost) : out;
+  return cfg.daily || !trusted ? done : withOvernight(symbol, cfg, done, out.history, prepost && overnight);
+}
+
+const nightTopUp = new Map(); // Alpaca symbol -> { at, from }: when its overnight bars were last brought up to date, back to where
+
+/**
+ * 24/5 (opt-in, with an Alpaca key): a US stock's intraday chart with the overnight session (20:00-4:00
+ * New York), which Yahoo has no bars of, from Alpaca's "boats" feed (kept like the rest of its history;
+ * the newest 15 minutes come later, as the chart refreshes). meta.overnight: whether the chart has them,
+ * set only where it can (a US stock or ETF, and a key), so the page knows when to offer the switch.
+ */
+async function withOvernight(symbol, cfg, out, h, on) {
+  const alp = h && alpacaKeyFor(symbol, h);
+  if (!alp) return out;
+  out.meta.overnight = !!on;
+  const base = cfg.aggregate ? h.base : out.bars;
+  if (!on || !base.length) return out;
+  const key = { ...alp, interval: ALPACA_NIGHT };
+  const from = base[0].utcTime ?? base[0].time - h.off, now = Date.now() / 1000;
+  let night = [];
+  try {
+    // At most once a minute per symbol to Alpaca (the chart refreshes every 20 seconds); else what's kept,
+    // unless this chart reaches further back (its older months still have to come).
+    const last = nightTopUp.get(alp.symbol);
+    const recent = last && Date.now() - last.at < 60e3 && from >= last.from;
+    if (!recent) nightTopUp.set(alp.symbol, { at: Date.now(), from });
+    const read = (recent ? history.store.range(key, from, now) : history.older(key, { before: now, from, force: true }).then((r) => r.bars)).catch(() => []);
+    // A first chart over many months downloads them: after a few seconds it shows without, and they keep coming for the next load.
+    let timer;
+    night = await Promise.race([read, new Promise((r) => { timer = setTimeout(() => r(null), 3000); })]) ?? [];
+    clearTimeout(timer);
+  } catch { night = []; }
+  if (!night.length) return out;
+  const bars = withOvernightBars(base, night, { spacing: cfg.spacing, aggregate: cfg.aggregate || 0, tz: h.tz, off: h.off, starts: h.starts, utcAt: chartBucketUtc(h.tz, h.off) });
+  return { ...out, bars };
 }
 
 /**
@@ -403,7 +515,7 @@ function noteYahoo(symbol, cfg, prepost, out, live) {
     if (!byMonth.has(ym)) byMonth.set(ym, []);
     byMonth.get(ym).push({ ...b, time: utc });
   }
-  for (const [ym, bars] of byMonth) history.store.writeMonth(key, ym, bars).catch(() => {});
+  for (const [ym, bars] of byMonth) history.store.writeMonth(key, ym, bars, { touch: false }).catch(() => {});
 }
 
 /** All of Yahoo's 1-minute bars (the last 30 days, 7 days a request) into the store, every 6 hours at most. */
@@ -432,7 +544,7 @@ function alpacaKeyFor(symbol, info) {
  * Older bars for a Yahoo chart, ready to show (exchange time, grouped like its first load): from the
  * user's Alpaca key for US stocks, else what earlier charts kept. before/from: chart time.
  */
-async function yahooOlder({ symbol, tf, prepost, before, count, from, force, forward = false }) {
+async function yahooOlder({ symbol, tf, prepost, overnight = false, before, count, from, force, forward = false }) {
   const t = parseTf(tf);
   const cfg = t && yahooPlan(t);
   if (!cfg || cfg.daily) return { bars: [], done: true, ask: null };
@@ -454,9 +566,16 @@ async function yahooOlder({ symbol, tf, prepost, before, count, from, force, for
     if (r.errorCode === 'alpaca-auth') { alpError = r; alp = null; } // the key is refused: what Yahoo kept still shows
   }
   if (alp) {
-    const mins = r.bars.filter((b) => inUsSession(b.time, prepost)).map(toChart);
+    // 24/5: the overnight session's minutes too, from their own series (small months: no asking), up to
+    // where this answer ends, so the night between two answers isn't left out.
+    const night = prepost && overnight && r.bars.length
+      ? await history.older({ ...alp, interval: ALPACA_NIGHT }, { before: forward ? r.bars[r.bars.length - 1].time + 60 : opts.before, from: forward ? opts.from : r.bars[0].time, force: true }).then((x) => x.bars, () => [])
+      : [];
+    const all = night.length ? [...r.bars, ...night.filter((b) => isUsOvernight(b.time))].sort((a, b) => a.time - b.time) : r.bars;
+    const mins = all.filter((b) => inUsSession(b.time, prepost && overnight ? 'overnight' : prepost)).map(toChart);
     const open = (prepost ? 4 : 9.5) * 3600;
-    bars = t.sec > 60 ? aggregateSessions(mins, t.sec, { anchor: (x) => sessionStart(x, open), trimFirst: true, utcAt }) : mins;
+    const anchor = (x) => overnightStart(x) ?? sessionStart(x, open); // the night (only with 24/5) from 20:00
+    bars = t.sec > 60 ? aggregateSessions(mins, t.sec, { anchor, trimFirst: true, utcAt }) : mins;
   } else {
     const key = { provider: 'yahoo', symbol, interval: cfg.interval + (prepost ? '+ext' : '') };
     r = await get(key, count * (cfg.aggregate ? cfg.aggregate / cfg.spacing : 1));
@@ -501,9 +620,10 @@ function downloadKey({ symbol, tf }) {
 }
 
 /** Opening a chart: its last months, quietly (and all of Yahoo's 1-minute bars for a 1-minute chart). */
-async function historyPrefetch({ symbol, tf, prepost }) {
+async function historyPrefetch({ symbol, tf, prepost, overnight }) {
   const key = downloadKey({ symbol, tf });
   if (key) await history.prefetch(key);
+  if (key?.provider === 'alpaca' && prepost && overnight) await history.prefetch({ ...key, interval: ALPACA_NIGHT }); // 24/5
   const [src, ticker] = String(symbol || '').split(':');
   const t = parseTf(tf);
   if (src === 'YAHOO' && t && !t.daily && yahooPlan(t).interval === '1m' && history.settings.auto) yahooBackfill(ticker, !!prepost).catch(() => {});
@@ -613,7 +733,7 @@ async function handleHistory(url, req, res) {
     if (route === 'older') { // Yahoo charts: ready to show
       const [src, ticker] = String(p.get('symbol') || '').split(':');
       if (src !== 'YAHOO' || !ticker) return sendPrivate(res, 400, { error: 'symbol required' });
-      return sendPrivate(res, 200, await yahooOlder({ symbol: ticker, tf: p.get('tf') || '1D', prepost: p.get('prepost') === '1', before, count, from, forward }));
+      return sendPrivate(res, 200, await yahooOlder({ symbol: ticker, tf: p.get('tf') || '1D', prepost: p.get('prepost') === '1', overnight: p.get('overnight') === '1', before, count, from, forward }));
     }
     return sendPrivate(res, 404, { error: 'Not found' });
   } catch (e) {
@@ -1362,7 +1482,7 @@ async function handleApi(url, req, res) {
     });
     return res.end();
   }
-  if (url.pathname === '/api/health') return sendJson(res, 200, { app: 'tradereplay', name: 'Backframe', version: VERSION, features: ['yahoo', 'stream', 'universe', 'screener', 'stock-screener', 'news', 'calendar', 'cryptocap', 'mt5-readonly', 'backend', 'auth', 'sqlite', ...(history ? ['history'] : [])] });
+  if (url.pathname === '/api/health') return sendJson(res, 200, { app: 'tradereplay', name: 'Backframe', version: VERSION, features: ['yahoo', 'stream', 'universe', 'screener', 'stock-screener', 'news', 'calendar', 'cryptocap', 'vci', 'bitstamp', 'mt5-readonly', 'backend', 'auth', 'sqlite', ...(history ? ['history'] : [])] });
   if (url.pathname === '/api/mt5/push' && req.method === 'POST') {
     const supplied = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
     const expected = Buffer.from(mt5Token);
@@ -1451,7 +1571,26 @@ async function handleApi(url, req, res) {
     if (url.pathname === '/api/yahoo/chart') {
       const symbol = p.get('symbol');
       if (!symbol) return sendJson(res, 400, { error: 'symbol required' });
-      return sendJson(res, 200, await yahooChart(symbol, p.get('tf') || '1D', p.get('live') === '1', p.get('prepost') === '1'));
+      return sendJson(res, 200, await yahooChart(symbol, p.get('tf') || '1D', p.get('live') === '1', p.get('prepost') === '1', p.get('overnight') === '1', trustedRequest(req)));
+    }
+    // Vietnamese instruments and indices (lib/vci.mjs). Ticker case matters for the indices.
+    if (url.pathname === '/api/vci/chart') {
+      const symbol = (p.get('symbol') || '').trim();
+      if (!VCI_TICKER.test(symbol)) return sendJson(res, 400, { error: 'bad symbol' });
+      const tf = p.get('tf') || '1D';
+      const payload = await vciChart(symbol, tf, Number(p.get('to')), Number(p.get('count')));
+      return sendJson(res, 200, {
+        symbol, tf, meta: vciMeta(symbol),
+        bars: vciBars(payload, { daily: tf === '1D', tzOffset: VCI_TZ_OFFSET }),
+      });
+    }
+    if (url.pathname === '/api/vci/list') return sendJson(res, 200, await vciSymbols());
+    if (url.pathname === '/api/bitstamp/ticker') return sendJson(res, 200, await bitstampTicker());
+    if (url.pathname === '/api/vci/quotes') {
+      const symbols = (p.get('symbols') || '').split(',').map((s) => s.trim()).filter(Boolean);
+      if (!symbols.length) return sendJson(res, 400, { error: 'symbols required' });
+      if (symbols.length > 4000 || symbols.some((s) => !VCI_TICKER.test(s))) return sendJson(res, 400, { error: 'bad symbols' });
+      return sendJson(res, 200, await vciBoard(symbols));
     }
     if (url.pathname === '/api/yahoo/quotes') {
       const symbols = (p.get('symbols') || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 200);
@@ -1559,6 +1698,11 @@ async function routeRequest(req, res) {
   const mt5Any = url.pathname.startsWith('/api/mt5/');
   const backendRoute = isBackendPath(url.pathname);
   if (req.method !== 'GET' && req.method !== 'OPTIONS' && !historyPost && !mt5Any && !backendRoute) { res.writeHead(405); return res.end(); }
+  // A user script's import('/api/...') loads as a script (the worker's CSP allows this server's files).
+  // The API answers fetches only; Sec-Fetch-Dest is set by the browser and a page can't change it.
+  if (url.pathname.startsWith('/api/') && /^(script|worker|sharedworker|serviceworker)$/.test(req.headers['sec-fetch-dest'] || '')) {
+    return sendJson(res, 403, { error: 'Forbidden' });
+  }
   if (url.pathname.startsWith('/api/')) return handleApi(url, req, res);
 
   let rel;

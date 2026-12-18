@@ -175,6 +175,25 @@ export class MarketBrowser {
     }
   }
 
+  /**
+   * ↑ ↓: highlights the row before or after the highlighted one (the first or last when none is),
+   * scrolls it into view and returns its symbol; null at either end.
+   */
+  step(dir) {
+    const n = this.view.length;
+    if (!n) return null;
+    const i = this.view.findIndex((r) => r.full === this.active);
+    const j = i < 0 ? (dir > 0 ? 0 : n - 1) : Math.max(0, Math.min(n - 1, i + dir));
+    if (j === i) return null;
+    this.active = this.view[j].full;
+    const s = this.scroller, top = j * ROW_H, h = s.clientHeight;
+    if (top < s.scrollTop) s.scrollTop = top;
+    else if (top + ROW_H > s.scrollTop + h) s.scrollTop = top + ROW_H - h;
+    this.render();
+    this.scheduleLive();
+    return this.active;
+  }
+
   setActive(full) {
     this.active = full;
     this.inner.querySelectorAll('.wl-row').forEach((row) => row.classList.toggle('active', row.dataset.sym === full));

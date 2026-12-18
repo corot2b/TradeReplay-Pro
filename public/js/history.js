@@ -32,8 +32,9 @@ export async function cryptoOlder(symbol, tf, before, { count = 2000, from = nul
  * Stocks and the rest of Yahoo: older bars ready to show, before `before` (chart time) → { bars, done, ask };
  * or, forward, the ones from `from` on (a replay's window) → { bars, more, ask }.
  */
-export function yahooOlder(symbol, tf, before, { prepost = false, count = 1500, from = null, forward = false } = {}) {
+export function yahooOlder(symbol, tf, before, { prepost = false, overnight = false, count = 1500, from = null, forward = false } = {}) {
   const q = new URLSearchParams({ symbol, tf, count: String(count), prepost: prepost ? '1' : '0' });
+  if (overnight) q.set('overnight', '1'); // 24/5
   if (before != null) q.set('before', String(Math.floor(before)));
   if (from != null) q.set('from', String(Math.floor(from)));
   if (forward) q.set('forward', '1');
@@ -48,8 +49,8 @@ export async function cryptoWindow(symbol, tf, from, count = 5000) {
 }
 
 /** Opening a chart: its last months download quietly. */
-export function prefetchHistory(symbol, tf, prepost = false) {
-  return call('prefetch', { symbol, tf, prepost: !!prepost }).then(() => watchDownloads()).catch(() => {});
+export function prefetchHistory(symbol, tf, prepost = false, overnight = false) {
+  return call('prefetch', { symbol, tf, prepost: !!prepost, ...(overnight && { overnight: true }) }).then(() => watchDownloads()).catch(() => {});
 }
 
 /** Downloads a chart's history from `from` to `to` (UTC seconds; to: now) in the background. → { id } */
