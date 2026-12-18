@@ -202,13 +202,16 @@ export function smcCompute(bars, params = {}) {
   return out;
 }
 
-function rgbOf(hex) {
-  const v = hex.replace('#', '');
-  return [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16));
-}
+const RGBA_CACHE = new Map();
 const rgba = (hex, a) => {
-  const [r, g, b] = rgbOf(hex);
-  return `rgba(${r}, ${g}, ${b}, ${a})`;
+  const key = `${hex}:${a}`;
+  let out = RGBA_CACHE.get(key);
+  if (!out) {
+    const v = hex.replace('#', '');
+    out = `rgba(${parseInt(v.slice(0, 2), 16)}, ${parseInt(v.slice(2, 4), 16)}, ${parseInt(v.slice(4, 6), 16)}, ${a})`;
+    RGBA_CACHE.set(key, out);
+  }
+  return out;
 };
 
 /** Canvas overlay for smcCompute's data. Zones are drawn under the candles, labels above. */
@@ -326,78 +329,74 @@ export class SMCOverlay {
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const tag = (x, y, text, bg, fg = '#FFFFFF') => {
         if (x == null || y == null) return;
-        ctx.save();
-        ctx.font = '700 10px Inter, system-ui, sans-serif';
-        const w = ctx.measureText(text).width + 9;
-        const bx = Math.max(2, Math.min(mediaSize.width - w - 2, x - w / 2));
-        const by = Math.max(2, Math.min(mediaSize.height - 16, y - 16));
+        const w = ctx.measureText(text).width + 10;
+        const bx = x - w / 2;
+        const by = y - 16;
+        // Skip offscreen labels so BOS/CHoCH badges never smear horizontally along the top/bottom edge.
+        if (bx + w < 0 || bx > mediaSize.width || by + 16 < 0 || by > mediaSize.height) return;
         ctx.fillStyle = bg;
         ctx.beginPath();
         if (ctx.roundRect) ctx.roundRect(bx, by, w, 15, 3);
         else ctx.rect(bx, by, w, 15);
         ctx.fill();
         ctx.fillStyle = fg;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(text, bx + 4.5, by + 7.8);
-        ctx.restore();
+        ctx.fillText(text, bx + 5, by + 7.6);
       };
 
+      ctx.font = '600 9.5px Manrope, system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+
       if (p.showStructure !== false) {
+        ctx.lineWidth = 1;
         for (const e of data.structure) {
           if (e.to < from || e.from > to) continue;
           const x1 = ts.logicalToCoordinate(e.from);
           const x2 = ts.logicalToCoordinate(e.to);
           const y = this.series.priceToCoordinate(e.price);
-          if (x1 == null || x2 == null || y == null) continue;
+          if (x1 == null || x2 == null || y == null || y < -16 || y > mediaSize.height + 16) continue;
           const c = e.dir > 0 ? BULL : BEAR;
-          ctx.save();
-          ctx.strokeStyle = rgba(c, 0.78);
-          ctx.lineWidth = 1;
-          if (e.kind === 'CHoCH') ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = rgba(c, 0.72);
+          ctx.setLineDash(e.kind === 'CHoCH' ? [4, 3] : []);
           ctx.beginPath();
           ctx.moveTo(x1, y);
           ctx.lineTo(x2, y);
           ctx.stroke();
-          ctx.restore();
-          tag(x2, e.dir > 0 ? y - 2 : y + 18, e.kind, rgba(c, 0.94));
+          tag(x2, e.dir > 0 ? y - 2 : y + 18, e.kind, rgba(c, 0.92));
         }
+        ctx.setLineDash([]);
       }
 
       if (p.showLiquidity !== false) {
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = rgba(MUTED, 0.65);
+        ctx.setLineDash([2, 3]);
         for (const q of data.liq) {
           if (q.i2 < from || q.i1 > to) continue;
           const x1 = ts.logicalToCoordinate(q.i1);
           const x2 = ts.logicalToCoordinate(q.i2);
           const y = this.series.priceToCoordinate(q.price);
-          if (x1 == null || x2 == null || y == null) continue;
-          ctx.save();
-          ctx.strokeStyle = rgba(MUTED, 0.7);
-          ctx.lineWidth = 1;
-          ctx.setLineDash([2, 3]);
+          if (x1 == null || x2 == null || y == null || y < -16 || y > mediaSize.height + 16) continue;
           ctx.beginPath();
           ctx.moveTo(x1, y);
           ctx.lineTo(x2 + barSpacing * 0.5, y);
           ctx.stroke();
-          ctx.restore();
-          tag(x2, y - 2, q.kind, rgba(MUTED, 0.92));
+          tag(x2, y - 2, q.kind, rgba(MUTED, 0.88));
         }
+        ctx.setLineDash([]);
       }
 
       if (p.showSwings !== false) {
-        ctx.save();
-        ctx.font = '700 9px Inter, system-ui, sans-serif';
+        ctx.font = '600 9px Manrope, system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
+        ctx.fillStyle = rgba(MUTED, 0.92);
         for (const s of data.swings) {
           if (s.i < from || s.i > to) continue;
           const x = ts.logicalToCoordinate(s.i);
           const y = this.series.priceToCoordinate(s.price);
-          if (x == null || y == null) continue;
-          ctx.fillStyle = rgba(MUTED, 0.95);
+          if (x == null || y == null || x < -20 || x > mediaSize.width + 20 || y < -12 || y > mediaSize.height + 12) continue;
           ctx.fillText(s.label, x, s.kind === 'high' ? y - 9 : y + 10);
         }
-        ctx.restore();
       }
     });
   }

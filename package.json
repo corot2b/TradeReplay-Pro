@@ -9,6 +9,8 @@
     "node": ">=22"
   },
   "scripts": {
+    "dev": "node server.mjs",
+    "build": "node --check server.mjs",
     "start": "node server.mjs",
     "update-data": "node scripts/update-data.mjs"
   },

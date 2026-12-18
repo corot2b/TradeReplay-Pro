@@ -90,6 +90,8 @@ export function renderOverviewHtml({
 
     <div class="fxr-quick-row">
       <button type="button" class="fxr-quick-card" data-fxr-act="new-backtest">
+        <img class="fxr-quick-media" src="assets/images/desk_hero_backtest_1797615303110.jpg" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer">
+        <span class="fxr-quick-scrim" aria-hidden="true"></span>
         <div class="fxr-hero-ico">${svgIcon('plus', 17)}</div>
         <div class="fxr-quick-copy">
           <strong><span>Backtesting session</span>${svgIcon('info', 12)}</strong>
@@ -97,6 +99,8 @@ export function renderOverviewHtml({
         </div>
       </button>
       <button type="button" class="fxr-quick-card" data-fxr-act="new-prop">
+        <img class="fxr-quick-media" src="assets/images/desk_card_prop_1797615304684.jpg" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer">
+        <span class="fxr-quick-scrim" aria-hidden="true"></span>
         <div class="fxr-hero-ico">${svgIcon('trophy', 17)}</div>
         <div class="fxr-quick-copy">
           <strong><span>Prop firm session</span>${svgIcon('info', 12)}</strong>
@@ -104,6 +108,8 @@ export function renderOverviewHtml({
         </div>
       </button>
       <button type="button" class="fxr-quick-card" data-rail="education">
+        <img class="fxr-quick-media" src="assets/images/desk_card_learn_1797615304985.jpg" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer">
+        <span class="fxr-quick-scrim" aria-hidden="true"></span>
         <div class="fxr-hero-ico">${svgIcon('book', 17)}</div>
         <div class="fxr-quick-copy">
           <strong><span>Tutorials</span>${svgIcon('info', 12)}</strong>

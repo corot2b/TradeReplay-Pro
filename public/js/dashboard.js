@@ -157,11 +157,12 @@ export class BacktestDashboard {
     this.aiBusy = false;
     this.sessions = loadList(SESSIONS_KEY, DEFAULT_SESSIONS);
     this.sessions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-    document.addEventListener('visibilitychange', () => this.checkpoint());
-    window.addEventListener('pagehide', () => this.checkpoint());
-    window.addEventListener('beforeunload', () => this.checkpoint());
-    registerFlushHook(() => this.checkpoint());
-    setInterval(() => this.checkpoint(), 15000);
+    this._onCheckpoint = () => this.checkpoint();
+    document.addEventListener('visibilitychange', this._onCheckpoint);
+    window.addEventListener('pagehide', this._onCheckpoint);
+    window.addEventListener('beforeunload', this._onCheckpoint);
+    registerFlushHook(this._onCheckpoint);
+    this._checkpointTimer = setInterval(this._onCheckpoint, 15000);
     this.activeSessionId = this.sessions[0]?.id || null;
     this.strategies = loadList(STRATEGIES_KEY, DEFAULT_STRATEGIES);
     this.journal = loadList(JOURNAL_KEY, []);
@@ -229,6 +230,10 @@ export class BacktestDashboard {
       if (mode === 'live') this.startMt5Poll(); else this.stopMt5Poll();
     };
     document.addEventListener('tradereplay:chartmode', this.onChartMode);
+    this._onImgError = (e) => {
+      if (e.target && e.target.tagName === 'IMG') e.target.hidden = true;
+    };
+    this.el.addEventListener('error', this._onImgError, true);
   }
 
   _buildRoot() {
@@ -1085,6 +1090,29 @@ export class BacktestDashboard {
 
   hide() { this.el.hidden = true; if (this.mode !== 'live') this.stopMt5Poll(); }
 
+  destroy() {
+    clearInterval(this._checkpointTimer);
+    this._checkpointTimer = null;
+    this.stopMt5Poll();
+    if (this._onCheckpoint) {
+      document.removeEventListener('visibilitychange', this._onCheckpoint);
+      window.removeEventListener('pagehide', this._onCheckpoint);
+      window.removeEventListener('beforeunload', this._onCheckpoint);
+    }
+    if (this.onChartMode) {
+      document.removeEventListener('tradereplay:chartmode', this.onChartMode);
+    }
+    if (this._onImgError) {
+      this.el?.removeEventListener('error', this._onImgError, true);
+    }
+    this.el?.remove();
+    this.modal?.remove();
+    this.editModal?.remove();
+    this.accountModal?.remove();
+    this.promptModal?.remove();
+    this._tooltip?.remove();
+  }
+
   startMt5Poll() {
     this.stopMt5Poll();
     if (!this.apiUrl || this.mode !== 'live') return;
@@ -1465,20 +1493,26 @@ export class BacktestDashboard {
       }
       main.innerHTML = `
         ${this._subnavHtml()}
-        <div class="fxr-hero">
-          <h2>Welcome to Testing</h2>
-          <p>Choose how you want to test your strategy — by building data, or testing under prop firm rules</p>
+        <section class="fxr-hero" aria-label="Welcome to Testing">
+          <div class="fxr-hero-banner">
+            <img class="fxr-hero-media" src="assets/images/desk_hero_backtest_1797615303110.jpg" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer">
+            <div class="fxr-hero-scrim" aria-hidden="true"></div>
+            <div class="fxr-hero-copy">
+              <h2>Welcome to Testing</h2>
+              <p>Build statistically valid trade data or put your edge through prop firm drawdown rules.</p>
+            </div>
+          </div>
           <div class="fxr-hero-cards">
-            <button class="fxr-hero-opt" data-fxr-act="new-backtest">
+            <button type="button" class="fxr-hero-opt" data-fxr-act="new-backtest">
               <div class="fxr-hero-ico">${svgIcon('plus', 17)}</div>
               <div><strong>Backtesting session</strong><span>Build data to refine your strategy</span></div>
             </button>
-            <button class="fxr-hero-opt" data-fxr-act="new-prop">
+            <button type="button" class="fxr-hero-opt" data-fxr-act="new-prop">
               <div class="fxr-hero-ico">${svgIcon('trophy', 17)}</div>
               <div><strong>Prop firm session</strong><span>Test your strategy against prop firm rules</span></div>
             </button>
           </div>
-        </div>
+        </section>
       `;
       return;
     }

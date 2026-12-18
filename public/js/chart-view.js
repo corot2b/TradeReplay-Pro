@@ -1445,11 +1445,16 @@ export class ChartView {
   }
 
   _setAuxLine(prop, spec) {
+    const cacheKey = `_${prop}Spec`;
     if (!this.main || !spec) {
       if (this[prop] && this.main) { try { this.main.removePriceLine(this[prop]); } catch {} }
       this[prop] = null;
+      this[cacheKey] = null;
       return;
     }
+    const prev = this[cacheKey];
+    if (prev && prev.price === spec.price && prev.color === spec.color && prev.lineStyle === spec.lineStyle && prev.axisLabelVisible === spec.axisLabelVisible && prev.title === spec.title && prev.lineWidth === spec.lineWidth) return;
+    this[cacheKey] = spec;
     if (this[prop]) this[prop].applyOptions(spec);
     else this[prop] = this.main.createPriceLine(spec);
   }
@@ -2207,6 +2212,15 @@ export class ChartView {
     cancelAnimationFrame(this.flushTimer);
     clearTimeout(this.indicatorTimer);
     this.resizeObserver.disconnect();
+    this.replayCache?.clear();
+    this.constCache?.clear();
+    this.live?.clear();
+    this.compareEntries?.clear();
+    this.paperLines?.clear();
+    this.liveLines?.clear();
+    this.replay = null;
+    this.bars = [];
+    this.ha = [];
     if (settings.view === this) closeSettings();
     if (drawTpl.view === this) { closeDrawTemplates(); drawTpl.view = null; }
     // A live chart usually has a redraw queued for the next frame, and disposing it under that
@@ -2550,6 +2564,8 @@ export class ChartView {
    */
   loadOlderAhead(range = null) {
     if (this.destroyed || this.loading || this.loadingOlder || !this.feed?.canLoadMore || !this.bars.length) return;
+    // Defer background history fetches during an active two-finger pinch so frame pacing stays locked.
+    if (this.chart?.pointers?.size >= 2) return;
     const r = range || this.chart.timeScale().getVisibleLogicalRange();
     if (!r) return;
     const ahead = this.feed.initialContext === 0 ? 10 : this.feed.server === false ? 40 : Math.max(1000, 3 * (r.to - r.from));
@@ -3947,6 +3963,7 @@ export class ChartView {
   }
 
   positionPaperHud() {
+    if (!this.paperLines?.size) return;
     const hud = this.q('.paper-hud');
     if (!hud || hud.hidden || !this.main) return;
     const h = this.chartEl.clientHeight;

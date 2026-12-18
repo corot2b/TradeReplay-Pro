@@ -13,6 +13,8 @@ const DASH = [[], [2, 3], [6, 4], [10, 5], [1, 5]];
 const finite = Number.isFinite;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const valueOf = (point) => point?.close ?? point?.value;
+const VOL_FMT = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+const dprOf = () => Math.min(2, window.devicePixelRatio || 1);
 
 class PriceScale {
   constructor(chart, pane, id) {
@@ -116,10 +118,28 @@ class TimeScale {
       this.range = { from: to - this.width() / (this.options().barSpacing || 8), to };
     }
   }
+  clampRange(range) {
+    const n = this.chart.times.length;
+    if (!n) return range;
+    const span = this.chart.limitSpan(range.to - range.from);
+    // Keep at least a portion of real bars visible so panning/zooming never strands the viewport in blank space.
+    const minOverlap = Math.min(n, Math.max(2, span * 0.12));
+    const maxFrom = n - minOverlap;
+    const minTo = minOverlap - 1;
+    let from = range.from, to = range.to;
+    if (to - from !== span) {
+      const mid = (from + to) / 2;
+      from = mid - span / 2;
+      to = mid + span / 2;
+    }
+    if (from > maxFrom) { from = maxFrom; to = from + span; }
+    if (to < minTo) { to = minTo; from = to - span; }
+    return { from, to };
+  }
   setVisibleLogicalRange(range) {
     if (!range || !finite(range.from) || !finite(range.to) || range.to <= range.from) return;
     this.chart.syncTimes();
-    this.range = { ...range }; this.chart.rangeChanged = true; this.chart.invalidate();
+    this.range = this.clampRange(range); this.chart.rangeChanged = true; this.chart.invalidate();
   }
   spacing() { this.ensureRange(); return this.range ? this.width() / (this.range.to - this.range.from) : (this.options().barSpacing || 8); }
   logicalToCoordinate(logical) { this.chart.syncTimes(); this.ensureRange(); return this.range ? (logical - this.range.from) * this.spacing() : null; }
@@ -195,7 +215,7 @@ class Series {
   format(value) {
     const format = this.config.priceFormat;
     if (format?.formatter) return format.formatter(value);
-    if (format?.type === 'volume') return Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+    if (format?.type === 'volume') return VOL_FMT.format(value);
     return value.toFixed(clamp(format?.precision ?? 2, 0, 12));
   }
   visibleIndexes() {
@@ -299,9 +319,31 @@ class Chart {
     if (!this.timesDirty) return;
     this.timesDirty = false;
     const old = this.times, first = old[0], last = old.at(-1);
-    this.times = [...new Set(this.series.flatMap((series) => series.times))].sort((a, b) => a - b);
-    let step = 60;
-    if (this.times.length > 1) {
+    // Fast path: avoid Set/sort allocations when one primary series drives the timeline or all series share it.
+    let primary = null;
+    for (const s of this.series) if (s.times.length > (primary?.times.length || 0)) primary = s;
+    let merged = primary ? primary.times : [];
+    if (this.series.length > 1 && primary) {
+      let allSubset = true;
+      for (const s of this.series) {
+        if (s === primary || !s.times.length) continue;
+        if (s.times.length !== primary.times.length || s.times[0] !== primary.times[0] || s.times.at(-1) !== primary.times.at(-1)) {
+          allSubset = false; break;
+        }
+      }
+      if (!allSubset) {
+        const set = new Set(primary.times);
+        for (const s of this.series) if (s !== primary) for (let i = 0; i < s.times.length; i++) set.add(s.times[i]);
+        merged = Array.from(set).sort((a, b) => a - b);
+      } else {
+        merged = primary.times.slice();
+      }
+    } else if (primary) {
+      merged = primary.times.slice();
+    }
+    this.times = merged;
+    let step = this.barInterval > 0 ? this.barInterval : 60;
+    if (!this.barInterval && this.times.length > 1) {
       let min = Infinity;
       for (let i = 1; i < this.times.length; i++) {
         const d = this.times[i] - this.times[i - 1];
@@ -310,12 +352,20 @@ class Chart {
       if (Number.isFinite(min)) step = min;
     }
     this.barStep = Math.max(1, step);
-    if (this.time.range && old.length) {
-      const shift = lowerBound(this.times, first);
+    if (this.time.range && old.length && this.times.length) {
+      const idx = lowerBound(this.times, first);
+      const hasFirst = this.times[idx] === first;
+      const shift = hasFirst ? idx : 0;
       const follow = this.time.range.to >= old.length - 2 + (this.config.timeScale.rightOffset || 0);
       const appended = this.times.at(-1) > last ? this.times.length - old.length - shift : 0;
       const delta = shift + (follow ? Math.max(0, appended) : 0);
-      this.time.range = { from: this.time.range.from + delta, to: this.time.range.to + delta };
+      if (delta !== 0) {
+        this.time.range = { from: this.time.range.from + delta, to: this.time.range.to + delta };
+        // Keep active pan/pinch gesture anchored to the same real bars when older history prepends mid-gesture.
+        if (this.gesture?.range) {
+          this.gesture.range = { from: this.gesture.range.from + delta, to: this.gesture.range.to + delta };
+        }
+      }
     }
     this.rangeChanged = true;
   }
@@ -326,7 +376,7 @@ class Chart {
     if (this.frame == null) this.frame = requestAnimationFrame((time) => this.render(time));
   }
   context(canvas, height) {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = dprOf();
     const width = Math.round(this.width * dpr), h = Math.round(height * dpr);
     if (canvas.width !== width || canvas.height !== h) { canvas.width = width; canvas.height = h; }
     const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -389,7 +439,7 @@ class Chart {
     return {
       useMediaCoordinateSpace: (fn) => { ctx.save(); fn({ context: ctx, mediaSize: { width: this.time.width(), height: pane.height } }); ctx.restore(); },
       useBitmapCoordinateSpace: (fn) => {
-        const dpr = window.devicePixelRatio || 1;
+        const dpr = dprOf();
         ctx.save(); ctx.scale(1 / dpr, 1 / dpr);
         fn({ context: ctx, horizontalPixelRatio: dpr, verticalPixelRatio: dpr, bitmapSize: { width: this.time.width() * dpr, height: pane.height * dpr }, mediaSize: { width: this.time.width(), height: pane.height } }); ctx.restore();
       },
@@ -440,29 +490,46 @@ class Chart {
     const spacing = this.time.spacing(), body = Math.max(1, Math.min(70, spacing * 0.72));
     if (series.kind === CandlestickSeries || series.kind === BarSeries || series.kind === HistogramSeries) {
       // At extreme zoom-out combine all candles sharing a pixel, preserving OHLC extrema.
+      const wickBuckets = new Map();
+      const bodyBuckets = new Map();
+      const borderBuckets = new Map();
+      const half = body / 2;
+      const pushRect = (map, color, x, y, w, h) => {
+        let list = map.get(color);
+        if (!list) { list = []; map.set(color, list); }
+        list.push(x, y, w, h);
+      };
+      const pushLine = (map, color, x1, y1, x2, y2) => {
+        let list = map.get(color);
+        if (!list) { list = []; map.set(color, list); }
+        list.push(x1, y1, x2, y2);
+      };
       let bucket = null;
-      const paint = (point, x) => {
+      const baseCoord = series.kind === HistogramSeries ? series.priceToCoordinate(options.base ?? 0) : 0;
+      const collect = (point, x) => {
         if (!point || !finite(valueOf(point))) return;
         if (series.kind === HistogramSeries) {
-          const y = series.priceToCoordinate(point.value), base = series.priceToCoordinate(options.base ?? 0);
-          ctx.fillStyle = point.color || options.color; ctx.fillRect(Math.round(x - body / 2), Math.min(y, base), body, Math.max(1, Math.abs(y - base))); return;
+          const y = series.priceToCoordinate(point.value);
+          pushRect(bodyBuckets, point.color || options.color, Math.round(x - half), Math.min(y, baseCoord), body, Math.max(1, Math.abs(y - baseCoord)));
+          return;
         }
         const up = point.close >= point.open;
         const color = up ? (point.color || options.upColor) : (point.color || options.downColor);
         const open = series.priceToCoordinate(point.open), close = series.priceToCoordinate(point.close);
         const high = series.priceToCoordinate(point.high), low = series.priceToCoordinate(point.low);
-        ctx.lineWidth = 1; ctx.setLineDash([]);
-        ctx.strokeStyle = up ? (point.wickColor || options.wickUpColor || color) : (point.wickColor || options.wickDownColor || color);
-        if (options.wickVisible !== false || series.kind === BarSeries) { ctx.beginPath(); ctx.moveTo(x, high); ctx.lineTo(x, low); ctx.stroke(); }
-        ctx.fillStyle = color; ctx.strokeStyle = color;
+        if (options.wickVisible !== false || series.kind === BarSeries) {
+          const wc = up ? (point.wickColor || options.wickUpColor || color) : (point.wickColor || options.wickDownColor || color);
+          pushLine(wickBuckets, wc, x, high, x, low);
+        }
         if (series.kind === BarSeries) {
-          ctx.beginPath(); ctx.moveTo(x - body / 2, open); ctx.lineTo(x, open); ctx.moveTo(x, close); ctx.lineTo(x + body / 2, close); ctx.stroke();
+          pushLine(wickBuckets, color, x - half, open, x, open);
+          pushLine(wickBuckets, color, x, close, x + half, close);
         } else {
-          const y = Math.min(open, close), h = Math.max(1, Math.abs(open - close));
-          if (color !== 'transparent') ctx.fillRect(Math.round(x - body / 2), y, Math.max(1, body), h);
+          const y = Math.min(open, close), h = Math.max(1, Math.abs(open - close)), bx = Math.round(x - half), bw = Math.max(1, body);
+          if (color !== 'transparent') pushRect(bodyBuckets, color, bx, y, bw, h);
           if (options.borderVisible !== false) {
-            ctx.strokeStyle = point.borderColor || (up ? options.borderUpColor : options.borderDownColor) || color;
-            ctx.strokeRect(Math.round(x - body / 2) + 0.5, y + 0.5, Math.max(0, body - 1), Math.max(0, h - 1));
+            const bc = point.borderColor || (up ? options.borderUpColor : options.borderDownColor) || color;
+            pushRect(borderBuckets, bc, bx + 0.5, y + 0.5, Math.max(0, bw - 1), Math.max(0, h - 1));
           }
         }
       };
@@ -471,10 +538,26 @@ class Chart {
         if (spacing < 1 && series.kind !== HistogramSeries && finite(point.close)) {
           const pixel = Math.round(x);
           if (bucket?.x === pixel) { bucket.point.high = Math.max(bucket.point.high, point.high); bucket.point.low = Math.min(bucket.point.low, point.low); bucket.point.close = point.close; }
-          else { if (bucket) paint(bucket.point, bucket.x); bucket = { x: pixel, point: { ...point } }; }
-        } else paint(point, x);
+          else { if (bucket) collect(bucket.point, bucket.x); bucket = { x: pixel, point: { ...point } }; }
+        } else collect(point, x);
       }
-      if (bucket) paint(bucket.point, bucket.x);
+      if (bucket) collect(bucket.point, bucket.x);
+      ctx.lineWidth = 1; ctx.setLineDash([]);
+      for (const [color, segs] of wickBuckets) {
+        ctx.strokeStyle = color; ctx.beginPath();
+        for (let i = 0; i < segs.length; i += 4) { ctx.moveTo(segs[i], segs[i + 1]); ctx.lineTo(segs[i + 2], segs[i + 3]); }
+        ctx.stroke();
+      }
+      for (const [color, rects] of bodyBuckets) {
+        ctx.fillStyle = color; ctx.beginPath();
+        for (let i = 0; i < rects.length; i += 4) ctx.rect(rects[i], rects[i + 1], rects[i + 2], rects[i + 3]);
+        ctx.fill();
+      }
+      for (const [color, rects] of borderBuckets) {
+        ctx.strokeStyle = color; ctx.beginPath();
+        for (let i = 0; i < rects.length; i += 4) ctx.rect(rects[i], rects[i + 1], rects[i + 2], rects[i + 3]);
+        ctx.stroke();
+      }
     } else {
       const runs = []; let run = [];
       for (let i = from; i < to; i++) {
@@ -555,7 +638,7 @@ class Chart {
   label(ctx, y, text, background, side = 'right', textColor = '#fff') {
     const width = side === 'left' ? this.leftWidth() : this.rightWidth(); if (!width || !finite(y)) return;
     const x = side === 'left' ? 0 : this.width - width;
-    y = clamp(y, 9, ctx.canvas.height / (window.devicePixelRatio || 1) - 9);
+    y = clamp(y, 9, ctx.canvas.height / dprOf() - 9);
     ctx.fillStyle = background || '#343944'; ctx.fillRect(x, y - 9, width, 18);
     ctx.fillStyle = textColor; ctx.textAlign = side === 'left' ? 'right' : 'left';
     ctx.fillText(String(text), side === 'left' ? width - 6 : x + 6, y, width - 10);
@@ -822,21 +905,25 @@ class Chart {
         if (dist > gesture.maxDist) gesture.maxDist = dist;
         if (dist > 3) gesture.moved = true;
         if (dist > gesture.tapSlop) this.cancelLongPress();
-        if (this.pointers.size === 2 && gesture.distance && this.config.handleScale !== false) {
+        if (this.pointers.size === 2 && this.config.handleScale !== false) {
           this.cancelLongPress();
           this.pointerEvent = undefined;
-          gesture.pinched = true;
-          gesture.multi = true;
-          // Auto-fit during a pinch shifts the candle under the fingers; keep its price scale fixed.
-          for (const pane of this.paneList) for (const scale of pane.scales.values()) scale.config.autoScale = false;
           const [a, b] = [...this.pointers.values()];
           const rawDistance = Math.hypot(a.x - b.x, a.y - b.y);
+          const tw = Math.max(1, this.time.width());
+          const mid = clamp((a.x + b.x) / 2 - this.rect.left - this.leftWidth(), 0, tw);
+          if (!gesture.distance) {
+            gesture.distance = Math.max(24, rawDistance);
+            gesture.mid = mid;
+            gesture.range = this.time.getVisibleLogicalRange() || gesture.range;
+          }
+          gesture.pinched = true;
+          gesture.multi = true;
           const minDistance = Math.min(gesture.distance, 24);
           const distance = Math.max(minDistance, rawDistance);
           const span = this.limitSpan((gesture.range.to - gesture.range.from) * gesture.distance / distance);
-          const anchor = gesture.range.from + gesture.mid / this.time.width() * (gesture.range.to - gesture.range.from);
-          const mid = (a.x + b.x) / 2 - this.rect.left - this.leftWidth();
-          this.time.setVisibleLogicalRange({ from: anchor - mid / this.time.width() * span, to: anchor + (1 - mid / this.time.width()) * span });
+          const anchor = gesture.range.from + gesture.mid / tw * (gesture.range.to - gesture.range.from);
+          this.time.setVisibleLogicalRange({ from: anchor - mid / tw * span, to: anchor + (1 - mid / tw) * span });
         } else if (gesture.axis && this.config.handleScale !== false) {
           const { scale, low, high } = gesture.axis, factor = Math.exp((event.clientY - gesture.y) / 150), mid = (low + high) / 2;
           scale.config.autoScale = false; scale.low = mid - (high - low) / 2 * factor; scale.high = mid + (high - low) / 2 * factor; this.invalidate();
@@ -851,10 +938,11 @@ class Chart {
           } else this.pointerEvent = event;
           this.invalidate('overlay');
         } else if (this.config.handleScroll !== false && this.pointers.size === 1 && dist > gesture.tapSlop) {
-          const dx = (event.clientX - gesture.x) / this.time.width() * (gesture.range.to - gesture.range.from);
+          const tw = Math.max(1, this.time.width());
+          const dx = (event.clientX - gesture.x) / tw * (gesture.range.to - gesture.range.from);
           this.time.setVisibleLogicalRange({ from: gesture.range.from - dx, to: gesture.range.to - dx });
           const dy = event.clientY - gesture.y;
-          if (gesture.price && dy) {
+          if (gesture.price && Math.abs(dy) > 8) {
             const { scale, low, high, height } = gesture.price;
             const shift = dy * (high - low) / height;
             scale.config.autoScale = false; scale.low = low + shift; scale.high = high + shift;
@@ -941,14 +1029,14 @@ class Chart {
       if (this.config.handleScale === false) return;
       event.preventDefault(); this.motion = null; this.rect = this.root.getBoundingClientRect();
       const range = this.time.getVisibleLogicalRange(); if (!range) return;
-      const x = clamp(event.clientX - this.rect.left - this.leftWidth(), 0, this.time.width());
+      const tw = Math.max(1, this.time.width());
+      const x = clamp(event.clientX - this.rect.left - this.leftWidth(), 0, tw);
       if (Math.abs(event.deltaX) > Math.abs(event.deltaY) && this.config.handleScroll !== false) {
         const delta = event.deltaX / this.time.spacing(); this.time.setVisibleLogicalRange({ from: range.from + delta, to: range.to + delta });
       } else {
-        for (const pane of this.paneList) for (const scale of pane.scales.values()) scale.config.autoScale = false;
         const span = this.limitSpan((range.to - range.from) * Math.exp(clamp(event.deltaY, -100, 100) * 0.002));
-        const anchor = range.from + x / this.time.width() * (range.to - range.from);
-        this.time.setVisibleLogicalRange({ from: anchor - span * x / this.time.width(), to: anchor + span * (1 - x / this.time.width()) });
+        const anchor = range.from + x / tw * (range.to - range.from);
+        this.time.setVisibleLogicalRange({ from: anchor - span * x / tw, to: anchor + span * (1 - x / tw) });
       }
     }, { signal, passive: false });
     this.root.addEventListener('dblclick', (event) => {
@@ -969,23 +1057,41 @@ class Chart {
   advanceMotion(time) {
     const motion = this.motion, dt = Math.min(40, Math.max(0, time - motion.time)); motion.time = time;
     const delta = motion.velocity * dt / this.time.spacing(), range = this.time.range;
-    if (range) { this.time.range = { from: range.from - delta, to: range.to - delta }; this.rangeChanged = true; this.fullDirty = true; }
+    if (range) {
+      const next = this.time.clampRange({ from: range.from - delta, to: range.to - delta });
+      if (Math.abs(next.from - range.from) < 1e-6) this.motion = null;
+      this.time.range = next; this.rangeChanged = true; this.fullDirty = true;
+    }
     motion.velocity *= Math.exp(-dt / 180);
     if (Math.abs(motion.velocity) < 0.01) this.motion = null;
   }
   takeScreenshot(includeCrosshair = false) {
     if (this.frame != null) { cancelAnimationFrame(this.frame); this.frame = null; }
     this.fullDirty = true; this.render(performance.now());
-    const dpr = window.devicePixelRatio || 1, canvas = document.createElement('canvas');
+    const dpr = dprOf(), canvas = document.createElement('canvas');
     canvas.width = Math.round(this.width * dpr); canvas.height = Math.round(this.height * dpr);
     const ctx = canvas.getContext('2d');
     for (const pane of this.paneList) { ctx.drawImage(pane.base, 0, pane.top * dpr); if (includeCrosshair) ctx.drawImage(pane.overlay, 0, pane.top * dpr); }
     ctx.drawImage(this.timeCanvas, 0, (this.height - 28) * dpr); return canvas;
   }
   remove() {
-    this.removed = true; this.cancelLongPress(); cancelAnimationFrame(this.frame); this.observer.disconnect(); this.events.abort();
-    for (const series of this.series) for (const primitive of series.primitives) primitive.detached?.();
-    this.root.remove(); this.series = []; this.paneList = []; this.crosshairListeners.clear();
+    this.removed = true; this.motion = null; this.cancelLongPress(); cancelAnimationFrame(this.frame);
+    this.observer.disconnect(); this.events.abort();
+    for (const series of this.series) {
+      for (const primitive of series.primitives) primitive.detached?.();
+      series.primitives.clear(); series.lines.clear(); series.markerLayers.clear();
+      series.points = []; series.times = [];
+    }
+    for (const pane of this.paneList) {
+      pane.base.width = 0; pane.base.height = 0;
+      pane.overlay.width = 0; pane.overlay.height = 0;
+      pane.scales.clear(); pane.watermarks.clear();
+    }
+    this.timeCanvas.width = 0; this.timeCanvas.height = 0;
+    this.pointers.clear(); this.gesture = null; this.times = [];
+    this.time.listeners.clear(); this.time.timeListeners.clear();
+    this.clickListeners.clear(); this.crosshairListeners.clear();
+    this.root.remove(); this.series = []; this.paneList = [];
   }
 }
 

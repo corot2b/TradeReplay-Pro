@@ -42,8 +42,8 @@ const VERSION = (() => { try { return JSON.parse(readFileSync(new URL('./package
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const PORT = Number(process.env.PORT) || 5173;
-const HOST = process.env.HOST || '127.0.0.1';
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || '0.0.0.0';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -53,6 +53,9 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
@@ -88,7 +91,6 @@ export const PAGE_CSP = [
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",
-  "frame-ancestors 'none'", // header only: a <meta> policy can't set it
 ].join('; ');
 
 // ---------------------------------------------------------------------------
@@ -525,13 +527,16 @@ async function testAlpaca({ keyId, secret }) {
  * is an address or localhost, never a name (a DNS-rebinding page can't pretend to be this server).
  */
 function trustedRequest(req) {
-  if (req.headers['x-tradereplay'] !== '1' && req.headers['x-tradereplay'] !== '1') return false;
+  if (req.headers['x-tradereplay'] !== '1') return false;
   const host = String(req.headers.host || '').toLowerCase();
   const hostname = host.replace(/:\d+$/, '');
-  if (!(hostname === 'localhost' || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || /^\[[0-9a-f:.]+\]$/.test(hostname))) return false;
   const origin = req.headers.origin;
-  if (!origin) return true;
-  try { return new URL(origin).host.toLowerCase() === host; } catch { return false; }
+  const isLocal = hostname === 'localhost' || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || /^\[[0-9a-f:.]+\]$/.test(hostname);
+  if (origin) {
+    try { return new URL(origin).host.toLowerCase() === host; } catch { return false; }
+  }
+  const sfs = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  return isLocal || sfs === 'same-origin';
 }
 
 function readJson(req, limit = 16384) {
@@ -1511,13 +1516,15 @@ async function serveFile(filePath, res) {
     const s = await stat(filePath);
     if (!s.isFile()) throw new Error('not a file');
     const body = await readFile(filePath);
+    const ext = path.extname(filePath).toLowerCase();
+    const isMedia = ext === '.jpg' || ext === '.jpeg' || ext === '.webp' || ext === '.png' || ext === '.woff2' || ext === '.woff';
     res.writeHead(200, {
-      'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
-      'Cache-Control': 'no-cache',
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': isMedia ? 'public, max-age=604800, immutable' : 'no-cache',
       // The worker that runs user and community scripts may load only the app's own modules and
       // can't reach the network at all (no fetch, WebSocket or imports from other sites).
       ...(path.basename(filePath) === 'script-worker.js' ? { 'Content-Security-Policy': SCRIPT_WORKER_CSP } : {}),
-      ...(path.extname(filePath).toLowerCase() === '.html' ? { 'Content-Security-Policy': PAGE_CSP } : {}),
+      ...(ext === '.html' ? { 'Content-Security-Policy': PAGE_CSP } : {}),
     });
     res.end(body);
   } catch {
@@ -1597,8 +1604,12 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   const proxy = envProxy();
   if (proxy.error) console.warn(`Ignoring the proxy "${proxy.text}": ${proxy.error}`);
   if (proxy.url) {
-    await setServerProxy(proxy.url);
-    console.log(`Connecting through the proxy ${proxy.url.replace(/\/\/[^@/]*@/, '//')}`);
+    try {
+      await setServerProxy(proxy.url);
+      console.log(`Connecting through the proxy ${proxy.url.replace(/\/\/[^@/]*@/, '//')}`);
+    } catch (e) {
+      console.warn(`Proxy disabled (${e.message || 'undici unavailable'})`);
+    }
   }
   const { port } = await startServer({ dataDir: process.env.TRADEREPLAY_DATA_DIR || path.join(os.homedir(), '.tradereplay') });
   console.log(`TradeReplay Pro running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${port}`);

@@ -8,10 +8,16 @@
   place-items: center;
   padding: 18px;
   background:
-    radial-gradient(ellipse 64% 48% at 85% 8%, color-mix(in srgb, var(--accent, #2563EB) 14%, transparent), transparent 70%),
-    radial-gradient(ellipse 52% 44% at 10% 88%, color-mix(in srgb, var(--up, #10B981) 8%, transparent), transparent 72%),
+    linear-gradient(180deg, rgba(8, 10, 14, 0.62) 0%, rgba(8, 10, 14, 0.78) 60%, rgba(8, 10, 14, 0.90) 100%),
+    url('../assets/images/auth_backdrop_desk_1797615305899.jpg') center / cover no-repeat,
     var(--bg, #0A0B0E);
   color: var(--text, #E5E7EB);
+}
+:root[data-theme="light"] .auth-overlay {
+  background:
+    linear-gradient(180deg, rgba(244, 246, 250, 0.72) 0%, rgba(244, 246, 250, 0.84) 65%, rgba(244, 246, 250, 0.94) 100%),
+    url('../assets/images/auth_backdrop_desk_1797615305899.jpg') center / cover no-repeat,
+    var(--bg, #F4F6FA);
 }
 .auth-overlay[hidden] { display: none; }
 
@@ -42,10 +48,10 @@
   display: block;
   width: 170px;
   height: auto;
-  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.35));
+  filter: none;
 }
 [data-theme="light"] .auth-logo {
-  filter: brightness(0.62) contrast(1.05) drop-shadow(0 6px 16px rgba(0, 0, 0, 0.18));
+  filter: brightness(0.55) contrast(1.08);
 }
 .auth-title-sr {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
