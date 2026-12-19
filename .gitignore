@@ -11,4 +11,7 @@ src-tauri/gen/
 *.apk
 *.aab
 Cargo.lock
+public/assets/aistudio/
+.playwright-cli/
+
 
