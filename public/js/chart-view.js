@@ -3461,8 +3461,17 @@ export class ChartView {
   /** Loads pre-start context + the session's window and starts replaying at its start (or saved cursor). */
   async startSessionReplay(session) {
     if (!session || !this.feed) return;
-    const start = utcSeconds(session.startDate);
-    if (start == null) return;
+    let start = utcSeconds(session.startDate);
+    if (start == null) {
+      // Older or seeded sessions without startDate still launch into true isolated replay mode.
+      const fallbackPool = this.sessionPool || this.bars || [];
+      if (fallbackPool.length) {
+        const backIdx = Math.max(0, fallbackPool.length - Math.min(200, Math.max(1, Math.floor(fallbackPool.length * 0.6))));
+        start = this.utcAt(fallbackPool[backIdx].time);
+      } else {
+        start = Math.floor(Date.now() / 1000) - Math.max(this.tf.sec * 120, 5 * DAY);
+      }
+    }
     const visibleRange = this._pendingVisibleUtc;
     this._fillRestoredWindow = false;
     const end = utcSeconds(session.endDate, true);
@@ -3615,14 +3624,15 @@ export class ChartView {
     this.viewResetPending = null; // this view replaces the latest-bars one
     this.chart.timeScale().setVisibleLogicalRange({ from: i - width * 0.8, to: i + width * 0.2 });
     this.replay.clock = opts.clock ?? this.replayClock();
+    // Update any resumed mid-candle forming bar before notifying trading so the initial replay price matches the clock.
+    if (step < this.tf.sec || this.replay.clock > this.replayClock()) {
+      this.updateReplayMicro(this.replay);
+      if (step < this.tf.sec) {
+        this.loadReplayMicro(this.replay, this.utcAt(this.bars[this.bars.length - 1].time));
+      }
+    }
     this.setStatus('replay');
     this.hooks.onReplay?.(this, 'start');
-    // A slower step than the chart's timeframe moves the forming candle from finer bars (when
-    // available) and falls back to intra-candle progression so every step tick animates live.
-    if (step < this.tf.sec) {
-      this.loadReplayMicro(this.replay, this.utcAt(this.bars[this.bars.length - 1].time));
-      this.updateReplayMicro(this.replay);
-    }
   }
 
   /** Reveals every candle up to `last`, replacing any partially drawn one. */
@@ -4145,9 +4155,7 @@ export class ChartView {
     const tz = this.meta.tzOffset || 0;
     let i = bars.length - 1;
     while (i >= 0 && bars[i].time - tz + this.tf.sec > clock + 1) i--;
-    if (i < 0) {
-      throw new Error(t('chart.replay.noCandles', { tf: this.tf.label }));
-    }
+    if (i < 0) throw new Error(t('chart.replay.noCandles', { tf: this.tf.label }));
     this.pauseReplay();
     this.closeReplayMicro(this.replay);
     this.replay.all = bars;

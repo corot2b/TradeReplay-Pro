@@ -118,6 +118,7 @@ export function normalizeTrade(raw, index = 0) {
   return {
     index,
     id: raw.id ?? raw.ticket ?? `t${index}`,
+    rawId: raw.rawId ?? null,
     symbol: String(raw.symbol || '—'),
     side: side === 'sell' || side === 'short' ? 'sell' : 'buy',
     qty: Number(raw.qty ?? raw.volume) || 0,
@@ -226,10 +227,11 @@ export function computeMetrics(rawTrades, options = {}) {
     .filter(Boolean)
     .sort((a, b) => (a.closeTime - b.closeTime) || (a.index - b.index));
 
-  // Duplicate ids (e.g. one position re-sent by the connector) must not double-count.
+  // Duplicate ids (e.g. one position re-sent by the connector) must not double-count,
+  // while identically numbered trades from different sessions (both `t2`) must both be kept.
   const seen = new Set();
   const trades = normalized.filter((t) => {
-    const key = String(t.id);
+    const key = t.sessionId ? `${t.sessionId}::${t.rawId ?? t.id}` : String(t.rawId ?? t.id);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

@@ -494,8 +494,9 @@ function applyLayout(id) {
     views.push(v);
     if (refReplayLead?.session) {
       v.beginSession({ ...refReplayLead.session, symbol: v.state.symbol, tf: v.state.tf, cursor: refReplayLead.replayCursor() });
+    } else {
+      v.load();
     }
-    v.load();
   }
   chartsEl.dataset.layout = layout.id;
   paneSizes = validSizes(layout, savedSizes[layout.id]);
@@ -2556,14 +2557,8 @@ if (!POPOUT) {
           if (session.tf && tfIdOf(session.tf)) {
             activeView.setTimeframe(tfIdOf(session.tf));
           }
-          if (session.balance && trading?.live) {
-            trading.live.reset({
-              balance: session.balance,
-              ...(session.leverage != null ? { leverage: session.leverage } : {}),
-              ...(session.enforceMargin != null ? { enforceMargin: Boolean(session.enforceMargin) } : {}),
-            });
-          }
           // Bind the session's period and resume from its saved cursor (if any) once data is in.
+          // Replay panes use their own isolated view.replayAccount, so never wipe live paper trades here.
           activeView.beginSession(session);
           if (syncSettings().replay) {
             const syncSym = syncSettings().symbol;
@@ -2587,9 +2582,10 @@ if (!POPOUT) {
     },
   });
   const dashBtn = $('#dash-btn');
-  trading.onClosedTrade = (acct, trade) => {
-    if (acct !== sessionView?.replayAccount && acct !== trading.live) return;
-    dashboard?.recordTrade(trade);
+  trading.onClosedTrade = (acct, trade, ownerView = null) => {
+    const view = ownerView || views.find((v) => v?.replayAccount === acct) || (acct === sessionView?.replayAccount ? sessionView : null);
+    if (!view && acct !== trading.live) return;
+    dashboard?.recordTrade(trade, { sessionId: view?.session?.id || null });
     dashboard?.checkpoint();
   };
   dashBtn?.addEventListener('click', () => dashboard.show());

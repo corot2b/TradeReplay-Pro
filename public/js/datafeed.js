@@ -659,7 +659,7 @@ class YahooFeed {
   // the overnight bars, which may download from Alpaca with the user's key. Not to another server (apiBase):
   // a custom header there needs a CORS preflight, which the server refuses.
   chartInit() {
-    return settings.apiBase.trim() ? undefined : { headers: { 'X-Wickline': '1' } };
+    return settings.apiBase.trim() ? undefined : { headers: { 'X-TradeReplay': '1' } };
   }
 
   async loadInitial() {

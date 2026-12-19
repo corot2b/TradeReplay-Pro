@@ -1742,6 +1742,9 @@ export function startServer({ port = PORT, host = HOST, dataDir = null } = {}) {
   }
   return new Promise((resolve, reject) => {
     const server = http.createServer(handleRequest);
+    server.headersTimeout = 65000;
+    server.keepAliveTimeout = 65000;
+    server.requestTimeout = 0; // Keep SSE streams open (/api/yahoo/stream, /api/oanda/stream)
     server.once('error', reject);
     server.listen(port, host, () => resolve({ server, port: server.address().port, db: backendDb }));
   });
@@ -1762,6 +1765,21 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       console.warn(`Proxy disabled (${e.message || 'undici unavailable'})`);
     }
   }
-  const { port } = await startServer({ dataDir: process.env.TRADEREPLAY_DATA_DIR || path.join(os.homedir(), '.tradereplay') });
+  const { server, port, db } = await startServer({ dataDir: process.env.TRADEREPLAY_DATA_DIR || path.join(os.homedir(), '.tradereplay') });
   console.log(`Backframe running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${port}`);
+  let shuttingDown = false;
+  const shutdown = (sig) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Received ${sig}, shutting down cleanly...`);
+    const forceTimer = setTimeout(() => process.exit(0), 5000);
+    forceTimer.unref?.();
+    server.close(() => {
+      try { db?.close?.(); } catch {}
+      clearTimeout(forceTimer);
+      process.exit(0);
+    });
+  };
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }

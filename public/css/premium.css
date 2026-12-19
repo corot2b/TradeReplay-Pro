@@ -195,12 +195,12 @@ button { letter-spacing: inherit; }
 }
 .brand:hover { background: var(--hover); }
 .brand-logo {
-  width: auto; height: 24px;
-  border-radius: 0;
+  width: 24px; height: 24px;
+  border-radius: 6px;
   filter: none;
 }
 [data-theme="light"] .brand-logo {
-  filter: brightness(0.62) contrast(1.05);
+  filter: none;
 }
 .brand-pro {
   display: inline-block; margin-left: 6px; padding: 2px 5px 1px;

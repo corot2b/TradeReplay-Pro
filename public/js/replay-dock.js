@@ -9,7 +9,7 @@ import { REPLAY_STEPS, REPLAY_SPEEDS } from './chart-view.js';
 
 const POSITION_KEY = 'replayDockPosition';
 const CUSTOM_JUMP_KEY = 'replayCustomJump';
-export const DEFAULT_REPLAY_DOCK = { x: 16, y: 112 };
+export const DEFAULT_REPLAY_DOCK = { x: 16, y: 152 };
 const DEFAULT_CUSTOM_JUMP = { name: 'Custom', hour12: 9, minute: 30, ampm: 'AM' };
 
 const GRIP = '<svg viewBox="0 0 12 24" width="14" height="24" aria-hidden="true" fill="currentColor">'

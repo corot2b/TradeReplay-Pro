@@ -34,7 +34,7 @@ function readAuthToken() {
 
 function saveAuthToken(token) {
   try {
-    if (token) {
+    if (token && isRemoteServer()) {
       localStorage.setItem(AUTH_TOKEN_KEY, token);
       localStorage.setItem(AUTH_BASE_KEY, normBase(effectiveApiBase()));
     } else {
@@ -503,8 +503,8 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
             </div>
             <div class="auth-pane">
               <div class="auth-brand">
-                <img src="logo-full.png" alt="" class="auth-logo" width="150" height="80">
-                <span id="auth-title" class="auth-title-sr">Backframe</span>
+                <img src="logo-mark.png" alt="" class="auth-logo" width="34" height="34">
+                <span id="auth-title" class="auth-title-text">Backframe</span>
               </div>
               <p class="auth-sub">To log in and sync your workspace, enter your Backframe server URL below or stay in on-device mode.</p>
               <form class="auth-form auth-connect-form" novalidate>
@@ -590,8 +590,8 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
           </div>
           <div class="auth-pane">
             <div class="auth-brand">
-              <img src="logo-full.png" alt="" class="auth-logo" width="146" height="78">
-              <span id="auth-title" class="auth-title-sr">Backframe</span>
+              <img src="logo-mark.png" alt="" class="auth-logo" width="34" height="34">
+              <span id="auth-title" class="auth-title-text">Backframe</span>
             </div>
             ${remoteServer ? `<div class="auth-server-pill">Server connected: <b>${esc(activeBase)}</b></div>` : ''}
             <p class="auth-sub">${isSignup ? 'Create your account to save all charts, sessions, profile &amp; trades.' : 'Log in to access your saved charts, drawings, sessions and trades.'}</p>
@@ -799,6 +799,7 @@ export async function changeAccountPassword({ oldPassword, newPassword, confirmP
     body: { oldPassword, newPassword, confirmPassword },
   });
   if (!res.ok) throw new Error(res.data?.error || 'Could not change password.');
+  if (res.data?.token) saveAuthToken(res.data.token);
   return true;
 }
 

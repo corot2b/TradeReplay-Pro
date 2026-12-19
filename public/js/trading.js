@@ -137,6 +137,7 @@ export class TradingPanel {
     this.saveTimer = null;
     this.stream = evaluate ? new QuoteStream((full, q) => this.onQuote(full, q.price), { useCredits: true }) : null;
     this.streamed = new Set();
+    this._syncQueues = new Map();
 
     const workspace = $('.workspace') || document.body;
     this.orderDrawer = new OrderDrawer({
@@ -254,19 +255,72 @@ export class TradingPanel {
     store.set(`replayPaper_${view.session.id}`, view.replayAccount.toJSON());
   }
 
-  _syncBackend(view, acct, action, body) {
-    if (!this.evaluate || acct !== this.accountFor(view)) return;
-    const scope = this.scopeFor(view);
-    const snapBefore = acct.toJSON();
-    backendTradingCall(action, { scope, leverage: acct.settings.leverage, enforceMargin: acct.settings.enforceMargin, ...body }).then((res) => {
-      if (!res || res.ok) return;
-      // Server rejected (e.g. Prop drawdown breached): roll back local optimistic state.
-      Object.assign(acct, new PaperAccount(snapBefore.settings, snapBefore));
-      if (res.error) this.toast(res.error);
-      this.save(true);
-      this._saveReplayAccount(view);
-      this.refresh(true);
-    }).catch(() => {});
+  _enqueueSync(scope, task) {
+    const prev = this._syncQueues.get(scope) || Promise.resolve();
+    const next = prev.catch(() => {}).then(task);
+    this._syncQueues.set(scope, next);
+    next.finally(() => {
+      if (this._syncQueues.get(scope) === next) this._syncQueues.delete(scope);
+    });
+    return next;
+  }
+
+  _ownerViewFor(acct, fallback = null) {
+    if (fallback?.replayAccount === acct) return fallback;
+    if (acct === this.live) return null;
+    const views = this.getViews?.() || [];
+    return views.find((v) => v?.replayAccount === acct) || (this.view?.replayAccount === acct ? this.view : null);
+  }
+
+  _syncBackend(view, acct, action, body, snapBefore = null) {
+    if (!this.evaluate || (acct !== this.live && acct !== this._ownerViewFor(acct, view)?.replayAccount)) return;
+    const ownerView = this._ownerViewFor(acct, view);
+    const scope = acct === this.live ? 'live' : this.scopeFor(ownerView);
+    const rollbackSnap = snapBefore || acct.toJSON();
+    return this._enqueueSync(scope, async () => {
+      try {
+        const res = await backendTradingCall(action, {
+          scope,
+          leverage: acct.settings.leverage,
+          enforceMargin: acct.settings.enforceMargin,
+          ...body,
+        });
+        if (!res || res.ok) return res;
+        // Server rejected (e.g. Prop drawdown breached): roll back local optimistic state.
+        Object.assign(acct, new PaperAccount(rollbackSnap.settings, rollbackSnap));
+        if (res.error) this.toast(res.error);
+        if (acct === this.live) this.save(true);
+        else this._saveReplayAccount(ownerView);
+        this.refresh(true);
+        return res;
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  _syncPassiveFills(acct, ownerView, fills, closedTrades) {
+    if (!this.evaluate || !fills.length) return;
+    const scope = acct === this.live ? 'live' : this.scopeFor(ownerView);
+    const payload = {
+      scope,
+      fills,
+      trades: closedTrades,
+      account: acct.toJSON(),
+      leverage: acct.settings.leverage,
+      enforceMargin: acct.settings.enforceMargin,
+    };
+    return this._enqueueSync(scope, async () => {
+      try {
+        const res = await backendTradingCall('sync-fills', payload);
+        if (res?.propStatus?.status === 'breached' && res.propStatus.reason) {
+          this.toast(res.propStatus.reason);
+        }
+        return res;
+      } catch {
+        return null;
+      }
+    });
   }
 
   onReplay(view, event, payload) {
@@ -291,20 +345,24 @@ export class TradingPanel {
       const start = view.utcAt(payload.time);
       const end = start + view.tf.sec;
       const fills = advanceReplayAccount(view, acct, end);
-      this.handleFills(acct, fills);
+      this.handleFills(acct, fills, { view });
     } else if (event === 'clock' && view.replayAccount && view.lastBar) {
       const acct = view.replayAccount;
       const px = view.lastBar.close;
       if (Number.isFinite(px) && payload > (acct.clock ?? 0)) {
         const fills = advanceReplayAccount(view, acct, payload);
-        if (fills.length) this.handleFills(acct, fills);
+        if (fills.length) this.handleFills(acct, fills, { view });
       } else if (Number.isFinite(px)) {
+        if (Number.isFinite(payload) && payload < (acct.clock ?? Infinity)) {
+          acct.clock = payload;
+        }
         acct.last[sym] = px;
       }
     } else if (event === 'resume' && view.replayAccount) {
       view.replayAccount.last[sym] = view.lastBar?.close;
     } else if (event === 'stop') {
       const acct = view.replayAccount;
+      this._saveReplayAccount(view);
       view.replayAccount = null;
       if (payload) this.toast(payload);
       else if (acct && (acct.trades.length || Object.keys(acct.positions).length)) {
@@ -338,19 +396,10 @@ export class TradingPanel {
     if (!res.ok) { this.toast(res.error); return res; }
     if (!res.fills.length) {
       this.toast(t(sideType('trade.toast.placed.', o.side, o.type), { qty: fmtQty(o.qty), symbol: displayTicker(view.state.symbol), price: fmtPrice(res.order.price, view.meta?.precision) }));
-      this.changed(acct);
-    } else this.handleFills(acct, res.fills, true);
+      this.changed(acct, view);
+    } else this.handleFills(acct, res.fills, { view, skipBackendSync: true });
     if (acct === this.accountFor(view)) {
-      const scope = this.scopeFor(view);
-      backendTradingCall('order', { scope, order: orderIn, atPrice: at.price, time: at.time, leverage: acct.settings.leverage, enforceMargin: acct.settings.enforceMargin }).then((srv) => {
-        if (srv && srv.ok === false) {
-          Object.assign(acct, new PaperAccount(snap.settings, snap));
-          if (srv.error) this.toast(srv.error);
-          this.save(true);
-          this._saveReplayAccount(view);
-          this.refresh(true);
-        }
-      }).catch(() => {});
+      this._syncBackend(view, acct, 'order', { order: orderIn, atPrice: at.price, time: at.time }, snap);
     }
     return res;
   }
@@ -394,18 +443,19 @@ export class TradingPanel {
       return;
     }
     const acct = this.accountFor(view);
+    const snapBefore = acct.toJSON();
     let res;
     if (kind === 'sl' || kind === 'tp') {
       res = acct.setBracket(key, { [kind]: price });
-      if (res?.ok) this._syncBackend(view, acct, 'bracket', { symbol: key, [kind]: price });
+      if (res?.ok) this._syncBackend(view, acct, 'bracket', { symbol: key, [kind]: price }, snapBefore);
     } else if (kind === 'ord') {
       const at = { price: this.priceOf(view), time: this.timeOf(view) };
       res = acct.modifyOrder(key, { price }, at);
-      if (res?.ok) this._syncBackend(view, acct, 'modify', { id: key, changes: { price }, atPrice: at.price, time: at.time });
+      if (res?.ok) this._syncBackend(view, acct, 'modify', { id: key, changes: { price }, atPrice: at.price, time: at.time }, snapBefore);
     }
     if (res && !res.ok) this.toast(res.error);
-    if (res?.fills?.length) this.handleFills(acct, res.fills, true);
-    else this.changed(acct);
+    if (res?.fills?.length) this.handleFills(acct, res.fills, { view, skipBackendSync: true });
+    else this.changed(acct, view);
   }
 
   /** Direct chart pill / tap actions (set-sl, set-tp, clear-sl, clear-tp, close, cancel). */
@@ -416,17 +466,19 @@ export class TradingPanel {
     if (act.kind === 'set-sl' || act.kind === 'set-tp') {
       const key = act.kind.slice(4);
       const rounded = this.roundPrice(sym, act.price);
+      const snapBefore = acct.toJSON();
       const r = acct.setBracket(sym, { [key]: rounded });
       if (!r.ok) { this.toast(r.error); return; }
-      this._syncBackend(view, acct, 'bracket', { symbol: sym, [key]: rounded });
-      this.changed(acct);
+      this._syncBackend(view, acct, 'bracket', { symbol: sym, [key]: rounded }, snapBefore);
+      this.changed(acct, view);
       return;
     }
     if (act.kind === 'clear-sl' || act.kind === 'clear-tp') {
       const field = act.kind.slice(6);
+      const snapBefore = acct.toJSON();
       acct.setBracket(sym, { [field]: null });
-      this._syncBackend(view, acct, 'bracket', { symbol: sym, [field]: null });
-      this.changed(acct);
+      this._syncBackend(view, acct, 'bracket', { symbol: sym, [field]: null }, snapBefore);
+      this.changed(acct, view);
       return;
     }
     if (act.kind === 'clear-prev-sl' || act.kind === 'clear-prev-tp') {
@@ -443,45 +495,57 @@ export class TradingPanel {
         });
         if (!ok) return;
       }
+      const snapBefore = acct.toJSON();
       const at = { price: this.priceOf(view), time: this.timeOf(view) };
       const r = acct.closePosition(sym, at);
       if (!r.ok) this.toast(r.error);
       else {
-        this._syncBackend(view, acct, 'close', { symbol: sym, atPrice: at.price, time: at.time });
-        this.handleFills(acct, r.fills);
+        this._syncBackend(view, acct, 'close', { symbol: sym, atPrice: at.price, time: at.time }, snapBefore);
+        this.handleFills(acct, r.fills, { view, skipBackendSync: true });
       }
       return;
     }
     if (act.kind === 'cancel' && act.id) {
+      const snapBefore = acct.toJSON();
       acct.cancelOrder(act.id);
-      this._syncBackend(view, acct, 'cancel', { id: act.id });
-      this.changed(acct);
+      this._syncBackend(view, acct, 'cancel', { id: act.id }, snapBefore);
+      this.changed(acct, view);
     }
   }
 
-  handleFills(acct, fills) {
+  handleFills(acct, fills, opts = {}) {
+    const ownerView = this._ownerViewFor(acct, opts?.view || null);
+    const closedTrades = [];
     for (const f of fills) {
       if (f.kind === 'breakeven') {
-        this.toast(t('trade.toast.breakeven', { price: fmtPrice(f.price, this.view?.meta?.precision) }));
+        this.toast(t('trade.toast.breakeven', { price: fmtPrice(f.price, (ownerView || this.view)?.meta?.precision) }));
         continue;
       }
-      if (f.trade && this.onClosedTrade) {
+      if (f.trade) {
         const trade = acct.trades.findLast((x) => x.id === f.trade);
-        if (trade) this.onClosedTrade(acct, trade);
+        if (trade) {
+          closedTrades.push(trade);
+          if (this.onClosedTrade) this.onClosedTrade(acct, trade, ownerView);
+        }
       }
       if (f.rejected) { this.toast(t('trade.toast.rejected', { qty: fmtQty(f.order.qty), symbol: displayTicker(f.symbol) })); continue; }
       const why = WHY[f.reason];
-      const vars = { qty: fmtQty(f.qty), symbol: displayTicker(f.symbol), price: fmtPrice(f.price, this.view?.meta?.precision), why };
+      const vars = { qty: fmtQty(f.qty), symbol: displayTicker(f.symbol), price: fmtPrice(f.price, (ownerView || this.view)?.meta?.precision), why };
       if (f.side === 'buy') this.toast(why ? t('trade.toast.boughtWhy', vars) : t('trade.toast.bought', vars));
       else this.toast(why ? t('trade.toast.soldWhy', vars) : t('trade.toast.sold', vars));
     }
-    if (fills.length) this.changed(acct);
-    else this.refresh();
+    if (fills.length) {
+      this.changed(acct, ownerView);
+      if (!opts?.skipBackendSync) this._syncPassiveFills(acct, ownerView, fills, closedTrades);
+    } else this.refresh();
   }
 
-  changed(acct) {
+  changed(acct, view = null) {
     if (acct === this.live) { this.save(); this.syncStream(); }
-    else if (acct === this.view?.replayAccount) { this._saveReplayAccount(this.view); }
+    else {
+      const ownerView = this._ownerViewFor(acct, view);
+      if (ownerView) this._saveReplayAccount(ownerView);
+    }
     this.refresh(true);
   }
 
@@ -690,36 +754,75 @@ export class TradingPanel {
     if (act === 'new-order') { this.orderDrawer?.open(); return; }
     if (act === 'open') { this.onPick(sym); return; }
     if (view?.replayPick && acct !== this.live) { this.toast(t('trade.toast.pickStart')); return; }
-    if (act === 'close') { const o = at(sym); const r = acct.closePosition(sym, o); if (!r.ok) this.toast(r.error); else { this._syncBackend(view, acct, 'close', { symbol: sym, atPrice: o.price, time: o.time }); this.handleFills(acct, r.fills); } return; }
-    if (act === 'close-all') {
-      const syms = Object.keys(acct.positions);
-      const tNow = this.timeOf(view);
-      this.handleFills(acct, acct.closeAll({ time: tNow }));
-      for (const s of syms) this._syncBackend(view, acct, 'close', { symbol: s, time: tNow });
+    if (act === 'close') {
+      const snapBefore = acct.toJSON();
+      const o = at(sym);
+      const r = acct.closePosition(sym, o);
+      if (!r.ok) this.toast(r.error);
+      else {
+        this._syncBackend(view, acct, 'close', { symbol: sym, atPrice: o.price, time: o.time }, snapBefore);
+        this.handleFills(acct, r.fills, { view, skipBackendSync: true });
+      }
       return;
     }
-    if (act === 'cancel') { acct.cancelOrder(b.dataset.id); this._syncBackend(view, acct, 'cancel', { id: b.dataset.id }); this.changed(acct); return; }
-    if (act === 'cancel-all') { acct.cancelAll(); this._syncBackend(view, acct, 'cancel', { id: '*' }); this.changed(acct); return; }
-    if (act === 'clear-sl' || act === 'clear-tp') { const k = act.slice(6); acct.setBracket(sym, { [k]: null }); this._syncBackend(view, acct, 'bracket', { symbol: sym, [k]: null }); this.changed(acct); return; }
+    if (act === 'close-all') {
+      const syms = Object.keys(acct.positions);
+      if (!syms.length) return;
+      const snapBefore = acct.toJSON();
+      const tNow = this.timeOf(view);
+      const atPrices = {};
+      for (const s of syms) {
+        const px = view?.state.symbol === s ? this.priceOf(view) : acct.last[s];
+        if (Number.isFinite(px)) atPrices[s] = px;
+      }
+      const fills = acct.closeAll({ atPrices, time: tNow });
+      this._syncBackend(view, acct, 'close-all', { atPrices, time: tNow }, snapBefore);
+      this.handleFills(acct, fills, { view, skipBackendSync: true });
+      return;
+    }
+    if (act === 'cancel') {
+      const snapBefore = acct.toJSON();
+      acct.cancelOrder(b.dataset.id);
+      this._syncBackend(view, acct, 'cancel', { id: b.dataset.id }, snapBefore);
+      this.changed(acct, view);
+      return;
+    }
+    if (act === 'cancel-all') {
+      const snapBefore = acct.toJSON();
+      acct.cancelAll();
+      this._syncBackend(view, acct, 'cancel', { id: '*' }, snapBefore);
+      this.changed(acct, view);
+      return;
+    }
+    if (act === 'clear-sl' || act === 'clear-tp') {
+      const k = act.slice(6);
+      const snapBefore = acct.toJSON();
+      acct.setBracket(sym, { [k]: null });
+      this._syncBackend(view, acct, 'bracket', { symbol: sym, [k]: null }, snapBefore);
+      this.changed(acct, view);
+      return;
+    }
     if (act === 'add-sl' || act === 'add-tp') {
       const p = acct.positions[sym];
       const last = acct.last[sym] ?? p.avg;
       const away = (act === 'add-sl') === (p.qty > 0) ? 0.99 : 1.01;
       const px = this.roundPrice(sym, last * away);
       const k = act.slice(4);
+      const snapBefore = acct.toJSON();
       const r = acct.setBracket(sym, { [k]: px });
       if (!r.ok) this.toast(r.error);
-      else this._syncBackend(view, acct, 'bracket', { symbol: sym, [k]: px });
-      this.changed(acct);
+      else this._syncBackend(view, acct, 'bracket', { symbol: sym, [k]: px }, snapBefore);
+      this.changed(acct, view);
       return;
     }
     if (act === 'reset') {
       if (Date.now() - this.resetArmed < 3000) {
         this.resetArmed = 0;
+        const snapBefore = this.live.toJSON();
         this.live.reset();
-        this._syncBackend(view, this.live, 'reset', {});
+        this._syncBackend(view, this.live, 'reset', {}, snapBefore);
         this.toast(t('trade.toast.reset', { balance: money(this.live.settings.balance, false, true) }));
-        this.changed(this.live);
+        this.changed(this.live, view);
       } else {
         this.resetArmed = Date.now();
         this.render();

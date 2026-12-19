@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="bf-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="bf-glint" x1="10" y1="8" x2="54" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#bf-bg)"/>
+  <rect x="4.75" y="4.75" width="54.5" height="54.5" rx="14.25" stroke="url(#bf-glint)" stroke-width="1.5"/>
+  <!-- Viewport corner frame ticks evoking Backframe replay canvas -->
+  <path d="M15 24v-5a4 4 0 0 1 4-4h5M40 15h5a4 4 0 0 1 4 4v5M49 40v5a4 4 0 0 1-4 4h-5M24 49h-5a4 4 0 0 1-4-4v-5" stroke="#FFFFFF" stroke-opacity="0.48" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Three crisp candlestick bars inside the replay frame -->
+  <line x1="23" y1="27" x2="23" y2="44" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="2.4" stroke-linecap="round"/>
+  <rect x="19.5" y="32" width="7" height="8" rx="1.8" fill="#FFFFFF" fill-opacity="0.92"/>
+  <line x1="32.5" y1="21" x2="32.5" y2="41" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="2.4" stroke-linecap="round"/>
+  <rect x="29" y="26" width="7" height="10" rx="1.8" fill="#93C5FD"/>
+  <line x1="42" y1="18" x2="42" y2="39" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"/>
+  <rect x="38.5" y="21" width="7" height="13" rx="1.8" fill="#FFFFFF"/>
+</svg>

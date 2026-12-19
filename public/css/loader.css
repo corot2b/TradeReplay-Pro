@@ -118,13 +118,14 @@
 
 .bf-loader-mark {
   display: block;
-  width: auto;
+  width: 26px;
   height: 26px;
+  border-radius: 7px;
   filter: none;
 }
 
 :root[data-theme="light"] .bf-loader-mark {
-  filter: brightness(0.62) contrast(1.05);
+  filter: none;
 }
 
 .bf-loader-wordmark {

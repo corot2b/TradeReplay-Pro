@@ -27,6 +27,12 @@ const STRATEGIES_KEY = 'tradereplay.strategies';
 const JOURNAL_KEY = 'tradereplay.journal';
 const ACCOUNTS_KEY = 'tradereplay.mt5Accounts';
 
+const _daysAgoLocal = (days) => {
+  const d = new Date(Date.now() - days * 86400000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T00:00`;
+};
+
 const DEFAULT_SESSIONS = [
   {
     id: 'default-xau',
@@ -35,6 +41,8 @@ const DEFAULT_SESSIONS = [
     tf: '15m',
     balance: 50000,
     mode: 'backtest',
+    endMode: 'automatic',
+    startDate: _daysAgoLocal(5),
     strategy: 'Pre Asia liquidity',
     description: 'Testing liquidity sweeps & FVG continuation on 15m/5m.',
     createdAt: Date.now() - 86400000 * 3,
@@ -46,6 +54,8 @@ const DEFAULT_SESSIONS = [
     tf: '15m',
     balance: 100000,
     mode: 'prop',
+    endMode: 'automatic',
+    startDate: _daysAgoLocal(5),
     targetPct: 8,
     maxDrawdownPct: 10,
     strategy: 'London Breakout',
@@ -59,6 +69,8 @@ const DEFAULT_SESSIONS = [
     tf: '1h',
     balance: 25000,
     mode: 'backtest',
+    endMode: 'automatic',
+    startDate: _daysAgoLocal(14),
     strategy: 'AVWAP + BOS',
     description: 'High timeframe anchored VWAP trend continuation.',
     createdAt: Date.now() - 3600000 * 6,
@@ -158,6 +170,7 @@ export class BacktestDashboard {
     this.aiBusy = false;
     this.sessions = loadList(SESSIONS_KEY, DEFAULT_SESSIONS);
     this.sessions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    this.reconcileAllSessions();
     this._onCheckpoint = () => this.checkpoint();
     document.addEventListener('visibilitychange', this._onCheckpoint);
     window.addEventListener('pagehide', this._onCheckpoint);
@@ -276,7 +289,7 @@ export class BacktestDashboard {
             </nav>
           </details>
           <div class="fxr-brand-lockup">
-            <img src="logo-mark.png" alt="" class="brand-logo" width="57" height="24">
+            <img src="logo-mark.png" alt="" class="brand-logo" width="24" height="24">
             <span>Backframe</span>
           </div>
         </div>
@@ -425,10 +438,10 @@ export class BacktestDashboard {
         const s = this.sessions.find((x) => x.id === launch);
         if (s) {
           this.activeSessionId = s.id;
+          this.running = s;
           this.hide();
           this._animateChartReturn();
           this.onLaunchSession?.(s);
-          this.running = s;
           this.checkpoint();
         }
         return;
@@ -462,6 +475,11 @@ export class BacktestDashboard {
       if (delSess) {
         this.sessions = this.sessions.filter((x) => x.id !== delSess);
         saveList(SESSIONS_KEY, this.sessions);
+        try {
+          localStorage.removeItem(`tradereplay.replayPaper_${delSess}`);
+          notifySync(`replayPaper_${delSess}`, null);
+        } catch {}
+        if (this.running?.id === delSess) this.running = null;
         if (this.activeSessionId === delSess) this.activeSessionId = this.sessions[0]?.id || null;
         this.render();
         return;
@@ -1039,13 +1057,42 @@ export class BacktestDashboard {
     requestAnimationFrame(() => f.elements.name.focus());
   }
 
-  recordTrade(trade) {
-    if (this.mode !== 'backtest') return;
-    const s = this.running;
+  _rawTradeId(trade, sessionId = null) {
+    if (trade?.rawId !== undefined && trade?.rawId !== null && String(trade.rawId) !== '') {
+      return String(trade.rawId);
+    }
+    const id = String(trade?.id ?? '');
+    if (sessionId && id.startsWith(`${sessionId}:`)) return id.slice(sessionId.length + 1);
+    return id;
+  }
+
+  _tradeFingerprint(t) {
+    return [
+      String(t?.symbol || '').toUpperCase(),
+      String(t?.side || '').toLowerCase(),
+      Number(t?.qty) || 0,
+      Number(t?.entry) || 0,
+      Number(t?.exit) || 0,
+      Number(t?.exitTime) || 0,
+      Number(t?.pnl) || 0,
+    ].join('|');
+  }
+
+  _mergeTradeIntoSession(s, trade) {
     const pnl = Number(trade?.pnl);
-    if (!s || !Number.isFinite(pnl)) return;
-    (s.trades ??= []).push({
-      id: trade.id ?? `t${Date.now()}`,
+    if (!s || !Number.isFinite(pnl)) return false;
+    const rawId = this._rawTradeId(trade, s.id) || `t${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const fp = this._tradeFingerprint({ ...trade, pnl });
+    const list = (s.trades ??= []);
+    const dup = list.some((x) => {
+      const xRaw = this._rawTradeId(x, s.id);
+      return (xRaw && xRaw === rawId) || this._tradeFingerprint(x) === fp;
+    });
+    if (dup) return false;
+    list.push({
+      id: `${s.id}:${rawId}`,
+      rawId,
+      sessionId: s.id,
       symbol: trade.symbol,
       side: trade.side,
       qty: trade.qty,
@@ -1059,36 +1106,79 @@ export class BacktestDashboard {
       maeR: trade.maeR ?? null,
       mfeR: trade.mfeR ?? null,
       tags: Array.isArray(trade.tags) ? [...trade.tags] : [],
-      strategy: s.strategy || '',
+      strategy: trade.strategy || s.strategy || '',
       reason: trade.reason,
     });
+    return true;
+  }
+
+  reconcileSessionTrades(s) {
+    if (!s?.id) return false;
+    let raw = null;
+    try { raw = JSON.parse(localStorage.getItem(`tradereplay.replayPaper_${s.id}`) || 'null'); } catch { raw = null; }
+    const savedTrades = Array.isArray(raw?.trades) ? raw.trades : [];
+    if (!savedTrades.length) return false;
+    let added = false;
+    for (const tr of savedTrades) {
+      if (this._mergeTradeIntoSession(s, tr)) added = true;
+    }
+    if (added) {
+      s.trades.sort((a, b) => (Number(a.exitTime) || 0) - (Number(b.exitTime) || 0));
+      s.updatedAt = Math.max(Number(s.updatedAt) || 0, Date.now());
+    }
+    return added;
+  }
+
+  reconcileAllSessions() {
+    let changed = false;
+    for (const s of this.sessions) {
+      if (this.reconcileSessionTrades(s)) changed = true;
+    }
+    if (changed) saveList(SESSIONS_KEY, this.sessions);
+    return changed;
+  }
+
+  recordTrade(trade, opts = {}) {
+    const mode = chartModeNow();
+    if (mode !== 'backtest' && !opts.sessionId) {
+      if (!this.el.hidden) this.render();
+      return;
+    }
+    const targetId = opts.sessionId || this.running?.id || this.getView?.()?.session?.id || this.activeSessionId || this.sessions[0]?.id;
+    const s = targetId ? this.sessions.find((x) => String(x.id) === String(targetId)) : null;
+    if (!s) return;
+    const added = this._mergeTradeIntoSession(s, trade);
+    if (!added) return;
     s.updatedAt = Date.now();
     saveList(SESSIONS_KEY, this.sessions);
+    if (!this.el.hidden) this.render();
   }
 
   checkpoint() {
     if (globalThis.__trLoggingOut) return;
     const s = this.running;
     if (!s) return;
+    const liveRef = this.sessions.find((x) => String(x.id) === String(s.id)) || s;
     const now = performance.now();
     if (this.since != null) {
       const ms = Math.round(now - this.since);
-      s.chartMs = (s.chartMs || 0) + ms;
+      liveRef.chartMs = (liveRef.chartMs || 0) + ms;
       const month = new Date().toISOString().slice(0, 7);
-      (s.months ??= {})[month] = (s.months[month] || 0) + ms;
+      (liveRef.months ??= {})[month] = (liveRef.months[month] || 0) + ms;
     }
     this.since = document.hidden ? null : now;
     const view = this.getView?.();
-    if (view?.replay && view.session?.id === s.id) {
-      s.cursor = view.replayCursor();
-      s.replayStep = view.replay?.step || s.replayStep;
-      s.updatedAt = Date.now();
+    if (view?.replay && view.session?.id === liveRef.id) {
+      liveRef.cursor = view.replayCursor();
+      liveRef.replayStep = view.replay?.step || liveRef.replayStep;
+      liveRef.updatedAt = Date.now();
     }
     saveList(SESSIONS_KEY, this.sessions);
   }
 
   show(opts = null) {
     this.checkpoint();
+    this.reconcileAllSessions();
     this.running = null;
     this.since = null;
     this.mode = chartModeNow();
@@ -1250,12 +1340,18 @@ export class BacktestDashboard {
   _computeMetrics(session = null) {
     const s = session || this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0] || null;
     const mt5Live = this.mode === 'live' && this.mt5?.connected && Date.now() - this.mt5.updatedAt < 15000;
-    const raw = mt5Live ? (this.mt5?.deals || []) : (s?.trades || []);
+    const raw = mt5Live
+      ? (this.mt5?.deals || [])
+      : this.mode === 'live'
+        ? (Array.isArray(this.paper?.trades) ? this.paper.trades : [])
+        : (s?.trades || []);
     const closedPnl = raw.reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0);
     const accountBalance = Number(this.mt5?.account?.balance) || 0;
     const startBal = mt5Live
       ? Math.max(0, accountBalance - closedPnl)
-      : this.mode === 'live' ? 0 : Number(s?.balance) || 0;
+      : this.mode === 'live'
+        ? (Number(this.paper?.settings?.balance) || 0)
+        : (Number(s?.balance) || 0);
     const m = computeMetrics(raw, {
       startBalance: startBal,
       breakevenThreshold: this.beThreshold,
@@ -1543,8 +1639,10 @@ export class BacktestDashboard {
       const q = this.tradesSearch.trim().toLowerCase();
       const rows = m.trades.filter((t) => {
         if (this.tradesSide !== 'all' && t.side !== this.tradesSide) return false;
-        if (this.tradesOutcome === 'win' && t.pnl <= 0) return false;
-        if (this.tradesOutcome === 'loss' && t.pnl >= 0) return false;
+        const isBe = this.beThreshold > 0 ? Math.abs(t.pnl) <= this.beThreshold : t.pnl === 0;
+        if (this.tradesOutcome === 'win' && (isBe || t.pnl <= 0)) return false;
+        if (this.tradesOutcome === 'loss' && (isBe || t.pnl >= 0)) return false;
+        if (this.tradesOutcome === 'be' && !isBe) return false;
         if (!q) return true;
         return [t.symbol, t.side, ...(t.tags || [])].some((x) => String(x || '').toLowerCase().includes(q));
       }).slice().reverse();
@@ -1563,6 +1661,7 @@ export class BacktestDashboard {
               <option value="all" ${this.tradesOutcome === 'all' ? 'selected' : ''}>All Outcomes</option>
               <option value="win" ${this.tradesOutcome === 'win' ? 'selected' : ''}>Wins</option>
               <option value="loss" ${this.tradesOutcome === 'loss' ? 'selected' : ''}>Losses</option>
+              <option value="be" ${this.tradesOutcome === 'be' ? 'selected' : ''}>Breakeven</option>
             </select>
           </div>
           <div class="fxr-btn-row">
@@ -1651,7 +1750,7 @@ export class BacktestDashboard {
 
     main.innerHTML = `
       ${this._subnavHtml()}
-      ${liveMode ? `<div class="fxr-live-analysis-note">MT5 account analysis · Read-only · Closed trades ${am.trades.length} · Open positions ${this.mt5?.positions?.length || 0} <button class="fxr-pill-dark" data-fxr-act="chart"><span>Open live chart</span>${svgIcon('arrowRight', 14)}</button></div>`
+      ${liveMode ? `<div class="fxr-live-analysis-note">${am.mt5Live ? `MT5 account analysis · Read-only · Closed trades ${am.trades.length} · Open positions ${this.mt5?.positions?.length || 0}` : `Live paper account analysis · Closed trades ${am.trades.length}`} <button class="fxr-pill-dark" data-fxr-act="chart"><span>Open live chart</span>${svgIcon('arrowRight', 14)}</button></div>`
         : renderAnalyticsFilterBarHtml({
           filterData,
           draftFilters: this.draftFilters,

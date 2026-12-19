@@ -67,7 +67,8 @@ export function remainingDaysInfo(s) {
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
     return { label: 'Custom range', pct: null, remaining: null };
   }
-  const cur = s.cursor?.time ? Number(s.cursor.time) * 1000 : start;
+  const curSec = s.cursor?.clock ?? s.cursor?.barTime ?? s.cursor?.time;
+  const cur = Number.isFinite(Number(curSec)) ? Number(curSec) * 1000 : start;
   const clamped = Math.max(start, Math.min(end, cur));
   const totalDays = Math.max(1, Math.round((end - start) / DAY_MS));
   const remaining = Math.max(0, Math.ceil((end - clamped) / DAY_MS));
@@ -125,6 +126,7 @@ export function collectOverviewData(sessions = [], scope = 'selected', range = '
     for (const t of s.trades || []) {
       allTrades.push({
         ...t,
+        sessionId: s.id,
         strategy: t.strategy || s.strategy || '',
         sessionMode: s.mode || 'backtest',
         sessionName: s.name || '',
@@ -204,8 +206,13 @@ export function filterAnalyticsTrades(sessions = [], activeSessionId = null, fil
 
   const fromMin = hhmmMinutes(f.timeFrom, 0);
   const toMin = hhmmMinutes(f.timeTo, 1439);
-  const fromMs = f.dateFrom ? Date.parse(f.dateFrom) : null;
-  const toMs = f.dateTo ? Date.parse(`${f.dateTo}T23:59:59Z`) : null;
+  const parseBound = (d, endOfDay = false) => {
+    if (!d) return null;
+    const ms = Date.parse(endOfDay && /^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d}T23:59:59.999Z` : d);
+    return Number.isFinite(ms) ? ms : null;
+  };
+  const fromMs = parseBound(f.dateFrom, false);
+  const toMs = parseBound(f.dateTo, true);
 
   const matched = rawList.filter((tr) => {
     const sym = String(tr.symbol || '');

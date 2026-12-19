@@ -3,6 +3,7 @@
 
 import { $, esc, store, fixed } from './util.js';
 import { t, locale } from './i18n.js';
+import { ORDER_TYPES } from './paper.js';
 
 const PRESET_RISK = [0.2, 1, 2, 3, 5];
 const PRESET_TAGS = ['Breakout', 'FVG', 'Liquidity Sweep', 'BOS', 'Pullback', 'Trend', 'Reversal', 'London', 'NY'];

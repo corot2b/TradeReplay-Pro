@@ -197,7 +197,11 @@ export class PaperAccount {
 
   closeAll(at = {}) {
     const fills = [];
-    for (const sym of Object.keys(this.positions)) fills.push(...(this.closePosition(sym, { time: at.time }).fills || []));
+    const atPrices = at?.atPrices && typeof at.atPrices === 'object' ? at.atPrices : {};
+    for (const sym of Object.keys(this.positions)) {
+      const px = finite(atPrices[sym]) ? atPrices[sym] : (finite(at?.price) ? at.price : undefined);
+      fills.push(...(this.closePosition(sym, { price: px, time: at.time }).fills || []));
+    }
     return fills;
   }
 
@@ -347,6 +351,7 @@ export class PaperAccount {
           }
         } else {
           const p = this.positions[symbol];
+          if (!p) continue;
           fills.push(...this.fill({ id: null, symbol, side: t.side, qty: Math.abs(p.qty) }, px, time, t.kind === 'sl' ? 'Stop loss' : 'Take profit'));
         }
         a = best.at; // keep walking from where it filled
