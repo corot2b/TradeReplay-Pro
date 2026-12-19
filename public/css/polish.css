@@ -18,13 +18,13 @@
   --mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
   --num: var(--mono);
 
-  /* Intentional 5-step typographic scale */
-  --text-2xl: clamp(1.375rem, 1.9vw, 1.625rem); /* Page titles & hero numbers */
-  --text-xl: 1.25rem;                           /* KPI summary values */
-  --text-lg: 1rem;                              /* Card / section headings */
-  --text-base: 0.84375rem;                      /* 13.5px body & table primary */
-  --text-sm: 0.78125rem;                        /* 12.5px compact controls */
-  --text-xs: 0.6875rem;                         /* 11px metadata & micro labels */
+  /* Intentional 5-step compact desktop typographic scale */
+  --text-2xl: clamp(20px, 1.7vw, 23px); /* Page titles & hero numbers */
+  --text-xl: 19px;                      /* KPI summary values */
+  --text-lg: 15px;                      /* Card / section headings */
+  --text-base: 13px;                    /* Body & table primary */
+  --text-sm: 12px;                      /* Compact controls */
+  --text-xs: 11px;                      /* Metadata & micro labels */
 
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --dur-fast: 140ms;
@@ -32,11 +32,11 @@
 }
 
 /* Global typography & legibility */
-html { font-size: 16px; }
+html { font-size: 14px; }
 body {
   font-family: var(--font-sans);
   font-size: var(--text-base);
-  line-height: 1.48;
+  line-height: 1.42;
   letter-spacing: -0.005em;
   font-feature-settings: 'tnum';
   font-variant-numeric: tabular-nums;
@@ -64,7 +64,7 @@ h1, h2, .fxr-page-title, .fxr-hero h2, .fxr-session-body h2, .brand {
 }
 .fxr-stat strong, .fxr-kpi-item .val, .fxr-ov-kpi-val {
   font-family: var(--font-display);
-  font-size: clamp(1.375rem, 1.8vw, 1.6rem);
+  font-size: clamp(19px, 1.55vw, 22px);
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.025em;
@@ -139,12 +139,8 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
 }
 
 /* Elevated dashboard surfaces, cards, quick actions & rows */
-.fxr-main {
-  padding: 20px 24px 56px;
-  gap: 18px;
-}
 .fxr-topbar {
-  padding: 0 18px;
+  padding: 0 16px;
   border-bottom-color: var(--hairline-strong, var(--border));
 }
 .fxr-icon-btn {
@@ -318,7 +314,7 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
   gap: 8px;
 }
 .fxr-hero h2 {
-  font-size: clamp(1.6rem, 2.6vw, 2.05rem);
+  font-size: clamp(22px, 2.2vw, 27px);
   font-weight: 800;
   letter-spacing: -0.03em;
   line-height: 1.1;
@@ -393,27 +389,6 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
   margin-left: 4px;
 }
 
-/* Segmented tabs & filter controls */
-.fxr-subnav {
-  background: transparent;
-  border-color: var(--border);
-}
-.fxr-subnav-btn,
-.fxr-seg-btn {
-  font-size: var(--text-sm);
-  font-weight: 550;
-  min-height: 34px;
-  transition: background-color var(--dur-fast) var(--ease-out),
-              color var(--dur-fast) var(--ease-out),
-              border-color var(--dur-fast) var(--ease-out),
-              transform var(--dur-fast) var(--ease-out);
-}
-.fxr-seg-btn.on,
-.fxr-subnav-btn.on {
-  font-weight: 650;
-  color: var(--text-strong);
-}
-
 /* Bottom editor headers (Heatmap, Paper Trading, Screener, News, Options) & Order Drawer polish */
 .hm-tools { flex-wrap: wrap; min-width: 0; }
 .ed-bar { gap: 6px; padding: 0 12px; }
@@ -439,13 +414,6 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
 /* ============================================================================
    Cohesive Institutional Layout, Readable Charts & Compositor Animations
    ========================================================================== */
-
-/* Balanced widescreen rhythm without lonely floating islands */
-.fxr-main {
-  width: 100%;
-  max-width: 1460px;
-  margin-inline: auto;
-}
 
 /* Zero-pill clean inline metadata */
 .fxr-inline-row {
@@ -507,7 +475,7 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
 .fxr-session-hero-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(1.35rem, 2.2vw, 1.75rem);
+  font-size: clamp(19px, 1.8vw, 23px);
   font-weight: 800;
   letter-spacing: -0.025em;
   color: var(--text-strong);
@@ -523,7 +491,7 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
 }
 .fxr-hero-balance {
   font-family: var(--font-display);
-  font-size: clamp(1.65rem, 2.6vw, 2.15rem);
+  font-size: clamp(22px, 2.1vw, 28px);
   font-weight: 800;
   letter-spacing: -0.03em;
   color: var(--text-strong);
@@ -601,19 +569,50 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
 }
+/* Session Detail charts ONLY: generous size, readable labels, scroll-safe on narrow viewports */
 .fxr-hero-equity {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.fxr-chart-card {
-  padding: 20px 22px;
+.fxr-detail-chart-wrap {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+.fxr-detail-chart-wrap .fxr-svg {
+  overflow: hidden;
+}
+.fxr-hero-equity .fxr-equity-svg {
+  width: 100%;
+  height: auto;
+  min-width: 900px;
+  max-height: 340px;
+  margin-inline: auto;
+}
+.fxr-perf-duo {
+  gap: 16px;
+}
+.fxr-perf-duo .fxr-chart-card {
+  padding: 18px 20px 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-.fxr-perf-duo {
-  gap: 16px;
+.fxr-perf-duo .fxr-chart-card:first-child {
+  min-height: 280px;
+}
+.fxr-perf-duo .fxr-chart-card .fxr-detail-chart-wrap .fxr-svg {
+  width: 100%;
+  height: auto;
+  min-width: 520px;
+  max-height: 360px;
+  margin-inline: auto;
+}
+.fxr-perf-duo .fxr-chart-card .fxr-empty-plot {
+  flex: 1 1 auto;
+  min-height: 220px;
 }
 
 /* Crisp readable SVG charts, calendar, monthly heatmap & YTD grid */
@@ -763,29 +762,30 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
 }
 
 /* Responsive polish for laptop, tablet & mobile viewports */
+@media (max-width: 1180px) {
+  .fxr-perf-duo {
+    grid-template-columns: 1fr;
+  }
+}
 @media (max-width: 1080px) {
   .fxr-inline-kpis {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @media (max-width: 900px) {
-  .fxr-main { padding: 14px 14px 48px; gap: 14px; }
+  .fxr-main { padding: 12px 14px 44px; gap: 12px; }
 }
 
 @media (max-width: 768px) {
-  html { font-size: 15.5px; }
-  .fxr-page-title { font-size: 1.3rem; }
-  .fxr-subnav { overflow-x: auto; max-width: 100%; scrollbar-width: none; }
-  .fxr-subnav::-webkit-scrollbar { display: none; }
-  .fxr-subnav-btn { min-height: 40px; padding: 6px 12px; }
-  .fxr-icon-btn, .fxr-pill-blue, .fxr-pill-dark { min-height: 40px; }
-  .fxr-seg { flex-wrap: wrap; gap: 6px; }
+  .fxr-page-title { font-size: 20px; }
+  .fxr-subnav-btn { min-height: 36px; padding: 6px 10px; }
+  .fxr-seg { flex-wrap: wrap; gap: 4px; }
   .fxr-sess-actions { flex-wrap: wrap; justify-content: flex-end; }
   .fxr-session-hero { padding: 16px; gap: 14px; }
   .fxr-session-hero-bal { align-items: flex-start; }
   .fxr-inline-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
   .fxr-inline-kpi strong { font-size: 16.5px; }
-  .fxr-chart-card { padding: 16px; }
+  .fxr-perf-duo .fxr-chart-card { padding: 14px 14px 12px; }
   .fxr-cal-day { min-height: 62px; padding: 6px 5px; font-size: 11px; }
   .fxr-cal-day .pnl { font-size: 11.5px; }
   .ai-improve-btn { margin-left: 0; }
@@ -800,8 +800,8 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
   .fxr-hero-banner { min-height: 170px; padding: 20px; }
 }
 @media (max-width: 560px) {
-  .fxr-subnav-btn { min-height: 38px; padding: 6px 9px; font-size: 12px; gap: 5px; }
-  .fxr-rail-btn { min-height: 48px; }
+  .fxr-subnav-btn { min-height: 34px; padding: 5px 9px; font-size: 12px; gap: 5px; }
+  .fxr-rail-btn { min-height: 46px; }
   .fxr-quick-card { min-height: 86px; padding: 12px 14px; gap: 6px; }
   .fxr-quick-copy strong { font-size: 13.5px; }
   .fxr-quick-copy > span { font-size: 11.5px; }

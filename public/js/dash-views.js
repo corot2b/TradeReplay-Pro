@@ -361,7 +361,7 @@ export function renderSessionDetailHtml({
 
         <div class="fxr-hero-equity">
           <div class="fxr-card-head"><h3 class="fxr-card-title">Equity</h3><span class="fxr-muted">${m.trades.length} closed ${m.trades.length === 1 ? 'trade' : 'trades'}</span></div>
-          ${equityAreaSvg(m.equityPts, { width: 760, height: 235, showXAxis: true, showDots: true })}
+          <div class="fxr-detail-chart-wrap">${equityAreaSvg(m.equityPts, { width: 1080, height: 260, showXAxis: true, showDots: true, fontSize: 12.5 })}</div>
         </div>
       </section>
     ` : `
@@ -401,11 +401,11 @@ export function renderSessionDetailHtml({
     <div class="fxr-grid-2 fxr-perf-duo">
       <section class="fxr-card fxr-chart-card">
         <div class="fxr-card-head"><h3 class="fxr-card-title">Monthly Performance</h3><span class="fxr-muted">Closed trades</span></div>
-        ${perf.monthRows.length ? divergingRowsSvg(perf.monthRows, 225, false, { width: 480 }) : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>Close trades in this session to compare monthly gains and losses.</span></div>`}
+        ${perf.monthRows.length ? `<div class="fxr-detail-chart-wrap">${divergingRowsSvg(perf.monthRows, 280, false, { width: 600, fontSize: 12.5 })}</div>` : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>Close trades in this session to compare monthly gains and losses.</span></div>`}
       </section>
       <section class="fxr-card fxr-chart-card">
         <div class="fxr-card-head"><h3 class="fxr-card-title">Daily Performance</h3><span class="fxr-muted">By weekday</span></div>
-        ${verticalColumnSvg(recentDays, { width: 480, height: 225, currency: true, formatTick: (v) => `${v >= 0 ? '' : '-'}$${Math.abs(Math.round(v))}` })}
+        <div class="fxr-detail-chart-wrap">${verticalColumnSvg(recentDays, { width: 600, height: 290, currency: true, fontSize: 12.5 })}</div>
       </section>
     </div>
 

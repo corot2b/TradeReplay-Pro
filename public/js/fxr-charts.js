@@ -25,8 +25,8 @@ export function equityAreaSvg(points, optsOrHeight = 220) {
   const o = typeof optsOrHeight === 'number' ? { height: optsOrHeight } : (optsOrHeight || {});
   const w = o.width || 720;
   const h = o.height || 220;
-  const fs = w <= 540 ? 12.5 : 11.5;
-  const pad = { t: 20, r: 18, b: o.showXAxis ? 36 : 26, l: 62 };
+  const fs = o.fontSize || (w <= 540 ? 12.5 : 12);
+  const pad = { t: 22, r: 24, b: o.showXAxis ? (fs >= 12.5 ? 40 : 36) : 26, l: o.padLeft || (fs >= 12.5 ? 72 : 62) };
   const pw = w - pad.l - pad.r;
   const ph = h - pad.t - pad.b;
 
@@ -57,16 +57,27 @@ export function equityAreaSvg(points, optsOrHeight = 220) {
   const yZero = Math.min(h - pad.b, Math.max(pad.t, pad.t + ((max - 0) / span) * ph));
   const areaPath = `${linePath} L${xy[xy.length - 1][0].toFixed(1)},${yZero.toFixed(1)} L${xy[0][0].toFixed(1)},${yZero.toFixed(1)} Z`;
 
-  const decimals = span < 4 ? 2 : 0;
-  const fmtTick = (v) => {
-    if (Math.abs(v) >= 1000) return `${v < 0 ? '-' : ''}$${(Math.abs(v) / 1000).toFixed(1)}k`;
-    return `${v < 0 ? '-' : ''}$${Math.abs(v).toFixed(decimals)}`;
+  const fmtTick = (v, dec = 0, exact = false) => {
+    const n = Math.abs(v) < 1e-9 ? 0 : v;
+    if (!exact && Math.abs(n) >= 1000) return `${n < 0 ? '-' : ''}$${(Math.abs(n) / 1000).toFixed(1)}k`;
+    return `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })}`;
   };
   const nTicks = 5;
-  const ticks = Array.from({ length: nTicks }, (_, i) => {
-    const v = max - (i / (nTicks - 1)) * span;
-    return { v: fmtTick(v), y: pad.t + ((max - v) / span) * ph };
-  });
+  const rawVals = Array.from({ length: nTicks }, (_, i) => max - (i / (nTicks - 1)) * span);
+  let dec = span < 4 ? 2 : 0;
+  let exact = false;
+  let labels = rawVals.map((v) => fmtTick(v, dec, exact));
+  if (new Set(labels).size < labels.length) {
+    exact = true;
+    labels = rawVals.map((v) => fmtTick(v, dec, exact));
+  }
+  if (new Set(labels).size < labels.length) {
+    dec = span < 2 ? 2 : 1;
+    labels = rawVals.map((v) => fmtTick(v, dec, true));
+  }
+  const seenEq = new Set();
+  const ticks = rawVals.map((v, i) => ({ v: labels[i], y: pad.t + ((max - v) / span) * ph }))
+    .filter((t) => (seenEq.has(t.v) ? false : (seenEq.add(t.v), true)));
 
   const xTickStep = Math.max(1, Math.floor((items.length - 1) / 5));
   const xTicks = o.showXAxis && !single
@@ -93,7 +104,7 @@ export function equityAreaSvg(points, optsOrHeight = 220) {
 
   const uid = `eqg${Math.random().toString(36).slice(2, 7)}`;
 
-  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" class="fxr-svg fxr-equity-svg" style="display:block;overflow:visible">
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" class="fxr-svg fxr-equity-svg" style="display:block">
     <defs>
       <linearGradient id="${uid}" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.34"/>
@@ -298,35 +309,55 @@ export function bilateralBarSvg(rows, optsOrHeight = 180) {
 /** Vertical single/bipolar column bar chart (used for Time Invested, Win Rate, MAE Histogram, Weekday). */
 export function verticalColumnSvg(rows, opts = {}) {
   const w = opts.width || 620, h = opts.height || 200;
-  const fs = w <= 520 ? 12.5 : 11.5;
-  const pad = { t: 18, r: 16, b: 36, l: 58 };
+  const fs = opts.fontSize || (w <= 640 ? 12.5 : 11.5);
+  const pad = { t: 20, r: 18, b: fs >= 12.5 ? 40 : 36, l: opts.currency ? 66 : 58 };
   const pw = w - pad.l - pad.r;
   const ph = h - pad.t - pad.b;
   const list = rows.length ? rows : [{ label: '—', val: 0 }];
-  const hasNeg = list.some((r) => (r.val || 0) < 0);
+  const allZero = list.every((r) => Math.abs(Number(r.val) || 0) < 1e-9);
+  const hasNeg = list.some((r) => (Number(r.val) || 0) < 0);
   const floorMax = opts.minMax ?? 1;
-  const rawMax = Math.max(floorMax, ...list.map((r) => Number(r.val) || 0));
-  const rawMin = hasNeg ? Math.min(0, ...list.map((r) => Number(r.val) || 0)) : 0;
+  let rawMax = Math.max(floorMax, ...list.map((r) => Number(r.val) || 0));
+  let rawMin = hasNeg ? Math.min(0, ...list.map((r) => Number(r.val) || 0)) : 0;
+  if (opts.currency && allZero && opts.minMax == null) {
+    rawMax = 1;
+    rawMin = -1;
+  }
+  const showZeroLine = hasNeg || (rawMin < 0 && rawMax > 0);
   const span = rawMax - rawMin || 1;
   const zeroY = pad.t + ((rawMax - 0) / span) * ph;
   const slot = pw / list.length;
-  const bw = Math.min(opts.maxBarW || 42, slot * 0.56);
+  const bw = Math.min(opts.maxBarW || 44, slot * 0.56);
   const uid = `vc${Math.random().toString(36).slice(2, 7)}`;
 
+  const cleanNum = (v) => (Math.abs(v) < 1e-9 ? 0 : v);
+  const fmtCurrency = (v, dec) => {
+    const n = cleanNum(v);
+    const abs = Math.abs(n);
+    if (abs >= 1000) return `${n < 0 ? '-' : ''}$${(abs / 1000).toFixed(1)}k`;
+    return `${n < 0 ? '-' : ''}$${abs.toFixed(dec)}`;
+  };
   const tickCount = opts.tickCount || 3;
   const rawTicks = Array.from({ length: tickCount }, (_, idx) => {
     const ratio = idx / (tickCount - 1 || 1);
-    return rawMax - span * ratio;
+    return cleanNum(rawMax - span * ratio);
   });
-  const formatRaw = (v) => (opts.formatTick ? opts.formatTick(v) : `${Math.round(v)}${opts.suffix || ''}`);
-  const formatted = rawTicks.map(formatRaw);
-  const hasDupes = new Set(formatted).size < formatted.length;
+  const formatRaw = (v) => {
+    const n = cleanNum(v);
+    if (opts.formatTick) return opts.formatTick(n);
+    if (opts.currency) return fmtCurrency(n, Number.isInteger(n) ? 0 : 2);
+    return `${Math.round(n)}${opts.suffix || ''}`;
+  };
+  let formatted = rawTicks.map(formatRaw);
+  if (new Set(formatted).size < formatted.length) {
+    const dec = span < 10 ? 2 : 1;
+    formatted = rawTicks.map((v) => (opts.currency ? fmtCurrency(v, dec) : `${cleanNum(v).toFixed(dec)}${opts.suffix || ''}`));
+  }
+  const seenTicks = new Set();
   const yTicks = rawTicks.map((v, idx) => ({
     y: pad.t + ((rawMax - v) / span) * ph,
-    txt: hasDupes
-      ? (opts.currency ? `${v < 0 ? '-' : ''}$${Math.abs(v).toFixed(span < 0.5 ? 2 : 1)}` : `${v.toFixed(2)}${opts.suffix || ''}`)
-      : formatted[idx],
-  }));
+    txt: formatted[idx],
+  })).filter((t) => (seenTicks.has(t.txt) ? false : (seenTicks.add(t.txt), true)));
 
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" class="fxr-svg fxr-vcol-svg">
     <defs>
@@ -343,7 +374,7 @@ export function verticalColumnSvg(rows, opts = {}) {
       <line x1="${pad.l}" y1="${t.y.toFixed(1)}" x2="${w - pad.r}" y2="${t.y.toFixed(1)}" stroke="var(--border)" stroke-dasharray="4 5"/>
       <text x="${pad.l - 10}" y="${(t.y + 4).toFixed(1)}" fill="var(--muted)" font-size="${fs}" text-anchor="end" font-family="var(--mono)">${escAttr(t.txt)}</text>
     `).join('')}
-    ${hasNeg ? `<line x1="${pad.l}" y1="${zeroY.toFixed(1)}" x2="${w - pad.r}" y2="${zeroY.toFixed(1)}" stroke="var(--hairline-strong)"/>` : ''}
+    ${showZeroLine ? `<line x1="${pad.l}" y1="${zeroY.toFixed(1)}" x2="${w - pad.r}" y2="${zeroY.toFixed(1)}" stroke="var(--hairline-strong)"/>` : ''}
     ${list.map((r, i) => {
       const v = Number(r.val) || 0;
       const cx = pad.l + i * slot + slot / 2;
@@ -362,26 +393,31 @@ export function verticalColumnSvg(rows, opts = {}) {
 // Horizontal diverging bars: losses left of zero, gains right, with an optional win-rate badge.
 export function divergingRowsSvg(rows, height = 200, showRate = false, opts = {}) {
   const w = opts.width || 620, h = height;
-  const fs = w <= 520 ? 12.5 : 11.5;
-  const pad = { l: 64, r: showRate ? 76 : 22, t: 20, b: 32 };
+  const fs = opts.fontSize || (w <= 640 ? 12.5 : 11.5);
+  const pad = { l: fs >= 12.5 ? 70 : 64, r: showRate ? 76 : 24, t: 22, b: fs >= 12.5 ? 36 : 32 };
   const cx = pad.l + (w - pad.l - pad.r) / 2;
   const half = (w - pad.l - pad.r) / 2;
   const peak = Math.max(1, ...rows.flatMap((r) => [Math.abs(r.pos || 0), Math.abs(r.neg || 0)]));
   const step = 10 ** Math.floor(Math.log10(peak)) / 2;
   const maxV = Math.max(step, Math.ceil(peak / step) * step);
   const rowH = (h - pad.t - pad.b) / Math.max(1, rows.length);
-  const fmt = (v) => Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(Math.round(v));
-  const usd = (v) => `${v >= 0 ? '+' : '-'}$${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  const fmt = (v) => {
+    const n = Math.abs(v) < 1e-9 ? 0 : v;
+    if (Math.abs(n) >= 1000) return `${n > 0 ? '+' : ''}${(n / 1000).toFixed(1)}k`;
+    if (Number.isInteger(n)) return `${n > 0 ? '+' : ''}${n}`;
+    return `${n > 0 ? '+' : ''}${n.toFixed(Math.abs(n) < 1 ? 2 : 1)}`;
+  };
+  const usd = (v) => `${v >= 0 ? '+' : '-'}$${Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 
   return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" class="fxr-svg fxr-diverging-svg">
     ${[-1, -0.5, 0, 0.5, 1].map((k) => {
       const x = cx + k * half;
       return `<line x1="${x.toFixed(1)}" y1="${pad.t - 6}" x2="${x.toFixed(1)}" y2="${h - pad.b}" stroke="${k === 0 ? 'var(--hairline-strong)' : 'var(--border)'}" ${k === 0 ? '' : 'stroke-dasharray="3 5"'}/>
-        <text x="${x.toFixed(1)}" y="${h - 8}" fill="var(--muted)" font-size="${fs - 0.5}" text-anchor="middle" font-family="var(--mono)">${k > 0 ? '+' : ''}${fmt(k * maxV)}</text>`;
+        <text x="${x.toFixed(1)}" y="${h - 10}" fill="var(--muted)" font-size="${fs - 0.5}" text-anchor="middle" font-family="var(--mono)">${fmt(k * maxV)}</text>`;
     }).join('')}
     ${rows.map((r, i) => {
       const y = pad.t + i * rowH + rowH / 2;
-      const barH = Math.min(20, rowH * 0.54);
+      const barH = Math.min(24, rowH * 0.54);
       const pos = (Math.abs(r.pos || 0) / maxV) * half;
       const neg = (Math.abs(r.neg || 0) / maxV) * half;
       const rate = r.pct == null ? null : Number(r.pct);
