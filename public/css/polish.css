@@ -588,39 +588,97 @@ button, [role="button"], [role="tab"], select, summary, a { cursor: pointer; }
   width: 100%;
   height: auto;
   min-width: 900px;
-  max-height: 340px;
+  max-height: 260px;
   margin-inline: auto;
 }
 .fxr-perf-duo {
   gap: 16px;
 }
 .fxr-perf-duo .fxr-chart-card {
-  padding: 18px 20px 16px;
+  padding: 16px 18px 14px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 .fxr-perf-duo .fxr-chart-card:first-child {
-  min-height: 280px;
+  min-height: 220px;
 }
 .fxr-perf-duo .fxr-chart-card .fxr-detail-chart-wrap .fxr-svg {
   width: 100%;
   height: auto;
   min-width: 520px;
-  max-height: 360px;
+  max-height: 260px;
   margin-inline: auto;
 }
 .fxr-perf-duo .fxr-chart-card .fxr-empty-plot {
   flex: 1 1 auto;
-  min-height: 220px;
+  min-height: 180px;
 }
 
 /* Crisp readable SVG charts, calendar, monthly heatmap & YTD grid */
 .fxr-svg {
-  width: 100%;
-  height: auto;
+  max-width: 100%;
   display: block;
   overflow: visible;
+}
+.fxr-donut-wrap {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 56px;
+}
+.fxr-donut-svg {
+  width: 130px;
+  height: 130px;
+  flex: 0 0 130px;
+}
+.fxr-radar-svg {
+  width: 100%;
+  height: 164px;
+  max-width: 240px;
+  margin-inline: auto;
+}
+.fxr-rr-grid .fxr-svg {
+  width: 100%;
+  height: 48px;
+  max-height: 48px;
+}
+.fxr-equity-svg {
+  width: 100%;
+  max-height: 220px;
+  margin-inline: auto;
+}
+.fxr-vcol-svg {
+  width: 100%;
+  max-height: 200px;
+  margin-inline: auto;
+}
+.fxr-time-chart-card .fxr-vcol-svg {
+  height: 190px;
+  max-height: 190px;
+}
+.fxr-diverging-svg {
+  width: 100%;
+  height: 220px;
+  max-height: 220px;
+  margin-inline: auto;
+}
+.fxr-bilateral-svg {
+  width: 100%;
+  height: 205px;
+  max-height: 205px;
+  margin-inline: auto;
+}
+.fxr-drawdown-svg {
+  width: 100%;
+  height: 185px;
+  max-height: 185px;
+  margin-inline: auto;
+}
+.fxr-sim-svg {
+  width: 100%;
+  height: 220px;
+  max-height: 220px;
+  margin-inline: auto;
 }
 .fxr-svg text {
   text-rendering: geometricPrecision;
