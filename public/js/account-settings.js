@@ -1,0 +1,492 @@
+// Account & Settings view for Backframe Dashboard:
+// - Login / Create account / Log out actions
+// - Profile photo uploader (validated PNG/JPEG/WebP resized to 256×256)
+// - Nickname
+// - Password & Security (Old / New / Confirm password)
+// - Account timezone (used across all FXR / Backframe functionalities)
+// - Delete my account (72-hour cancellation window)
+// - Reset my account (with optional keep-published-indicators toggle)
+
+import {
+  cancelAccountDeletion,
+  changeAccountPassword,
+  getCurrentUser,
+  getLocalProfilePrefs,
+  isBackendActive,
+  logoutAccount,
+  openLoginModal,
+  resetAccountWorkspace,
+  scheduleAccountDeletion,
+  updateAccountProfile,
+} from './backend-sync.js';
+
+export const ACCOUNT_TIMEZONES = [
+  ['UTC', 'UTC (Coordinated Universal Time)'],
+  ['local', 'Browser Local Time'],
+  ['Asia/Kolkata', 'Asia/Kolkata (IST, UTC+5:30)'],
+  ['America/New_York', 'America/New_York (ET)'],
+  ['America/Chicago', 'America/Chicago (CT)'],
+  ['America/Denver', 'America/Denver (MT)'],
+  ['America/Los_Angeles', 'America/Los_Angeles (PT)'],
+  ['America/Toronto', 'America/Toronto (ET)'],
+  ['America/Sao_Paulo', 'America/Sao_Paulo (BRT)'],
+  ['Europe/London', 'Europe/London (GMT/BST)'],
+  ['Europe/Paris', 'Europe/Paris (CET/CEST)'],
+  ['Europe/Berlin', 'Europe/Berlin (CET/CEST)'],
+  ['Europe/Zurich', 'Europe/Zurich (CET/CEST)'],
+  ['Asia/Dubai', 'Asia/Dubai (GST, UTC+4)'],
+  ['Asia/Karachi', 'Asia/Karachi (PKT, UTC+5)'],
+  ['Asia/Dhaka', 'Asia/Dhaka (BST, UTC+6)'],
+  ['Asia/Bangkok', 'Asia/Bangkok (ICT, UTC+7)'],
+  ['Asia/Singapore', 'Asia/Singapore (SGT, UTC+8)'],
+  ['Asia/Hong_Kong', 'Asia/Hong_Kong (HKT, UTC+8)'],
+  ['Asia/Tokyo', 'Asia/Tokyo (JST, UTC+9)'],
+  ['Australia/Sydney', 'Australia/Sydney (AEST/AEDT)'],
+  ['Pacific/Auckland', 'Pacific/Auckland (NZST/NZDT)'],
+];
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const SAFE_AVATAR_RE = /^data:image\/(png|jpeg|webp);base64,/;
+
+export function getActiveProfileDisplay() {
+  const user = getCurrentUser();
+  const local = getLocalProfilePrefs();
+  const displayName = user?.displayName || local.displayName || user?.username || 'Trader';
+  const rawAvatar = user?.avatarUrl || local.avatarUrl || null;
+  const avatarUrl = rawAvatar && SAFE_AVATAR_RE.test(rawAvatar) ? rawAvatar : null;
+  const timezone = user?.timezone || local.timezone || 'UTC';
+  const initial = (displayName || 'T').trim().slice(0, 1).toUpperCase() || 'T';
+  return { user, displayName, avatarUrl, timezone, initial };
+}
+
+function resizeImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const allowed = new Set(['image/png', 'image/jpeg', 'image/webp']);
+    if (!allowed.has(file.type)) {
+      reject(new Error('Please choose a PNG, JPEG, or WebP image file.'));
+      return;
+    }
+    if (file.size > 6 * 1024 * 1024) {
+      reject(new Error('Image file must be under 6 MB.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected image.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('The selected file is not a valid image.'));
+      img.onload = () => {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const side = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+        const sx = Math.max(0, ((img.naturalWidth || img.width) - side) / 2);
+        const sy = Math.max(0, ((img.naturalHeight || img.height) - side) / 2);
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+        let out = canvas.toDataURL('image/webp', 0.86);
+        if (!SAFE_AVATAR_RE.test(out)) out = canvas.toDataURL('image/jpeg', 0.85);
+        if (out.length > 420000) out = canvas.toDataURL('image/jpeg', 0.7);
+        resolve(out);
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function showDangerModal({ title, description, requirePassword = false, keepIndicatorsToggle = false, confirmLabel, onConfirm }) {
+  document.querySelector('.fxr-danger-modal')?.remove();
+  const modal = document.createElement('div');
+  modal.className = 'vault-modal fxr-danger-modal';
+  modal.innerHTML = `
+    <div class="vault-modal-card" role="dialog" aria-modal="true" aria-label="${esc(title)}" style="max-width:460px;">
+      <div class="ds-modal-head">
+        <h3>${esc(title)}</h3>
+        <button type="button" class="ds-modal-close" data-dm="close" aria-label="Close">×</button>
+      </div>
+      <div class="ds-body">
+        <p class="fxr-settings-desc" style="color:#D4D4D8;">${esc(description)}</p>
+        ${keepIndicatorsToggle ? `
+          <label class="fxr-reset-chk">
+            <input type="checkbox" id="dm-keep-ind">
+            <span>Keep my published indicators</span>
+          </label>
+        ` : ''}
+        ${requirePassword ? `
+          <label class="dash-field">
+            <span>Confirm with your current password</span>
+            <input type="password" id="dm-pw" class="ds-input" autocomplete="current-password" placeholder="Enter your current password">
+          </label>
+        ` : ''}
+        <p class="fxr-settings-msg" id="dm-msg" role="alert"></p>
+      </div>
+      <div class="ds-footer">
+        <button type="button" class="ds-btn-cancel" data-dm="close">Cancel</button>
+        <button type="button" class="fxr-pill-red" id="dm-confirm" style="background:#DC2626;color:#FFFFFF;border-color:#DC2626;cursor:pointer;">${esc(confirmLabel)}</button>
+      </div>
+    </div>
+  `;
+  const close = () => {
+    document.removeEventListener('keydown', onEsc);
+    modal.remove();
+  };
+  const onEsc = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+  };
+  document.addEventListener('keydown', onEsc);
+  modal.addEventListener('mousedown', (e) => { if (e.target === modal) close(); });
+  modal.querySelectorAll('[data-dm="close"]').forEach((b) => b.addEventListener('click', close));
+  const msgEl = modal.querySelector('#dm-msg');
+  const confirmBtn = modal.querySelector('#dm-confirm');
+  confirmBtn.addEventListener('click', async () => {
+    msgEl.textContent = '';
+    msgEl.className = 'fxr-settings-msg';
+    const password = modal.querySelector('#dm-pw')?.value || '';
+    const keepIndicators = Boolean(modal.querySelector('#dm-keep-ind')?.checked);
+    if (requirePassword && !password) {
+      msgEl.textContent = 'Enter your current password to continue.';
+      msgEl.classList.add('err');
+      return;
+    }
+    confirmBtn.disabled = true;
+    try {
+      await onConfirm({ password, keepIndicators });
+      close();
+    } catch (err) {
+      msgEl.textContent = err?.message || 'Action failed.';
+      msgEl.classList.add('err');
+      confirmBtn.disabled = false;
+    }
+  });
+  document.body.append(modal);
+  if (requirePassword) modal.querySelector('#dm-pw')?.focus();
+}
+
+export function renderAccountSettingsHtml({ storage, synced, svgIcon }) {
+  const { user, displayName, avatarUrl, timezone, initial } = getActiveProfileDisplay();
+  const deleteScheduledAt = user?.deleteScheduledAt ? Number(user.deleteScheduledAt) : 0;
+  const hoursLeft = deleteScheduledAt > Date.now()
+    ? Math.max(1, Math.ceil((deleteScheduledAt - Date.now()) / 3600000))
+    : 0;
+
+  return `
+    <h1 class="fxr-page-title">Settings</h1>
+    <div class="fxr-settings-stack">
+      ${hoursLeft > 0 ? `
+        <div class="fxr-delete-banner" role="alert">
+          <span><strong>Account deletion scheduled.</strong> Your account will be permanently deleted in approximately ${hoursLeft} hour${hoursLeft === 1 ? '' : 's'}.</span>
+          <button type="button" class="fxr-pill-dark" id="fxr-cancel-delete">Cancel deletion</button>
+        </div>
+      ` : ''}
+
+      <section class="fxr-card fxr-settings-card">
+        <div class="fxr-auth-cta-row">
+          <div>
+            <h3 class="fxr-card-title">${synced && user ? `Signed in as ${esc(displayName)}` : 'Account Sign In'}</h3>
+            <p class="fxr-settings-desc" style="margin-top:4px;">
+              ${synced && user
+                ? `@${esc(user.username)}${user.email ? ` · ${esc(user.email)}` : ''} · Synced to your account`
+                : 'Log in or create an account to sync your profile, charts, drawings, sessions, and trades.'}
+            </p>
+          </div>
+          <div class="fxr-btn-row-end">
+            ${synced && user
+              ? `<button type="button" class="fxr-pill-red" id="fxr-settings-logout">Log out</button>`
+              : `<button type="button" class="fxr-pill-dark" id="fxr-login-sync">Log in</button>
+                 <button type="button" class="fxr-pill-blue" id="fxr-signup-sync">Create account</button>`}
+          </div>
+        </div>
+      </section>
+
+      <section class="fxr-card fxr-settings-card">
+        <h3 class="fxr-card-title">Profile</h3>
+        <div class="fxr-photo-uploader">
+          <div class="fxr-photo-preview" id="fxr-avatar-preview">
+            ${avatarUrl ? `<img src="${esc(avatarUrl)}" alt="${esc(displayName)}">` : esc(initial)}
+          </div>
+          <div class="fxr-photo-actions">
+            <strong style="font-size:13.5px;color:#FFFFFF;">Profile photo</strong>
+            <span class="fxr-muted">PNG, JPEG, or WebP · automatically cropped square (256×256)</span>
+            <div class="fxr-btn-row">
+              <label class="fxr-pill-dark" style="cursor:pointer;">
+                <span>Upload photo</span>
+                <input type="file" id="fxr-avatar-file" accept="image/png,image/jpeg,image/webp" hidden>
+              </label>
+              <button type="button" class="fxr-pill-dark" id="fxr-avatar-remove" ${avatarUrl ? '' : 'hidden'}>Remove photo</button>
+            </div>
+          </div>
+        </div>
+        <form id="fxr-profile-form" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="fxr-settings-grid">
+            <label class="dash-field">
+              <span>Nickname</span>
+              <input id="fxr-nickname-input" name="displayName" type="text" maxlength="48" value="${esc(displayName)}" placeholder="Your nickname" required>
+            </label>
+            <label class="dash-field">
+              <span>Username</span>
+              <input type="text" value="${user ? `@${esc(user.username)}` : 'Local profile (not signed in)'}" disabled style="opacity:0.65;">
+            </label>
+          </div>
+          <div class="fxr-btn-row-end" style="justify-content:space-between;">
+            <p class="fxr-settings-msg" id="fxr-profile-msg" role="status"></p>
+            <button type="submit" class="fxr-pill-blue">Save profile</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="fxr-card fxr-settings-card">
+        <div>
+          <h3 class="fxr-card-title">Password &amp; Security</h3>
+          <p class="fxr-settings-desc" style="margin-top:4px;">Keep your account secure by regularly changing your password.</p>
+        </div>
+        <form id="fxr-password-form" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="fxr-settings-grid-3">
+            <label class="dash-field">
+              <span>Old password</span>
+              <div class="fxr-pw-row">
+                <input name="oldPassword" type="password" autocomplete="current-password" placeholder="Old password" ${synced ? 'required' : ''}>
+                <button type="button" class="auth-pw-toggle" data-st-pw-toggle>Show</button>
+              </div>
+            </label>
+            <label class="dash-field">
+              <span>New password</span>
+              <div class="fxr-pw-row">
+                <input name="newPassword" type="password" autocomplete="new-password" minlength="6" placeholder="New password" ${synced ? 'required' : ''}>
+                <button type="button" class="auth-pw-toggle" data-st-pw-toggle>Show</button>
+              </div>
+            </label>
+            <label class="dash-field">
+              <span>Confirm password</span>
+              <div class="fxr-pw-row">
+                <input name="confirmPassword" type="password" autocomplete="new-password" minlength="6" placeholder="Confirm password" ${synced ? 'required' : ''}>
+                <button type="button" class="auth-pw-toggle" data-st-pw-toggle>Show</button>
+              </div>
+            </label>
+          </div>
+          <div class="fxr-btn-row-end" style="justify-content:space-between;">
+            <p class="fxr-settings-msg" id="fxr-password-msg" role="status">${synced ? '' : 'Log in above to manage your password.'}</p>
+            <button type="submit" class="fxr-pill-blue">Update password</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="fxr-card fxr-settings-card">
+        <div>
+          <h3 class="fxr-card-title">Account timezone</h3>
+          <p class="fxr-settings-desc" style="margin-top:4px;">This timezone will be used across all functionalities in FXR.</p>
+        </div>
+        <div class="fxr-settings-grid" style="align-items:end;">
+          <label class="dash-field">
+            <span>Timezone</span>
+            <select id="fxr-account-tz" aria-label="Account timezone">
+              ${ACCOUNT_TIMEZONES.map(([val, lbl]) => `<option value="${esc(val)}" ${timezone === val ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}
+            </select>
+          </label>
+          <p class="fxr-settings-msg" id="fxr-tz-msg" role="status" style="padding-bottom:8px;"></p>
+        </div>
+      </section>
+
+      <section class="fxr-card fxr-settings-card">
+        <h3 class="fxr-card-title">Workspace &amp; Backup</h3>
+        <p class="fxr-muted" data-storage-status style="margin:0;">${esc(storage.location)} · ${esc(storage.state === 'error' ? storage.error : storage.state)}</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button type="button" class="fxr-pill-dark" data-fxr-act="theme">Toggle Light / Dark Mode</button>
+          <button type="button" class="fxr-pill-dark" id="fxr-export-all">${svgIcon('download', 14)}<span>Export Workspace JSON</span></button>
+          <button type="button" class="fxr-pill-dark" id="fxr-import-all"><span>Import / Merge Backup JSON</span></button>
+          <input type="file" id="fxr-import-file" accept=".json,application/json" hidden>
+          <button type="button" class="fxr-pill-dark" id="fxr-reset-paper">Reset paper account</button>
+          ${synced && user ? `<button type="button" class="fxr-pill-red" id="fxr-settings-logout-2">Log out</button>` : ''}
+        </div>
+        <p class="fxr-muted" id="fxr-import-status" style="margin:0;" hidden></p>
+      </section>
+
+      <section class="fxr-card fxr-settings-card fxr-danger-card">
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <h3 class="fxr-card-title">Delete my account</h3>
+          <p class="fxr-settings-desc">This permanently deletes your login and profile. You'll have 72 hours to cancel via an emailed link before it becomes irreversible. If you have an active subscription, cancel it first.</p>
+          <div>
+            <button type="button" class="fxr-pill-red" id="fxr-delete-account-btn">Delete my account</button>
+          </div>
+        </div>
+        <div style="border-top:1px solid #232936;padding-top:14px;display:flex;flex-direction:column;gap:8px;">
+          <h3 class="fxr-card-title">Reset my account</h3>
+          <p class="fxr-settings-desc">This permanently erases your sessions and their notes, your journal's trading accounts, trades and broker connections, trade notes, attachments and tags, review notes, comments and shares, your order presets, notifications, your charts and drawings, your indicators (published ones included, unless you choose to keep them when you confirm) and indicator comments, your strategies with their notes and trades, your Marketplace publications, reviews and imports, your Copilot chats, and your Battles profile, stats, rating, borders, match history, friends, requests and chats. It also disconnects any live trading broker; you can connect it again after. Blocks, and conversations with blocked users, stay in place. You keep your login, username, email and subscription, so you can start over on the same account. This cannot be undone, and there is no cancellation window.</p>
+          <div>
+            <button type="button" class="fxr-pill-red" id="fxr-reset-account-btn">Reset my account</button>
+          </div>
+        </div>
+        <p class="fxr-settings-msg" id="fxr-danger-msg" role="status"></p>
+      </section>
+    </div>
+  `;
+}
+
+export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated }) {
+  const setMsg = (el, text, kind = '') => {
+    if (!el) return;
+    el.textContent = text;
+    el.className = `fxr-settings-msg ${kind}`;
+  };
+
+  main.querySelector('#fxr-login-sync')?.addEventListener('click', () => { void openLoginModal('login'); });
+  main.querySelector('#fxr-signup-sync')?.addEventListener('click', () => { void openLoginModal('signup'); });
+  main.querySelector('#fxr-settings-logout')?.addEventListener('click', () => { void logoutAccount(); });
+  main.querySelector('#fxr-settings-logout-2')?.addEventListener('click', () => { void logoutAccount(); });
+
+  main.querySelector('#fxr-cancel-delete')?.addEventListener('click', async () => {
+    const dangerMsg = main.querySelector('#fxr-danger-msg');
+    try {
+      await cancelAccountDeletion();
+      dashboard.render();
+    } catch (err) {
+      setMsg(dangerMsg, err?.message || 'Could not cancel deletion.', 'err');
+    }
+  });
+
+  // Password show/hide toggles
+  main.querySelectorAll('[data-st-pw-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const inp = btn.parentElement?.querySelector('input');
+      if (!inp) return;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      btn.textContent = show ? 'Hide' : 'Show';
+    });
+  });
+
+  // Profile photo uploader
+  const avatarFile = main.querySelector('#fxr-avatar-file');
+  const avatarPreview = main.querySelector('#fxr-avatar-preview');
+  const avatarRemove = main.querySelector('#fxr-avatar-remove');
+  const profileMsg = main.querySelector('#fxr-profile-msg');
+
+  avatarFile?.addEventListener('change', async () => {
+    const file = avatarFile.files?.[0];
+    avatarFile.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageFile(file);
+      await updateAccountProfile({ avatarUrl: dataUrl });
+      if (avatarPreview) avatarPreview.innerHTML = `<img src="${esc(dataUrl)}" alt="Profile photo">`;
+      if (avatarRemove) avatarRemove.hidden = false;
+      onProfileUpdated?.();
+      setMsg(profileMsg, 'Profile photo updated.', 'ok');
+    } catch (err) {
+      setMsg(profileMsg, err?.message || 'Could not upload photo.', 'err');
+    }
+  });
+
+  avatarRemove?.addEventListener('click', async () => {
+    try {
+      await updateAccountProfile({ avatarUrl: null });
+      const { initial } = getActiveProfileDisplay();
+      if (avatarPreview) avatarPreview.textContent = initial;
+      avatarRemove.hidden = true;
+      onProfileUpdated?.();
+      setMsg(profileMsg, 'Profile photo removed.', 'ok');
+    } catch (err) {
+      setMsg(profileMsg, err?.message || 'Could not remove photo.', 'err');
+    }
+  });
+
+  // Nickname save
+  main.querySelector('#fxr-profile-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const dn = String(main.querySelector('#fxr-nickname-input')?.value || '').trim();
+    if (!dn) {
+      setMsg(profileMsg, 'Enter a nickname.', 'err');
+      return;
+    }
+    try {
+      await updateAccountProfile({ displayName: dn });
+      onProfileUpdated?.();
+      setMsg(profileMsg, 'Profile saved.', 'ok');
+    } catch (err) {
+      setMsg(profileMsg, err?.message || 'Could not save profile.', 'err');
+    }
+  });
+
+  // Password change
+  const pwForm = main.querySelector('#fxr-password-form');
+  const pwMsg = main.querySelector('#fxr-password-msg');
+  pwForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!isBackendActive()) {
+      void openLoginModal('login');
+      return;
+    }
+    const oldPassword = pwForm.elements.oldPassword.value;
+    const newPassword = pwForm.elements.newPassword.value;
+    const confirmPassword = pwForm.elements.confirmPassword.value;
+    if (!oldPassword || !newPassword || !confirmPassword) {
+      setMsg(pwMsg, 'Fill in all three password fields.', 'err');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setMsg(pwMsg, 'New password must be at least 6 characters.', 'err');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setMsg(pwMsg, 'New password and confirm password do not match.', 'err');
+      return;
+    }
+    try {
+      await changeAccountPassword({ oldPassword, newPassword, confirmPassword });
+      pwForm.reset();
+      setMsg(pwMsg, 'Password updated successfully.', 'ok');
+    } catch (err) {
+      setMsg(pwMsg, err?.message || 'Could not change password.', 'err');
+    }
+  });
+
+  // Account timezone
+  const tzSelect = main.querySelector('#fxr-account-tz');
+  const tzMsg = main.querySelector('#fxr-tz-msg');
+  tzSelect?.addEventListener('change', async () => {
+    const tz = tzSelect.value;
+    try {
+      await updateAccountProfile({ timezone: tz });
+      dashboard.filters.timezone = tz;
+      dashboard.draftFilters.timezone = tz;
+      setMsg(tzMsg, `Timezone set to ${tz === 'local' ? 'Browser Local' : tz}.`, 'ok');
+    } catch (err) {
+      setMsg(tzMsg, err?.message || 'Could not update timezone.', 'err');
+    }
+  });
+
+  // Delete my account (72-hour cancellation window)
+  main.querySelector('#fxr-delete-account-btn')?.addEventListener('click', () => {
+    const dangerMsg = main.querySelector('#fxr-danger-msg');
+    if (!isBackendActive()) {
+      setMsg(dangerMsg, 'Log in first to schedule deletion of your account.', 'err');
+      return;
+    }
+    showDangerModal({
+      title: 'Delete my account',
+      description: "This permanently deletes your login and profile. You'll have 72 hours to cancel before it becomes irreversible. If you have an active subscription, cancel it first.",
+      requirePassword: true,
+      confirmLabel: 'Schedule deletion',
+      onConfirm: async ({ password }) => {
+        await scheduleAccountDeletion({ password });
+        dashboard.render();
+      },
+    });
+  });
+
+  // Reset my account (wipes sessions, journal, strategies, drawings, paper, optional keep indicators)
+  main.querySelector('#fxr-reset-account-btn')?.addEventListener('click', () => {
+    showDangerModal({
+      title: 'Reset my account',
+      description: 'This permanently erases your sessions, notes, journal, trades, broker connections, charts, drawings, strategies, and related workspace data. You keep your login, username, email, and subscription. This cannot be undone, and there is no cancellation window.',
+      keepIndicatorsToggle: true,
+      confirmLabel: 'Reset everything',
+      onConfirm: async ({ keepIndicators }) => {
+        await resetAccountWorkspace({ keepIndicators });
+        location.reload();
+      },
+    });
+  });
+}

@@ -36,19 +36,9 @@ html:not([data-theme="light"]) .fxr-shell,
 html:not([data-theme="light"]) .fxr-topbar,
 html:not([data-theme="light"]) .fxr-rail,
 html:not([data-theme="light"]) .fxr-main,
-html:not([data-theme="light"]) .fxr-card,
-html:not([data-theme="light"]) .fxr-session-hero,
-html:not([data-theme="light"]) .fxr-sess-card,
-html:not([data-theme="light"]) .fxr-stat,
 html:not([data-theme="light"]) .fxr-modal-card,
 html:not([data-theme="light"]) .fxr-auth-card,
 html:not([data-theme="light"]) .fxr-menu,
-html:not([data-theme="light"]) .fxr-live-connection,
-html:not([data-theme="light"]) .fxr-account-row,
-html:not([data-theme="light"]) .fxr-sync-steps,
-html:not([data-theme="light"]) .fxr-cal-head,
-html:not([data-theme="light"]) .fxr-cal-day,
-html:not([data-theme="light"]) .fxr-month-cell,
 html:not([data-theme="light"]) .fxr-empty-sessions,
 html:not([data-theme="light"]) .modal-card,
 html:not([data-theme="light"]) .menu,
@@ -696,8 +686,51 @@ html:not([data-theme="light"]) #tool-menu {
 .vault-status-box strong { color: #FFFFFF; }
 
 /* =========================================================================
-   Dark-Mode Tabs (#0F1115)
+   Dark-Mode Tabs, Dashboard Cards, KPI Tiles & Filter Selects (#0F1115)
+   NOTE: background-image: none !important is required to override the
+   linear-gradient() backgrounds set in dashboard.css & premium.css!
    ========================================================================= */
+html:not([data-theme="light"]) .fxr-analytics-shell {
+  background-color: #06070A !important;
+  background-image: none !important;
+  border-color: #1A1E26 !important;
+}
+
+html:not([data-theme="light"]) .fxr-card,
+html:not([data-theme="light"]) .fxr-card-win,
+html:not([data-theme="light"]) .fxr-card-loss,
+html:not([data-theme="light"]) .fxr-session-hero,
+html:not([data-theme="light"]) .fxr-sess-card,
+html:not([data-theme="light"]) .fxr-sess-row,
+html:not([data-theme="light"]) .fxr-sess-drawer,
+html:not([data-theme="light"]) .fxr-quick-card,
+html:not([data-theme="light"]) .fxr-hero-opt,
+html:not([data-theme="light"]) .fxr-stat,
+html:not([data-theme="light"]) .fxr-stat-featured,
+html:not([data-theme="light"]) .fxr-inline-kpi,
+html:not([data-theme="light"]) .fxr-hero-equity,
+html:not([data-theme="light"]) .fxr-time-chart-card,
+html:not([data-theme="light"]) .fxr-prop-bar,
+html:not([data-theme="light"]) .fxr-live-connection,
+html:not([data-theme="light"]) .fxr-account-row,
+html:not([data-theme="light"]) .fxr-sync-steps,
+html:not([data-theme="light"]) .fxr-filter-panel,
+html:not([data-theme="light"]) .fxr-fchip,
+html:not([data-theme="light"]) .fxr-gran-group,
+html:not([data-theme="light"]) .fxr-unit-toggle,
+html:not([data-theme="light"]) .fxr-search-input,
+html:not([data-theme="light"]) .fxr-select-with-ico,
+html:not([data-theme="light"]) .fxr-be-box input,
+html:not([data-theme="light"]) .fxr-pill-dark,
+html:not([data-theme="light"]) .fxr-streak-pill,
+html:not([data-theme="light"]) .fxr-cal-head,
+html:not([data-theme="light"]) .fxr-cal-day,
+html:not([data-theme="light"]) .fxr-month-cell,
+html:not([data-theme="light"]) .fxr-ytd-hdr,
+html:not([data-theme="light"]) .fxr-ytd-cell,
+html:not([data-theme="light"]) .fxr-info-box,
+html:not([data-theme="light"]) .fxr-filter-select,
+html:not([data-theme="light"]) .fxr-perf-controls select,
 html:not([data-theme="light"]) .chart-mode-switch,
 html:not([data-theme="light"]) .fxr-subnav,
 html:not([data-theme="light"]) .fxr-seg,
@@ -705,8 +738,45 @@ html:not([data-theme="light"]) .st-tabs,
 html:not([data-theme="light"]) .side-tabs,
 html:not([data-theme="light"]) .ds-tabs,
 html:not([data-theme="light"]) .emoji-tabs {
+  background: #0F1115 !important;
   background-color: #0F1115 !important;
-  border-color: #20242D !important;
+  background-image: none !important;
+  border-color: #1F242D !important;
+}
+
+/* Keep semantic win/loss card border tinting while filling with #0F1115 */
+html:not([data-theme="light"]) .fxr-card-win {
+  border-color: color-mix(in srgb, var(--up) 44%, #1F242D) !important;
+}
+html:not([data-theme="light"]) .fxr-card-loss {
+  border-color: color-mix(in srgb, var(--down) 44%, #1F242D) !important;
+}
+
+html:not([data-theme="light"]) .fxr-card .fxr-stat,
+html:not([data-theme="light"]) .fxr-card .fxr-inline-kpi,
+html:not([data-theme="light"]) .fxr-card .fxr-be-box input,
+html:not([data-theme="light"]) .fxr-card .fxr-gran-group,
+html:not([data-theme="light"]) .fxr-card .fxr-unit-toggle,
+html:not([data-theme="light"]) .fxr-card .fxr-pill-dark {
+  background: #141820 !important;
+  background-color: #141820 !important;
+  background-image: none !important;
+  border-color: #232936 !important;
+}
+
+html:not([data-theme="light"]) .fxr-filter-select:hover,
+html:not([data-theme="light"]) .fxr-sess-card:hover,
+html:not([data-theme="light"]) .fxr-sess-row:hover,
+html:not([data-theme="light"]) .fxr-quick-card:hover,
+html:not([data-theme="light"]) .fxr-pill-dark:hover {
+  background: #161A22 !important;
+  background-color: #161A22 !important;
+  border-color: #2C3340 !important;
+}
+
+html:not([data-theme="light"]) .fxr-profile nav {
+  background: #0F1115 !important;
+  border-color: #1F242D !important;
 }
 
 html:not([data-theme="light"]) .chart-mode-switch button,
@@ -952,4 +1022,312 @@ html:not([data-theme="light"]) .fxr-rail-btn[aria-current="page"] {
 .vp-modal { z-index: 122; }
 .vp-modal .ds-select, .vp-modal .ds-input { min-width: 122px; }
 .vp-modal .ds-input[type="number"] { width: 92px; min-width: 92px; text-align: right; }
+
+/* =========================================================================
+   Split-Screen Animated Login / Sign Up Cinema Card
+   ========================================================================= */
+html:not([data-theme="light"]) .auth-overlay {
+  background: rgba(0, 0, 0, 0.92) !important;
+}
+.auth-card.auth-split-card {
+  width: min(880px, 100%);
+  max-width: 880px;
+  padding: 0;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(320px, 0.92fr);
+  gap: 0;
+  background: #0F1115 !important;
+  border: 1px solid #1F242D !important;
+  border-radius: 20px;
+  box-shadow: 0 32px 90px rgba(0, 0, 0, 0.9);
+  position: relative;
+}
+.auth-close-x {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid #232936;
+  background: rgba(15, 17, 21, 0.85);
+  color: #A1A1AA;
+  font-size: 20px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.auth-close-x:hover { color: #FFFFFF; background: #1C212B; }
+.auth-media {
+  position: relative;
+  min-height: 460px;
+  background: #04060B;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-right: 1px solid #1F242D;
+}
+.auth-video-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.auth-media-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.08) 0%, rgba(0, 0, 0, 0.25) 55%, rgba(0, 0, 0, 0.88) 100%);
+  pointer-events: none;
+}
+.auth-media-top {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.auth-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(8px);
+  color: #F3F4F6;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.auth-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3B82F6;
+  box-shadow: 0 0 10px #3B82F6;
+}
+.auth-live-dot.signup {
+  background: #10B981;
+  box-shadow: 0 0 10px #10B981;
+}
+.auth-video-toggle {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.58);
+  color: #E5E7EB;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.auth-video-toggle:hover { background: rgba(255, 255, 255, 0.14); color: #FFFFFF; }
+.auth-media-copy {
+  position: relative;
+  z-index: 2;
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.auth-media-copy h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: #FFFFFF;
+  letter-spacing: -0.02em;
+}
+.auth-media-copy p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.48;
+  color: #CBD5E1;
+  max-width: 360px;
+}
+.auth-pane {
+  padding: 28px 26px 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 15px;
+  background: #0F1115;
+}
+.auth-pane .auth-tabs {
+  background: #06070A;
+  border-color: #1F242D;
+}
+.auth-pane .auth-field input {
+  background: #08090C !important;
+  border-color: #232936 !important;
+}
+@media (max-width: 740px) {
+  .auth-card.auth-split-card {
+    grid-template-columns: 1fr;
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+  }
+  .auth-media {
+    min-height: 190px;
+    border-right: none;
+    border-bottom: 1px solid #1F242D;
+  }
+  .auth-media-copy { padding: 14px 16px; }
+  .auth-media-copy h3 { font-size: 16px; }
+  .auth-media-copy p { font-size: 12px; }
+  .auth-pane { padding: 20px 18px 20px; }
+}
+
+/* =========================================================================
+   Dashboard Topbar Auth Pill, Avatar Photo & Comprehensive Settings Page
+   ========================================================================= */
+.fxr-avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+.fxr-avatar { overflow: hidden; padding: 0; }
+.fxr-top-auth-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid #252B37;
+  background: #0F1115;
+  color: #F3F4F6;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fxr-top-auth-btn:hover { background: #1A1F29; border-color: #3B82F6; color: #FFFFFF; }
+@media (max-width: 560px) {
+  .fxr-top-auth-btn.hide-sm { display: none; }
+}
+
+.fxr-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 780px;
+  width: 100%;
+}
+.fxr-settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.fxr-settings-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #9CA3AF;
+}
+.fxr-photo-uploader {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.fxr-photo-preview {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 2px solid #252B37;
+  background: #141820;
+  color: #FFFFFF;
+  font-size: 26px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex: none;
+}
+.fxr-photo-preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fxr-photo-actions { display: flex; flex-direction: column; gap: 8px; }
+.fxr-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.fxr-settings-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 680px) {
+  .fxr-settings-grid, .fxr-settings-grid-3 { grid-template-columns: 1fr; }
+}
+.fxr-settings-msg {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  min-height: 16px;
+}
+.fxr-settings-msg.ok { color: #10B981; }
+.fxr-settings-msg.err { color: #EF4444; }
+.fxr-pw-row { position: relative; display: flex; align-items: center; }
+.fxr-pw-row input { width: 100%; padding-right: 54px; }
+.fxr-pw-row .auth-pw-toggle { right: 4px; }
+.fxr-danger-card {
+  border-color: color-mix(in srgb, #EF4444 38%, #1F242D) !important;
+}
+.fxr-delete-banner {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.12);
+  color: #FCA5A5;
+  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.fxr-auth-cta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.fxr-btn-row-end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.fxr-settings-card .dash-field input,
+.fxr-settings-card .dash-field select {
+  background: #08090C !important;
+  border: 1px solid #232936 !important;
+  color: #F3F4F6;
+}
+.fxr-settings-card .dash-field input:focus,
+.fxr-settings-card .dash-field select:focus {
+  border-color: #2563EB !important;
+  outline: none;
+}
+.fxr-reset-chk {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  color: #D4D4D8;
+  cursor: pointer;
+}
+.fxr-reset-chk input { width: 16px; height: 16px; accent-color: #2563EB; }
+
 

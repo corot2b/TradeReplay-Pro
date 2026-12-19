@@ -20,6 +20,7 @@ import {
   renderPerformanceTabHtml, renderDrawdownTabHtml, renderEducationHtml,
 } from './dash-views.js';
 import { getAiStatus, sendAiImproveChat, buildAnalyticsAiContext, renderAnalyticsAiHtml } from './ai-improve.js';
+import { bindAccountSettingsEvents, getActiveProfileDisplay, renderAccountSettingsHtml } from './account-settings.js';
 
 const SESSIONS_KEY = 'tradereplay.sessions';
 const STRATEGIES_KEY = 'tradereplay.strategies';
@@ -241,12 +242,19 @@ export class BacktestDashboard {
     el.id = 'dashboard-overlay';
     el.className = 'dash-overlay';
     el.setAttribute('aria-label', 'Backframe Backtesting Platform');
-    const user = getCurrentUser();
-    const avatarTxt = esc((user?.displayName || user?.username || 'T').slice(0, 1).toUpperCase());
+    const prof = getActiveProfileDisplay();
+    const user = prof.user;
+    const avatarInner = prof.avatarUrl
+      ? `<img class="fxr-avatar-img" src="${esc(prof.avatarUrl)}" alt="${esc(prof.displayName)}">`
+      : esc(prof.initial);
     const userHead = user
-      ? `<div class="fxr-profile-user"><b>${esc(user.displayName || user.username)}</b><small>@${esc(user.username)}</small></div>`
-      : '';
-    const authBtn = '';
+      ? `<div class="fxr-profile-user"><b>${esc(prof.displayName)}</b><small>@${esc(user.username)}</small></div>`
+      : `<div class="fxr-profile-user"><b>${esc(prof.displayName)}</b><small>Not signed in</small></div>`;
+    const authBtn = user
+      ? `<button type="button" data-rail="settings">Account settings</button>
+         <button type="button" data-fxr-act="logout" class="fxr-logout-btn">Log out</button>`
+      : `<button type="button" data-fxr-act="login">Log in</button>
+         <button type="button" data-fxr-act="signup">Create account</button>`;
 
     const railBtn = (id, ico, label, current = false) => `
       <button type="button" class="fxr-rail-btn" data-rail="${id}" ${current ? 'aria-current="page"' : ''} title="${label}">
@@ -259,7 +267,7 @@ export class BacktestDashboard {
         <div class="fxr-top-left">
           <button type="button" class="fxr-icon-btn" id="fxr-rail-toggle" aria-label="Toggle navigation sidebar" title="Menu">${svgIcon('menu', 17)}</button>
           <details class="fxr-profile">
-            <summary class="fxr-avatar" aria-label="Profile: choose Backtesting or Live Analysis" title="Account & mode">${avatarTxt}</summary>
+            <summary class="fxr-avatar" aria-label="Profile: choose Backtesting or Live Analysis" title="Account & mode">${avatarInner}</summary>
             <nav aria-label="Account mode">
               ${userHead}
               <button type="button" data-acct-mode="backtest" aria-label="Backtesting mode" ${this.mode === 'backtest' ? 'aria-current="true"' : ''}>Backtesting</button>
@@ -273,6 +281,7 @@ export class BacktestDashboard {
           </div>
         </div>
         <div class="fxr-top-right">
+          ${user ? '' : `<button type="button" class="fxr-top-auth-btn" data-fxr-act="login">Log in</button><button type="button" class="fxr-top-auth-btn hide-sm" data-fxr-act="signup">Sign up</button>`}
           <button type="button" class="fxr-icon-btn" data-rail="education" aria-label="Tutorials" title="Tutorials &amp; Guide">${svgIcon('book', 16)}</button>
           <button type="button" class="fxr-icon-btn" data-rail="settings" aria-label="Settings" title="Settings">${svgIcon('settings', 16)}</button>
           <button type="button" class="fxr-icon-btn" data-fxr-act="theme" aria-label="Toggle theme" title="Toggle Theme">${svgIcon('theme', 16)}</button>
@@ -390,7 +399,8 @@ export class BacktestDashboard {
 
       const act = e.target.closest('[data-fxr-act]')?.dataset.fxrAct;
       if (act === 'logout') { logoutAccount(); return; }
-      if (act === 'login') { openLoginModal(); return; }
+      if (act === 'login') { openLoginModal('login'); return; }
+      if (act === 'signup') { openLoginModal('signup'); return; }
       if (act === 'chart') {
         if (this.mode === 'backtest' && !this.running) {
           this.running = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0] || null;
@@ -480,6 +490,18 @@ export class BacktestDashboard {
       if (b.dataset.rail === this.rail) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
+  }
+
+  _syncHeaderAvatar() {
+    const prof = getActiveProfileDisplay();
+    const sum = this.el.querySelector('.fxr-avatar');
+    if (sum) {
+      sum.innerHTML = prof.avatarUrl
+        ? `<img class="fxr-avatar-img" src="${esc(prof.avatarUrl)}" alt="${esc(prof.displayName)}">`
+        : esc(prof.initial);
+    }
+    const nameEl = this.el.querySelector('.fxr-profile-user b');
+    if (nameEl) nameEl.textContent = prof.displayName;
   }
 
   _buildModal() {
@@ -1375,35 +1397,17 @@ export class BacktestDashboard {
 
     if (this.rail === 'settings') {
       const activeSession = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0];
-      const user = getCurrentUser();
       const synced = isBackendActive();
-      const serverTarget = effectiveApiBase() || location.origin;
       const storage = workspaceStorageStatus();
-      main.innerHTML = `
-        <h1 class="fxr-page-title">Settings</h1>
-        <div class="fxr-card" style="max-width:640px;">
-          <h3 class="fxr-card-title" style="margin-bottom:10px;">Account &amp; Workspace</h3>
-          <p class="fxr-muted" style="margin:0 0 12px;">
-            ${synced && user
-              ? `Your existing account data is saved alongside this device's workspace.`
-              : `Your workspace saves automatically on this device. Export a backup to move it to another device.`}
-          </p>
-          <p class="fxr-muted" data-storage-status>${esc(storage.location)} · ${esc(storage.state === 'error' ? storage.error : storage.state)}</p>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <button class="fxr-pill-dark" data-fxr-act="theme">Toggle Light / Dark Mode</button>
-            <button class="fxr-pill-dark" id="fxr-export-all">${svgIcon('download', 14)}<span>Export Workspace JSON</span></button>
-            <button class="fxr-pill-dark" id="fxr-import-all"><span>Import / Merge Backup JSON</span></button>
-            <input type="file" id="fxr-import-file" accept=".json,application/json" hidden>
-            <button class="fxr-pill-red" id="fxr-reset-paper">Reset paper account</button>
-          </div>
-          <p class="fxr-muted" id="fxr-import-status" style="margin:10px 0 0;" hidden></p>
-        </div>
-      `;
+      main.innerHTML = renderAccountSettingsHtml({ storage, synced, svgIcon });
+      bindAccountSettingsEvents(main, {
+        dashboard: this,
+        onProfileUpdated: () => this._syncHeaderAvatar(),
+      });
       main.querySelector('#fxr-reset-paper')?.addEventListener('click', () => {
         this.paper?.reset({ balance: Number(activeSession?.balance) || 50000 });
         this.render();
       });
-      main.querySelector('#fxr-login-sync')?.addEventListener('click', () => openLoginModal());
       main.querySelector('#fxr-export-all')?.addEventListener('click', () => {
         this._downloadFile(
           `tradereplay-backup-${new Date().toISOString().slice(0, 10)}.json`,

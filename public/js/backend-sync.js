@@ -3,13 +3,15 @@
 
 import { apiUrl, dataMode, effectiveApiBase, isRemoteServer, reprobeDataMode, settings } from './env.js';
 import { esc, runFlushHooks } from './util.js';
+import { mountAuthVideo } from './auth-video.js';
 
 const AUTH_TOKEN_KEY = 'tradereplay.authToken';
 const AUTH_BASE_KEY = 'tradereplay.authBase';
 const SKIP_AUTH_KEY = 'tradereplay.skipAuth';
+const LOCAL_PROFILE_KEY = 'tradereplay.profile';
 const LOCAL_ONLY_KEYS = new Set([
   'tradereplay.apiBase', 'tradereplay.lang', 'tradereplay.activeUser', 'tradereplay.hadAccount',
-  AUTH_TOKEN_KEY, AUTH_BASE_KEY,
+  AUTH_TOKEN_KEY, AUTH_BASE_KEY, LOCAL_PROFILE_KEY,
 ]);
 const UNSYNCED_PREFIX = 'tradereplay.unsynced_';
 const FAST_KEYS = new Set(['paper', 'sessions', 'journal', 'strategies', 'alerts', 'scripts', 'orderTags', 'chartSettingsTemplates']);
@@ -428,46 +430,104 @@ export async function flushBackendSync({ beacon = false, quit = beacon } = {}) {
   return run;
 }
 
-function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = false } = {}) {
+function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = false, initialMode = 'login' } = {}) {
   return new Promise((resolve) => {
     document.querySelector('#auth-overlay')?.remove();
     const wrap = document.createElement('section');
     wrap.id = 'auth-overlay';
     wrap.className = 'auth-overlay';
     wrap.setAttribute('aria-label', 'Sign in to Backframe');
-    let mode = 'login';
+    let mode = initialMode === 'signup' ? 'signup' : 'login';
     let offline = Boolean(serverOffline);
     let activeBase = baseUrl || settings.apiBase.trim() || 'http://127.0.0.1:5173';
     const guestDataPresent = hasGuestData();
+    let videoCtrl = null;
+    let closed = false;
+
+    const closeModal = (result = null) => {
+      if (closed) return;
+      closed = true;
+      document.removeEventListener('keydown', onEsc);
+      try { videoCtrl?.destroy(); } catch {}
+      videoCtrl = null;
+      wrap.remove();
+      resolve(result);
+    };
+
+    const onEsc = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closeModal(null);
+      }
+    };
+    document.addEventListener('keydown', onEsc);
+    wrap.addEventListener('mousedown', (e) => {
+      if (e.target === wrap) closeModal(null);
+    });
+
+    const mountVideoPanel = () => {
+      try { videoCtrl?.destroy(); } catch {}
+      const canvas = wrap.querySelector('.auth-video-canvas');
+      if (!canvas) return;
+      videoCtrl = mountAuthVideo(canvas, mode);
+      const toggleBtn = wrap.querySelector('.auth-video-toggle');
+      toggleBtn?.addEventListener('click', () => {
+        const isPlaying = videoCtrl?.togglePlay();
+        toggleBtn.textContent = isPlaying ? 'Pause' : 'Play';
+      });
+    };
 
     const render = (errMsg = '') => {
+      const isSignup = mode === 'signup';
+      const mediaTitle = isSignup ? 'Build your trading edge' : 'Welcome back, trader';
+      const mediaSub = isSignup
+        ? 'Create your profile to save sessions, replay charts, analytics, and journal entries across every visit.'
+        : 'Sign in to access your synced backtesting sessions, drawings, performance metrics, and trade journal.';
+      const badgeText = isSignup ? 'NEW PROFILE · ANIMATED PREVIEW' : 'SECURE SIGN IN · LIVE PREVIEW';
+
       if (offline) {
         wrap.innerHTML = `
-          <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
-            <div class="auth-brand">
-              <img src="logo-full.png" alt="" class="auth-logo" width="170" height="91">
-              <span id="auth-title" class="auth-title-sr">Backframe</span>
+          <div class="auth-card auth-split-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+            <button type="button" class="auth-close-x" data-auth-close aria-label="Close">×</button>
+            <div class="auth-media">
+              <canvas class="auth-video-canvas" aria-hidden="true"></canvas>
+              <div class="auth-media-scrim" aria-hidden="true"></div>
+              <div class="auth-media-top">
+                <span class="auth-live-badge"><span class="auth-live-dot"></span><span>${badgeText}</span></span>
+                <button type="button" class="auth-video-toggle">Pause</button>
+              </div>
+              <div class="auth-media-copy">
+                <h3>Connect your Backframe server</h3>
+                <p>Enter your server URL to sign in and sync your charts, sessions, drawings, and trades.</p>
+              </div>
             </div>
-            <p class="auth-sub">To log in and sync your charts, sessions, drawings and trades between GitHub and localhost, start your local server (<code>bash start.sh</code>) or enter its URL below.</p>
-            <form class="auth-form auth-connect-form" novalidate>
-              <label class="auth-field">
-                <span>Local / Remote Server URL</span>
-                <input name="serverUrl" type="url" required value="${esc(activeBase)}" placeholder="http://127.0.0.1:5173">
-              </label>
-              <p class="auth-error" role="alert" ${errMsg ? '' : 'hidden'}>${esc(errMsg)}</p>
-              <button type="submit" class="auth-submit">Connect &amp; Log in</button>
-              <button type="button" class="auth-skip-btn" data-auth-skip>Stay in offline browser mode</button>
-            </form>
-            <div class="auth-foot">When running offline without a server, your data saves only to this browser's localStorage.</div>
+            <div class="auth-pane">
+              <div class="auth-brand">
+                <img src="logo-full.png" alt="" class="auth-logo" width="150" height="80">
+                <span id="auth-title" class="auth-title-sr">Backframe</span>
+              </div>
+              <p class="auth-sub">To log in and sync your workspace, enter your Backframe server URL below or stay in on-device mode.</p>
+              <form class="auth-form auth-connect-form" novalidate>
+                <label class="auth-field">
+                  <span>Local / Remote Server URL</span>
+                  <input name="serverUrl" type="url" required value="${esc(activeBase)}" placeholder="http://127.0.0.1:5173">
+                </label>
+                <p class="auth-error" role="alert" ${errMsg ? '' : 'hidden'}>${esc(errMsg)}</p>
+                <button type="submit" class="auth-submit">Connect &amp; Log in</button>
+                <button type="button" class="auth-skip-btn" data-auth-skip>Stay in offline browser mode</button>
+              </form>
+              <div class="auth-foot">When running offline without a server, your data saves to this device.</div>
+            </div>
           </div>`;
 
+        mountVideoPanel();
+        wrap.querySelector('[data-auth-close]')?.addEventListener('click', () => closeModal(null));
         const cForm = wrap.querySelector('.auth-connect-form');
         const cErr = wrap.querySelector('.auth-error');
         const cBtn = wrap.querySelector('.auth-submit');
         wrap.querySelector('[data-auth-skip]')?.addEventListener('click', () => {
           try { sessionStorage.setItem(SKIP_AUTH_KEY, '1'); } catch {}
-          wrap.remove();
-          resolve(null);
+          closeModal(null);
         });
         cForm.addEventListener('submit', async (e) => {
           e.preventDefault();
@@ -498,14 +558,13 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
             try {
               const me = await jsonReq('api/auth/me');
               if (me.ok && me.data?.authenticated) {
-                wrap.remove();
-                resolve(me.data.user);
+                closeModal(me.data.user);
                 return;
               }
             } catch {}
             render('');
           } else {
-            cErr.textContent = `Could not reach Backframe server at ${activeBase}. Start it with "bash start.sh" or verify Server URL.`;
+            cErr.textContent = `Could not reach Backframe server at ${activeBase}. Verify the Server URL.`;
             cErr.hidden = false;
             cBtn.disabled = false;
             cBtn.textContent = 'Connect & Log in';
@@ -515,57 +574,76 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
       }
 
       wrap.innerHTML = `
-        <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
-          <div class="auth-brand">
-            <img src="logo-full.png" alt="" class="auth-logo" width="170" height="91">
-            <span id="auth-title" class="auth-title-sr">Backframe</span>
+        <div class="auth-card auth-split-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+          <button type="button" class="auth-close-x" data-auth-close aria-label="Close">×</button>
+          <div class="auth-media">
+            <canvas class="auth-video-canvas" aria-hidden="true"></canvas>
+            <div class="auth-media-scrim" aria-hidden="true"></div>
+            <div class="auth-media-top">
+              <span class="auth-live-badge"><span class="auth-live-dot ${isSignup ? 'signup' : ''}"></span><span>${badgeText}</span></span>
+              <button type="button" class="auth-video-toggle">Pause</button>
+            </div>
+            <div class="auth-media-copy">
+              <h3>${mediaTitle}</h3>
+              <p>${mediaSub}</p>
+            </div>
           </div>
-          ${remoteServer ? `<div class="auth-server-pill">Server connected: <b>${esc(activeBase)}</b></div>` : ''}
-          <p class="auth-sub">${mode === 'login' ? 'Sign in to sync your saved charts, drawings, sessions and trades between GitHub and localhost.' : 'Create an account to save all charts, sessions and trades to SQLite.'}</p>
-          <div class="auth-tabs" role="tablist">
-            <button type="button" data-auth-tab="login" class="${mode === 'login' ? 'on' : ''}">Log in</button>
-            <button type="button" data-auth-tab="signup" class="${mode === 'signup' ? 'on' : ''}">Create account</button>
+          <div class="auth-pane">
+            <div class="auth-brand">
+              <img src="logo-full.png" alt="" class="auth-logo" width="146" height="78">
+              <span id="auth-title" class="auth-title-sr">Backframe</span>
+            </div>
+            ${remoteServer ? `<div class="auth-server-pill">Server connected: <b>${esc(activeBase)}</b></div>` : ''}
+            <p class="auth-sub">${isSignup ? 'Create your account to save all charts, sessions, profile &amp; trades.' : 'Log in to access your saved charts, drawings, sessions and trades.'}</p>
+            <div class="auth-tabs" role="tablist">
+              <button type="button" data-auth-tab="login" class="${!isSignup ? 'on' : ''}">Log in</button>
+              <button type="button" data-auth-tab="signup" class="${isSignup ? 'on' : ''}">Create account</button>
+            </div>
+            <form class="auth-form" novalidate>
+              <label class="auth-field">
+                <span>${!isSignup ? 'Username or email' : 'Username'}</span>
+                <input name="username" type="text" autocomplete="username" required placeholder="${!isSignup ? 'trader1 or you@mail.com' : 'trader1'}">
+              </label>
+              <label class="auth-field" ${!isSignup ? 'hidden' : ''}>
+                <span>Email (optional)</span>
+                <input name="email" type="email" autocomplete="email" placeholder="you@example.com">
+              </label>
+              <label class="auth-field" ${!isSignup ? 'hidden' : ''}>
+                <span>Nickname (optional)</span>
+                <input name="displayName" type="text" autocomplete="name" placeholder="Trader Nickname">
+              </label>
+              <label class="auth-field">
+                <span>Password</span>
+                <div class="auth-pw-wrap">
+                  <input name="password" type="password" autocomplete="${!isSignup ? 'current-password' : 'new-password'}" required placeholder="${!isSignup ? 'Enter password' : 'At least 6 characters'}">
+                  <button type="button" class="auth-pw-toggle" data-pw-toggle>Show</button>
+                </div>
+              </label>
+              ${!isSignup && guestDataPresent ? `<label class="auth-merge-chk"><input type="checkbox" name="mergeGuest" checked><span>Keep &amp; merge this browser's existing sessions, trades &amp; drawings into account</span></label>` : ''}
+              <p class="auth-error" role="alert" ${errMsg ? '' : 'hidden'}>${esc(errMsg)}</p>
+              <button type="submit" class="auth-submit">${!isSignup ? 'Log in' : 'Create account'}</button>
+              <button type="button" class="auth-skip-btn" data-auth-skip>Continue without signing in</button>
+            </form>
+            <div class="auth-foot">Your charts, drawings, and account settings sync automatically.</div>
           </div>
-          <form class="auth-form" novalidate>
-            <label class="auth-field">
-              <span>${mode === 'login' ? 'Username or email' : 'Username'}</span>
-              <input name="username" type="text" autocomplete="username" required placeholder="${mode === 'login' ? 'trader1 or you@mail.com' : 'trader1'}">
-            </label>
-            <label class="auth-field" ${mode === 'login' ? 'hidden' : ''}>
-              <span>Email (optional)</span>
-              <input name="email" type="email" autocomplete="email" placeholder="you@example.com">
-            </label>
-            <label class="auth-field" ${mode === 'login' ? 'hidden' : ''}>
-              <span>Display name (optional)</span>
-              <input name="displayName" type="text" autocomplete="name" placeholder="CoRoT2b Trader">
-            </label>
-            <label class="auth-field">
-              <span>Password</span>
-              <div class="auth-pw-wrap">
-                <input name="password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" required placeholder="${mode === 'login' ? 'Enter password' : 'At least 6 characters'}">
-                <button type="button" class="auth-pw-toggle" data-pw-toggle>Show</button>
-              </div>
-            </label>
-            ${mode === 'login' && guestDataPresent ? `<label class="auth-merge-chk"><input type="checkbox" name="mergeGuest" checked><span>Keep &amp; merge this browser's existing sessions, trades &amp; drawings into account</span></label>` : ''}
-            <p class="auth-error" role="alert" ${errMsg ? '' : 'hidden'}>${esc(errMsg)}</p>
-            <button type="submit" class="auth-submit">${mode === 'login' ? 'Log in' : 'Create account'}</button>
-            ${remoteServer ? `<button type="button" class="auth-skip-btn" data-auth-skip>Continue with browser storage only (skip sync)</button>` : ''}
-          </form>
-          <div class="auth-foot">Everything syncs automatically to your SQLite database, including instant save when closing the page.</div>
         </div>`;
 
+      mountVideoPanel();
       const form = wrap.querySelector('.auth-form');
       const userInp = form.elements.username;
       const errEl = wrap.querySelector('.auth-error');
       const submitBtn = wrap.querySelector('.auth-submit');
 
+      wrap.querySelector('[data-auth-close]')?.addEventListener('click', () => closeModal(null));
       wrap.querySelectorAll('[data-auth-tab]').forEach((b) => {
-        b.addEventListener('click', () => { mode = b.dataset.authTab; render(''); });
+        b.addEventListener('click', () => {
+          mode = b.dataset.authTab === 'signup' ? 'signup' : 'login';
+          render('');
+        });
       });
       wrap.querySelector('[data-auth-skip]')?.addEventListener('click', () => {
         try { sessionStorage.setItem(SKIP_AUTH_KEY, '1'); } catch {}
-        wrap.remove();
-        resolve(null);
+        closeModal(null);
       });
       wrap.querySelector('[data-pw-toggle]')?.addEventListener('click', (e) => {
         const pw = form.elements.password;
@@ -603,8 +681,14 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
           }
           try { sessionStorage.removeItem(SKIP_AUTH_KEY); } catch {}
           if (res.data?.token) saveAuthToken(res.data.token);
-          wrap.remove();
-          resolve(res.data.user);
+          if (res.data?.user) {
+            saveLocalProfilePrefs({
+              displayName: res.data.user.displayName,
+              avatarUrl: res.data.user.avatarUrl || null,
+              timezone: res.data.user.timezone || 'UTC',
+            });
+          }
+          closeModal(res.data.user);
         } catch {
           errEl.textContent = 'Could not reach the Backframe server.';
           errEl.hidden = false;
@@ -670,8 +754,97 @@ export async function bootstrapBackend() {
 export const getCurrentUser = () => currentUser;
 export const isBackendActive = () => serverEnabled && !!currentUser;
 
-/** Opens login/connect modal on demand (from Profile menu, Settings, or Data sources). */
-export async function openLoginModal() {
+export function getLocalProfilePrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LOCAL_PROFILE_KEY) || '{}');
+    return {
+      displayName: typeof raw?.displayName === 'string' ? raw.displayName : '',
+      avatarUrl: typeof raw?.avatarUrl === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(raw.avatarUrl) ? raw.avatarUrl : null,
+      timezone: typeof raw?.timezone === 'string' && raw.timezone ? raw.timezone : 'UTC',
+    };
+  } catch {
+    return { displayName: '', avatarUrl: null, timezone: 'UTC' };
+  }
+}
+
+export function saveLocalProfilePrefs(patch = {}) {
+  const cur = getLocalProfilePrefs();
+  const next = { ...cur, ...patch };
+  try { localStorage.setItem(LOCAL_PROFILE_KEY, JSON.stringify(next)); } catch {}
+  return next;
+}
+
+export async function updateAccountProfile(patch = {}) {
+  saveLocalProfilePrefs(patch);
+  if (isBackendActive()) {
+    const res = await jsonReq('api/auth/profile', { method: 'POST', body: patch });
+    if (!res.ok) throw new Error(res.data?.error || 'Could not update profile.');
+    if (res.data?.user) {
+      currentUser = res.data.user;
+      saveLocalProfilePrefs({
+        displayName: res.data.user.displayName,
+        avatarUrl: res.data.user.avatarUrl || null,
+        timezone: res.data.user.timezone || 'UTC',
+      });
+    }
+    return currentUser;
+  }
+  return getLocalProfilePrefs();
+}
+
+export async function changeAccountPassword({ oldPassword, newPassword, confirmPassword }) {
+  if (!isBackendActive()) throw new Error('Please log in to change your account password.');
+  const res = await jsonReq('api/auth/password', {
+    method: 'POST',
+    body: { oldPassword, newPassword, confirmPassword },
+  });
+  if (!res.ok) throw new Error(res.data?.error || 'Could not change password.');
+  return true;
+}
+
+export async function scheduleAccountDeletion({ password }) {
+  if (!isBackendActive()) throw new Error('Please log in to delete your account.');
+  const res = await jsonReq('api/auth/delete', { method: 'POST', body: { password } });
+  if (!res.ok) throw new Error(res.data?.error || 'Could not schedule account deletion.');
+  if (res.data?.user) currentUser = res.data.user;
+  return res.data;
+}
+
+export async function cancelAccountDeletion() {
+  if (!isBackendActive()) throw new Error('Please log in first.');
+  const res = await jsonReq('api/auth/cancel-delete', { method: 'POST', body: {} });
+  if (!res.ok) throw new Error(res.data?.error || 'Could not cancel deletion.');
+  if (res.data?.user) currentUser = res.data.user;
+  return res.data;
+}
+
+export async function resetAccountWorkspace({ keepIndicators = false } = {}) {
+  if (isBackendActive()) {
+    const res = await jsonReq('api/auth/reset', { method: 'POST', body: { keepIndicators } });
+    if (!res.ok) throw new Error(res.data?.error || 'Could not reset account.');
+  }
+  clearTimeout(syncTimer);
+  clearPendingState();
+  const kept = {};
+  if (keepIndicators) {
+    for (const k of ['tradereplay.scripts', 'tradereplay.indicators']) {
+      const v = localStorage.getItem(k);
+      if (v != null) kept[k] = v;
+    }
+  }
+  const themeVal = localStorage.getItem('tradereplay.theme');
+  clearAccountStorage();
+  if (themeVal != null) localStorage.setItem('tradereplay.theme', themeVal);
+  for (const [k, v] of Object.entries(kept)) localStorage.setItem(k, v);
+  if (currentUser?.id) {
+    const uk = unsyncedKey(currentUser.id);
+    if (uk) localStorage.removeItem(uk);
+  }
+  return true;
+}
+
+/** Opens login/signup/connect modal on demand (from Dashboard topbar, Profile menu, or Settings). */
+export async function openLoginModal(initialMode = 'login') {
   try { sessionStorage.removeItem(SKIP_AUTH_KEY); } catch {}
   const mode = await reprobeDataMode();
   const remote = isRemoteServer() || (typeof location !== 'undefined' && !['localhost', '127.0.0.1', '::1'].includes(location.hostname));
@@ -679,6 +852,7 @@ export async function openLoginModal() {
     remoteServer: remote,
     baseUrl: effectiveApiBase(),
     serverOffline: mode !== 'server',
+    initialMode,
   });
   if (!user) return null;
   currentUser = user;
