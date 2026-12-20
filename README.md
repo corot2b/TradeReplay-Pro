@@ -24,7 +24,7 @@
 
 <br />
 
-<img src="docs/assets/dashboard-dark.png" alt="Backframe institutional trading desk in dark mode showing Sessions Ledger, Time Invested diagnostics, Atlas Coach & Memory, Journal & Voice Notes, and Workspace Pulse" width="100%" />
+<img src="docs/assets/dashboard-dark.png" alt="Backframe trading desk in dark mode showing KPI bento cards, Time Invested, Win Rate, Trades by Symbol, and Recent Sessions" width="100%" />
 
 </div>
 
@@ -32,22 +32,16 @@
 
 ## Demo Video
 
-Watch a 15-second walkthrough of **Backframe** — redesigned **Dark & Light Trading Desk**, **Atlas Visual Chart Markers** (`circle`, `cross`, `arrow`, `zone`), persistent **AI `memory/` Folder**, local **Kitten TTS 2 Pico** voice studio, and **Trade Journal with Voice Notes**.
+Watch a 23-second walkthrough of **Backframe** — redesigned **Dark & Light Trading Desk**, active **Sessions** & equity curve, **Analytics**, local **Kitten TTS 2 Pico** voice studio, and the clean **BTCUSDT** chart workspace.
 
 <div align="center">
 
-<!-- Looping animated preview renders directly inside GitHub READMEs -->
-<img src="docs/assets/backframe-demo.gif" alt="Backframe animated walkthrough preview" width="100%" />
-
-<br />
-<br />
-
-<!-- Full-resolution H.264 MP4 video (1280×800 · 30fps · 1.1 MB) -->
+<!-- Actual H.264 MP4 demo video (1280×800 · 30 fps · 22.9 s · 800 KB) -->
 <video src="docs/assets/backframe-demo.mp4" controls muted loop playsinline width="100%" poster="docs/assets/dashboard-dark.png">
-  Your viewer does not support inline video — <a href="docs/assets/backframe-demo.mp4">download the full 1280×800 MP4 demo video</a>.
+  Your viewer does not support inline video — <a href="docs/assets/backframe-demo.mp4">watch or download the 30 fps H.264 MP4 demo video</a>.
 </video>
 
-<p><sub>Direct link: <a href="docs/assets/backframe-demo.mp4"><code>docs/assets/backframe-demo.mp4</code></a> (H.264, 1280×800, 30 fps, 15.5 s, 1.1 MB)</sub></p>
+<p><sub>Direct video: <a href="docs/assets/backframe-demo.mp4"><code>docs/assets/backframe-demo.mp4</code></a> (H.264, 1280×800, 30 fps, 22.9 s, ~800 KB)</sub></p>
 
 </div>
 
@@ -55,16 +49,17 @@ Watch a 15-second walkthrough of **Backframe** — redesigned **Dark & Light Tra
 
 ## Highlights
 
-- **Redesigned Trading Desk (Dark & Light Parity)** — sharp asymmetric 2-column institutional workspace with single-line Sessions Ledger, live `Time Invested` diagnostics, Atlas Coach & Memory card, Journal & Voice Notes summary, and full light theme (`#F4F6FA` canvas / `#FFFFFF` panels).
+- **Redesigned Trading Desk (Dark & Light Parity)** — clean bento performance layout with quick-launch cards, KPI stats (`Time Invested`, `History Replayed`, `Trades Taken`, `Overall Win Rate`), `Win Rate` & `Trades by Symbol` charts, and Recent Sessions across full dark and daylight light themes.
+- **Distinct Self-Hosted Typography** — **Alfa Slab One** for display headlines, **Acme** for UI and body text, and **Source Code Pro** (`tabular-nums lining-nums`) strictly for numeric figures and metrics.
 - **Zero-dependency server** — runs on **Node.js 22+** with `node server.mjs` (plus optional Rust engine & Tauri desktop packaging), and `public/` deploys as a standalone static site.
-- **Clean dual chart workspaces (`Backtest` & `Live`)** — separate symbols, timeframes, indicators, drawings, and replay docks; new charts launch clean with **Volume** only and watchlist collapsed.
+- **Clean dual chart workspaces (`Backtest` & `Live`)** — separate symbols, timeframes, indicators, drawings, and replay docks; launches streamlined with **Volume** only and no clutter (Heatmap & Strategy Tester removed).
 - **Institutional bar-by-bar replay** — movable replay dock advancing market time by step (`1s` → `1D`) with sub-bar micro-candle filling, SL/TP wick simulation, and persistent playback cursor.
-- **15,000+ searchable instruments** — crypto, forex, indices, commodities, US equities & ETFs, heatmaps, screener, news, and option chains.
-- **Faster Atlas AI with Visual Chart Markers** — latency-tuned replies with live elapsed timer, clean plain-text greetings, and direct chart markups including **supply/demand zones**, **dashed-halo circles**, **invalidation `✕` crosses**, and **directional arrows**.
+- **15,000+ searchable instruments** — crypto, forex, indices, commodities, US equities & ETFs, screener, news, and option chains.
+- **Faster Atlas AI with Visual Chart Markers** — defaults to **`openrouter/free`** (`OpenRouter Free (Default)`), latency-tuned replies with live elapsed timer, clean plain-text greetings, and direct chart markups (**supply/demand zones**, **dashed-halo circles**, **invalidation `✕` crosses**, and **directional arrows**).
 - **Persistent AI `memory/` Folder** — saves trader profile, rules, tracked chart levels/markers, and rolling Q&A digest to local files in `memory/` (never storing API keys or passcodes), viewable and editable right inside **Atlas → Memory**.
-- **Local Kitten TTS 2 Pico Voice Studio** — offline 24 kHz ONNX voice synthesis with 4 selectable presets (**Eleanor**, **Edith**, **Otis**, **Frank**), sample auditioning, speech speed control, and optional `"Hey Atlas"` wake word.
+- **Local Kitten TTS 2 Pico Voice Studio (Web & App)** — offline 24 kHz ONNX voice synthesis with 4 selectable presets (**Eleanor**, **Edith**, **Otis**, **Frank**), sample auditioning, speech speed control, gesture-unlocked Web Audio playback for WebView/app builds, and an optional **Voice Server URL** setting when running inside a packaged desktop or mobile app.
 - **Trade Journal with Voice Notes** — log setups, emotions, execution quality, screenshots, and recorded audio memos inside **Journal**.
-- **AES-256-GCM Encrypted AI Vault (`ai-vault.enc`)** — your OpenRouter API key and private vault data stay encrypted on disk using `scrypt` key derivation and automatically power both **Atlas** and **Analytics → Ask AI to Improve**.
+- **AES-256-GCM Encrypted AI Vault (`ai-vault.enc`)** — your OpenRouter API key stays encrypted on disk using `scrypt` key derivation with **IP-bound persistent unlock** (stays unlocked across hard refreshes and server restarts while your IP is unchanged; automatically re-locks if your IP changes).
 - **Read-only MetaTrader 5 Live Trade bridge** — sync account balance, equity, open positions, and closed-trade analytics without ever holding order-execution permissions.
 
 ---
@@ -74,45 +69,52 @@ Watch a 15-second walkthrough of **Backframe** — redesigned **Dark & Light Tra
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/assets/dashboard-dark.png" alt="Backframe redesigned trading desk in dark mode" width="100%" />
-      <br /><sub><b>Trading Desk (Dark Mode)</b> — asymmetric Sessions Ledger, live Time Invested &amp; Atlas Coach sidebar</sub>
+      <img src="docs/assets/dashboard-dark.png" alt="Backframe trading desk in dark mode" width="100%" />
+      <br /><sub><b>Trading Desk (Dark Mode)</b> — bento KPIs, Time Invested, Win Rate &amp; Trades by Symbol</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/assets/dashboard-light.png" alt="Backframe trading desk in crisp light mode" width="100%" />
-      <br /><sub><b>Trading Desk (Light Mode)</b> — true daylight canvas (<code>#F4F6FA</code>) with full visual parity</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/chart-ai-markers.png" alt="BTCUSDT 1h chart showing Atlas AI circle, cross, arrow and zone markers" width="100%" />
-      <br /><sub><b>Atlas Visual Chart Markers</b> — Supply/Demand zones, <code>✕</code> invalidation cross, sweep circle &amp; target arrow</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/assets/chart-live.png" alt="Clean Backframe live chart with Volume indicator only" width="100%" />
-      <br /><sub><b>Clean Chart Workspace</b> — starts uncluttered with Volume indicator only &amp; watchlist closed</sub>
+      <img src="docs/assets/dashboard-light.png" alt="Backframe trading desk in light mode" width="100%" />
+      <br /><sub><b>Trading Desk (Light Mode)</b> — crisp daylight canvas with full blue-theme parity</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/assets/atlas-memory-dark.png" alt="Atlas AI Memory tab inspecting local memory folder files" width="100%" />
-      <br /><sub><b>Atlas → Memory Folder</b> — live view of <code>profile.md</code>, <code>rules.md</code>, <code>levels.json</code> &amp; <code>conversations.md</code></sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/assets/atlas-voice-dark.png" alt="Atlas AI Voice Studio with local Kitten TTS 2 Pico voices" width="100%" />
-      <br /><sub><b>Atlas → Kitten TTS 2 Pico Voices</b> — audition &amp; set Eleanor, Edith, Otis, or Frank offline</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/journal-studio.png" alt="Backframe Trade Journal with quick voice memo studio" width="100%" />
-      <br /><sub><b>Trade Journal &amp; Voice Notes</b> — setup grading, execution review &amp; one-click audio memos</sub>
+      <img src="docs/assets/sessions-dark.png" alt="Backframe Sessions page showing BTC/USDT Swing Replay and equity curve" width="100%" />
+      <br /><sub><b>Sessions Workspace</b> — active replay summary, balance &amp; live equity curve</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/assets/backframe-analytics.png" alt="Backframe Analytics and Performance dashboard" width="100%" />
       <br /><sub><b>Analytics &amp; Performance</b> — equity curve, RR histograms, drawdown &amp; simulation tabs</sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/journal-studio.png" alt="Backframe Trade Journal with quick voice memo studio" width="100%" />
+      <br /><sub><b>Trade Journal &amp; Voice Notes</b> — setup grading, execution review &amp; audio memos</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/chart-live.png" alt="Clean Backframe BTCUSDT chart workspace" width="100%" />
+      <br /><sub><b>Clean Chart Workspace</b> — streamlined toolbar with Volume &amp; replay controls</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/atlas-voice-dark.png" alt="Atlas AI Voice Studio with local Kitten TTS 2 Pico voices" width="100%" />
+      <br /><sub><b>Atlas → Kitten TTS 2 Pico Voices</b> — audition Eleanor, Edith, Otis, or Frank offline</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/atlas-memory-dark.png" alt="Atlas AI Memory tab inspecting local memory folder files" width="100%" />
+      <br /><sub><b>Atlas → Memory Folder</b> — live view of <code>profile.md</code>, <code>rules.md</code>, <code>levels.json</code> &amp; <code>conversations.md</code></sub>
+    </td>
+  </tr>
 </table>
+
+<div align="center">
+  <img src="docs/assets/atlas-vault-dark.png" alt="Atlas AI Encrypted Vault showing IP-bound lock protection" width="84%" />
+  <br /><sub><b>Atlas → Encrypted Vault</b> — IP-bound AES-256-GCM unlock with <code>openrouter/free</code> default</sub>
+</div>
+
+<br />
 
 <div align="center">
   <img src="docs/assets/mobile-dashboard.png" alt="Backframe mobile responsive trading desk at 390x844" width="320" />
@@ -127,16 +129,17 @@ Watch a 15-second walkthrough of **Backframe** — redesigned **Dark & Light Tra
 
 ### Capabilities
 - **Visual chart markups** — draw labeled **supply/demand zones** (`draw_zone`), **dashed-halo attention circles** (`draw_circle`), **invalidation `✕` cross marks** (`draw_cross`), **directional target arrows** (`draw_arrow`), clean S/R lines, and trendlines; clear stale AI drawings on demand.
-- **Fast, latency-tuned replies** — trimmed context window, `provider: { sort: 'latency' }`, bounded `max_tokens`, live elapsed thinking timer, per-reply latency badge, and clean plain-text greeting bubbles (with **Gemini 2.5 Flash (Fast)** first in presets).
+- **Fast, latency-tuned replies** — defaults to **`openrouter/free`** (`OpenRouter Free (Default)`), trimmed context window, `provider: { sort: 'latency' }`, bounded `max_tokens`, live elapsed thinking timer, per-reply latency badge, and clean plain-text greeting bubbles.
 - **Persistent `memory/` folder** — automatically creates and maintains `memory/INDEX.md`, `profile.md`, `rules.md`, `levels.json`, and `conversations.md` with automatic secret redaction so API keys and passcodes never touch disk in plaintext. Manage rules and clear scoped memory directly from **Atlas → Memory**.
-- **Local Kitten TTS 2 Pico voices** — runs 4 English 24 kHz ONNX voices locally (**Eleanor**, **Edith**, **Otis**, **Frank**) with sample playback, default voice selector, speed slider, and optional continuous `"Hey Atlas …"` wake-word listening.
+- **Local Kitten TTS 2 Pico voices (Web & App)** — runs 4 English 24 kHz ONNX voices locally (**Eleanor**, **Edith**, **Otis**, **Frank**) with sample playback, default voice selector, speed slider, gesture-unlocked Web Audio playback for WebView/mobile apps, and an optional **Voice Server URL** setting inside **Atlas → Voice** when pointing packaged apps at a running Backframe voice server.
 - **Proactive coaching & full app control** — switch symbol/timeframe/mode, manage replay and sessions, inspect drawings for wick alignment, and flag missing Stop Losses.
 - **Unified Ask AI** — unlocking your vault powers both the floating **Atlas** panel and **Dashboard → Analytics → Ask AI to Improve**.
 
 ### Encrypted Storage (`ai-vault.enc`)
 - Stored server-side at `<dataDir>/ai-vault.enc` (`~/.tradereplay/ai-vault.enc` by default) with `0o600` file permissions and atomic writes.
 - Encrypted with **AES-256-GCM** using a 32-byte key derived via **scrypt** (`N=16384, r=8, p=1`) from your vault passcode.
-- API keys and vault secrets are **never** stored in `memory/`, plaintext files, or browser `localStorage`, and locking wipes the decrypted key from memory.
+- **IP-bound persistent unlock** — once unlocked, the encrypted session grant stays active across hard refreshes and server restarts for the same client IP address; if your IP address changes, the vault automatically locks and asks for your passcode again.
+- API keys and vault secrets are **never** stored in `memory/` or plaintext files, and clicking Lock wipes the unlock grant and decrypted key from memory.
 - Manage everything from **Atlas → Vault** or **Settings → Atlas AI & Encrypted Key Vault** (create, unlock with Show/Hide toggle, add/replace/remove key, export/import `.enc`, or reset if forgotten).
 
 ---
@@ -241,16 +244,16 @@ Stop-loss, RR, and Monte Carlo simulators use only verified recorded trade excur
 | Path | Description |
 | --- | --- |
 | `server.mjs` | Zero-dependency HTTP/API server: static files, market history, news, AI routes, MT5 bridge. |
-| `public/` | Standalone frontend app (HTML, CSS, vanilla ES modules, IBM Plex fonts, SVG brand assets). |
+| `public/` | Standalone frontend app (HTML, CSS, vanilla ES modules, self-hosted Alfa Slab One / Acme / Source Code Pro fonts, SVG brand assets, bundled Kitten TTS 2 Pico ONNX model &amp; WASM runtime). |
 | `lib/` | Server modules (`ai.mjs`, `ai-memory.mjs`, `ai-vault.mjs`, `backend.mjs`, `auth.mjs`, `trading-engine.mjs`, market data). |
 | `memory/` | Persistent local AI memory folder (`INDEX.md`, `profile.md`, `rules.md`, `levels.json`, `conversations.md`) — secrets redacted. |
 | `models/kitten-tts-2-pico/` | Local ONNX model and voice assets for offline Kitten TTS 2 Pico speech synthesis. |
 | `AGENT.md` | Institutional coaching & strict key-level specification loaded by Atlas and Analytics Coach. |
-| `crates/` | Rust core engine (`tradereplay-engine`). |
+| `crates/` | Rust core engine (`tradereplay-engine`) with CSP `media-src` support and `/api/tts` proxy routes. |
 | `src-tauri/` | Desktop packaging wrapper (Tauri). |
 | `mt5/` | Read-only MetaTrader 5 Python connector (`connector.py`, `boot.mjs`). |
 | `community/` | Bundled community indicator & strategy library. |
-| `docs/assets/` | Real app screenshots, MP4 demo video, and animated GIF used in this README. |
+| `docs/assets/` | Fresh app screenshots and 30 fps H.264 MP4 demo video (`backframe-demo.mp4`) used in this README. |
 | `scripts/` | Unit tests (`*.test.mjs`), browser verification, and market-list updaters. |
 
 ---

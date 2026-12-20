@@ -5,6 +5,7 @@
 import { apiUrl, dataMode, isRemoteServer } from './env.js';
 import { getAuthHeaders } from './backend-sync.js';
 import { aiVaultFetch } from './ai-vault-client.js';
+import { probeWebTtsAssets, synthesizeLocalWeb } from './kitten-tts-web.js';
 
 const PRESET_MODELS = [
   ['openrouter/free', 'OpenRouter Free (Default)'],
@@ -193,6 +194,7 @@ const PROACTIVE_PREF_KEY = 'bf_ai_proactive_on';
 const TTS_VOICE_KEY = 'bf_ai_tts_voice';
 const TTS_SPEED_KEY = 'bf_ai_tts_speed';
 const TTS_ENGINE_KEY = 'bf_ai_tts_engine';
+const TTS_SERVER_URL_KEY = 'bf_ai_tts_url';
 const SpeechRecCtor = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition || null) : null;
 const hasTts = () => typeof window !== 'undefined' && 'speechSynthesis' in window && typeof window.SpeechSynthesisUtterance === 'function';
 
@@ -236,7 +238,9 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     ttsVoice: readStrPref(TTS_VOICE_KEY, DEFAULT_VOICE_ID),
     ttsSpeed: clampSpeed(readStrPref(TTS_SPEED_KEY, '1.0')),
     ttsAvailable: true,
+    ttsBackend: 'checking',
     ttsVoices: DEFAULT_KITTEN_VOICES,
+    ttsServerUrl: readStrPref(TTS_SERVER_URL_KEY, ''),
     ttsTesting: false,
     ttsMsg: '',
     ttsMsgKind: '',
@@ -269,6 +273,8 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   let speechToken = 0;
   let activeAudio = null;
   let activeAudioUrl = null;
+  let audioCtx = null;
+  let activeBufferSource = null;
   let ttsAbort = null;
   let thinkTimer = null;
   let lastCheckInAt = Date.now();
@@ -336,7 +342,49 @@ export function initAiCompanion({ getContext, runAction } = {}) {
 
   const canSpeak = () => (state.ttsEngine === 'local' && state.ttsAvailable) || hasTts();
 
+  function getTtsBase() {
+    const custom = String(state.ttsServerUrl || globalThis.__TRADEREPLAY_TTS_URL__ || '').trim().replace(/\/+$/, '');
+    return custom || '';
+  }
+
+  function ttsEndpoint(sub) {
+    const clean = String(sub || '').replace(/^\/+/, '');
+    const custom = getTtsBase();
+    if (custom) return `${custom}/${clean}`;
+    return apiUrl(clean);
+  }
+
+  function isCustomTtsRemote() {
+    return Boolean(getTtsBase()) || isRemoteServer();
+  }
+
+  function unlockAudio() {
+    try {
+      const AC = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
+      if (!AC) return null;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return audioCtx;
+    } catch {
+      return null;
+    }
+  }
+
+  // Unlock Web Audio on the user's first tap/click/key so WebViews & mobile apps never block TTS after async fetch.
+  document.addEventListener('pointerdown', unlockAudio, { passive: true });
+  document.addEventListener('keydown', unlockAudio, { passive: true });
+
   function cleanupAudio() {
+    if (activeBufferSource) {
+      try {
+        activeBufferSource.onended = null;
+        activeBufferSource.stop();
+        activeBufferSource.disconnect();
+      } catch { /* ignore */ }
+      activeBufferSource = null;
+    }
     if (activeAudio) {
       try {
         activeAudio.onended = null;
@@ -383,29 +431,61 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     if (state.open && state.tab === 'voice') syncSampleBtnUi();
   }
 
+  function ttsSummaryText() {
+    const activeVoice = state.ttsVoices.find((v) => v.id === state.ttsVoice) || state.ttsVoices[0];
+    const name = activeVoice?.name || state.ttsVoice;
+    const spd = `${state.ttsSpeed.toFixed(2)}×`;
+    if (state.ttsBackend === 'remote') return `Remote Kitten TTS · 24 kHz · active: ${name} (${spd})`;
+    if (state.ttsBackend === 'server') return `On-device ONNX (Server) · 24 kHz · active: ${name} (${spd})`;
+    if (state.ttsBackend === 'wasm') return `On-device ONNX (Offline App/Web) · 24 kHz · active: ${name} (${spd})`;
+    if (state.ttsAvailable) return `On-device ONNX · 24 kHz · active: ${name} (${spd})`;
+    return 'Local ONNX model unavailable — connect a Backframe server below or use Browser Voice';
+  }
+
   async function refreshTtsVoices() {
+    const hasCustom = Boolean(getTtsBase());
+    let serverOk = false;
     try {
-      const r = await fetch(apiUrl('api/tts/voices'), {
-        credentials: isRemoteServer() ? 'omit' : 'same-origin',
-        headers: getAuthHeaders(),
+      const r = await fetch(ttsEndpoint('api/tts/voices'), {
+        credentials: isCustomTtsRemote() ? 'omit' : 'same-origin',
+        headers: hasCustom ? {} : getAuthHeaders(),
       });
-      if (!r.ok) return;
-      const data = await r.json();
-      if (typeof data?.available === 'boolean') state.ttsAvailable = data.available;
-      if (Array.isArray(data?.voices) && data.voices.length) state.ttsVoices = data.voices;
-      if (!state.ttsVoices.some((v) => v.id === state.ttsVoice)) {
-        state.ttsVoice = data?.defaultVoice || DEFAULT_VOICE_ID;
+      if (r.ok) {
+        const data = await r.json().catch(() => null);
+        if (data?.available === true) {
+          serverOk = true;
+          state.ttsAvailable = true;
+          state.ttsBackend = hasCustom ? 'remote' : 'server';
+          if (Array.isArray(data?.voices) && data.voices.length) state.ttsVoices = data.voices;
+          if (!state.ttsVoices.some((v) => v.id === state.ttsVoice)) {
+            state.ttsVoice = data?.defaultVoice || DEFAULT_VOICE_ID;
+          }
+        }
       }
-      if (state.open && state.tab === 'voice') renderPanel();
-    } catch { /* keep defaults */ }
+    } catch { /* fall through to on-device WASM probe */ }
+
+    if (!serverOk) {
+      const wasmOk = await probeWebTtsAssets();
+      if (wasmOk) {
+        state.ttsAvailable = true;
+        state.ttsBackend = 'wasm';
+        if (!state.ttsVoices.length) state.ttsVoices = DEFAULT_KITTEN_VOICES;
+        if (!state.ttsVoices.some((v) => v.id === state.ttsVoice)) state.ttsVoice = DEFAULT_VOICE_ID;
+      } else {
+        state.ttsAvailable = false;
+        state.ttsBackend = 'none';
+      }
+    }
+    if (state.open && state.tab === 'voice') renderPanel();
   }
 
   async function fetchLocalTtsBlob(text, { voice, speed, signal } = {}) {
-    const r = await fetch(apiUrl('api/tts'), {
+    const hasCustom = Boolean(getTtsBase());
+    const r = await fetch(ttsEndpoint('api/tts'), {
       method: 'POST',
       signal,
-      credentials: isRemoteServer() ? 'omit' : 'same-origin',
-      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      credentials: isCustomTtsRemote() ? 'omit' : 'same-origin',
+      headers: { 'Content-Type': 'application/json', ...(hasCustom ? {} : getAuthHeaders()) },
       body: JSON.stringify({ text, voice, speed }),
     });
     if (!r.ok) {
@@ -413,6 +493,42 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       throw new Error(err?.error || `TTS failed (${r.status})`);
     }
     return r.blob();
+  }
+
+  async function playAudioBlob(blob, token) {
+    if (token !== speechToken) return false;
+    // Prefer unlocked Web Audio AudioContext so mobile, Android WebView & Tauri apps play WAVs reliably after async fetch.
+    const ctx = unlockAudio();
+    if (ctx && typeof ctx.decodeAudioData === 'function') {
+      try {
+        const arr = await blob.arrayBuffer();
+        if (token !== speechToken) return false;
+        const decoded = await ctx.decodeAudioData(arr.slice(0));
+        if (token !== speechToken) return false;
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+        cleanupAudio();
+        return await new Promise((resolve) => {
+          const src = ctx.createBufferSource();
+          src.buffer = decoded;
+          src.connect(ctx.destination);
+          activeBufferSource = src;
+          src.onended = () => {
+            if (activeBufferSource === src) activeBufferSource = null;
+            resolve(true);
+          };
+          try {
+            src.start(0);
+          } catch {
+            if (activeBufferSource === src) activeBufferSource = null;
+            resolve(false);
+          }
+        });
+      } catch { /* fall through to HTMLAudioElement */ }
+    }
+    const url = URL.createObjectURL(blob);
+    return playAudioSource(url, token, { isObjectUrl: true });
   }
 
   function playAudioSource(src, token, { isObjectUrl = false } = {}) {
@@ -424,6 +540,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       }
       cleanupAudio();
       const audio = new Audio(src);
+      audio.setAttribute('playsinline', '');
       activeAudio = audio;
       activeAudioUrl = isObjectUrl ? src : null;
       audio.onended = () => {
@@ -479,7 +596,61 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     }
   }
 
-  // Local Kitten TTS 2 Pico playback (24 kHz ONNX) with chunk prefetching and Web Speech fallback.
+  async function playPcmSamples(samples, sampleRate, token) {
+    if (token !== speechToken) return false;
+    const ctx = unlockAudio();
+    if (ctx && typeof ctx.createBuffer === 'function') {
+      try {
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+        const buf = ctx.createBuffer(1, samples.length, sampleRate);
+        buf.getChannelData(0).set(samples);
+        cleanupAudio();
+        return await new Promise((resolve) => {
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          src.connect(ctx.destination);
+          activeBufferSource = src;
+          src.onended = () => {
+            if (activeBufferSource === src) activeBufferSource = null;
+            resolve(true);
+          };
+          try {
+            src.start(0);
+          } catch {
+            if (activeBufferSource === src) activeBufferSource = null;
+            resolve(false);
+          }
+        });
+      } catch { /* ignore and fall through */ }
+    }
+    return false;
+  }
+
+  async function speakWithWebWasm(chunks, { voice, speed, signal, token }) {
+    const onProgress = (msg) => {
+      if (token !== speechToken) return;
+      state.ttsMsg = msg;
+      state.ttsMsgKind = msg ? '' : state.ttsMsgKind;
+      const msgEl = panelEl.querySelector('#bf-ai-tts-msg');
+      if (msgEl && state.open && state.tab === 'voice') msgEl.textContent = msg;
+    };
+    for (let i = 0; i < chunks.length; i += 1) {
+      if (token !== speechToken) return false;
+      const res = await synthesizeLocalWeb({ text: chunks[i], voice, speed, signal, onProgress });
+      if (token !== speechToken) return false;
+      let ok = await playPcmSamples(res.samples, res.sampleRate, token);
+      if (!ok) ok = await playAudioBlob(res.toWavBlob(), token);
+      if (!ok && i === 0 && token === speechToken) {
+        throw new Error('Audio playback blocked or failed');
+      }
+    }
+    return true;
+  }
+
+  // Local Kitten TTS 2 Pico playback (24 kHz ONNX): uses Node server when available,
+  // or runs 100% locally in-app / in-browser via onnxruntime-web WASM (Android APK, Tauri, GitHub Pages).
   async function speakText(raw, { force = false, voice = state.ttsVoice, speed = state.ttsSpeed, engine = state.ttsEngine } = {}) {
     if (!force && !state.voiceOn) return false;
     const chunks = splitSpeechChunks(raw, 210);
@@ -487,8 +658,9 @@ export function initAiCompanion({ getContext, runAction } = {}) {
 
     stopSpeaking();
     const token = speechToken;
+    unlockAudio();
 
-    if (engine !== 'local' || !state.ttsAvailable) {
+    if (engine !== 'local') {
       speakWithBrowser(raw, token);
       return true;
     }
@@ -497,20 +669,41 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     ttsAbort = ac;
     state.speaking = true;
     try {
-      let nextPromise = fetchLocalTtsBlob(chunks[0], { voice, speed, signal: ac.signal });
-      for (let i = 0; i < chunks.length; i += 1) {
-        const blob = await nextPromise;
-        if (token !== speechToken) return false;
-        if (i + 1 < chunks.length) {
-          nextPromise = fetchLocalTtsBlob(chunks[i + 1], { voice, speed, signal: ac.signal });
-          nextPromise.catch(() => {});
-        }
-        const url = URL.createObjectURL(blob);
-        const ok = await playAudioSource(url, token, { isObjectUrl: true });
-        if (!ok && i === 0 && token === speechToken) {
-          throw new Error('Audio playback blocked or failed');
+      if (state.ttsBackend === 'server' || state.ttsBackend === 'remote') {
+        try {
+          let nextPromise = fetchLocalTtsBlob(chunks[0], { voice, speed, signal: ac.signal });
+          for (let i = 0; i < chunks.length; i += 1) {
+            const blob = await nextPromise;
+            if (token !== speechToken) return false;
+            if (i + 1 < chunks.length) {
+              nextPromise = fetchLocalTtsBlob(chunks[i + 1], { voice, speed, signal: ac.signal });
+              nextPromise.catch(() => {});
+            }
+            const ok = await playAudioBlob(blob, token);
+            if (!ok && i === 0 && token === speechToken) {
+              throw new Error('Audio playback blocked or failed');
+            }
+          }
+          return true;
+        } catch (serverErr) {
+          if (token !== speechToken || serverErr?.name === 'AbortError') return false;
+          // Fall back seamlessly to on-device WASM before ever using browser voice.
+          if (await probeWebTtsAssets()) {
+            state.ttsBackend = 'wasm';
+            state.ttsAvailable = true;
+            return await speakWithWebWasm(chunks, { voice, speed, signal: ac.signal, token });
+          }
+          throw serverErr;
         }
       }
+
+      if (state.ttsBackend === 'wasm' || await probeWebTtsAssets()) {
+        state.ttsBackend = 'wasm';
+        state.ttsAvailable = true;
+        return await speakWithWebWasm(chunks, { voice, speed, signal: ac.signal, token });
+      }
+
+      speakWithBrowser(raw, token);
       return true;
     } catch (err) {
       if (token !== speechToken || err?.name === 'AbortError') return false;
@@ -523,6 +716,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   }
 
   async function playSampleVoice(voiceId) {
+    unlockAudio();
     if (state.samplePlayingId === voiceId) {
       stopSpeaking();
       return;
@@ -530,12 +724,18 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     stopSpeaking();
     const token = speechToken;
     const v = state.ttsVoices.find((x) => x.id === voiceId);
-    const sampleUrl = apiUrl((v?.sampleUrl || `/tts-samples/${voiceId}.wav`).replace(/^\//, ''));
+    const relPath = (v?.sampleUrl || `/tts-samples/${voiceId}.wav`).replace(/^\//, '');
+    const candidates = [relPath, ttsEndpoint(relPath)].filter((u, idx, arr) => u && arr.indexOf(u) === idx);
     state.samplePlayingId = voiceId;
     state.speaking = true;
     state.ttsMsg = '';
     syncSampleBtnUi();
-    const ok = await playAudioSource(sampleUrl, token, { isObjectUrl: false });
+    let ok = false;
+    for (const url of candidates) {
+      if (token !== speechToken) break;
+      ok = await playAudioSource(url, token, { isObjectUrl: false });
+      if (ok) break;
+    }
     if (token === speechToken) {
       state.samplePlayingId = null;
       state.speaking = false;
@@ -821,17 +1021,24 @@ export function initAiCompanion({ getContext, runAction } = {}) {
 
   function renderVoiceTab() {
     const isLocal = state.ttsEngine === 'local';
-    const activeVoice = state.ttsVoices.find((v) => v.id === state.ttsVoice) || state.ttsVoices[0];
     const msgHtml = `<div class="bf-ai-status-msg ${esc(state.ttsMsgKind)}" id="bf-ai-tts-msg">${esc(state.ttsMsg)}</div>`;
 
     return `
       <div class="bf-ai-body bf-tts-body">
         <div class="bf-ai-vault-box">
           <strong>${ICON_SPEAK} Kitten TTS 2 Pico · Local Voice</strong>
-          <small id="bf-tts-active-summary">${state.ttsAvailable
-            ? `On-device ONNX · 24 kHz · active: ${esc(activeVoice?.name || state.ttsVoice)} (${state.ttsSpeed.toFixed(2)}×)`
-            : 'Local model unavailable — using browser speech fallback'}</small>
+          <small id="bf-tts-active-summary">${esc(ttsSummaryText())}</small>
         </div>
+        ${!state.ttsAvailable || getTtsBase() ? `
+        <form class="bf-ai-vform" id="bf-tts-server-form" style="margin-bottom:8px;">
+          <div class="bf-ai-field">
+            <label for="bf-tts-server-url">Voice Server URL (optional · for desktop/mobile app)</label>
+            <div style="display:flex;gap:6px;">
+              <input id="bf-tts-server-url" name="ttsUrl" type="url" placeholder="https://your-backframe-server" value="${esc(state.ttsServerUrl)}" autocomplete="off" style="flex:1;min-width:0;">
+              <button type="submit" class="bf-ai-btn-primary" style="width:auto;padding:0 12px;flex:none;">Save</button>
+            </div>
+          </div>
+        </form>` : ''}
 
         <div class="bf-tts-engine-row" role="group" aria-label="Voice engine">
           <button type="button" data-tts-engine="local" class="bf-tts-seg ${isLocal ? 'on' : ''}">Kitten Local</button>
@@ -1253,6 +1460,28 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     });
 
     // Voice audition & settings events
+    panelEl.querySelector('#bf-tts-server-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const inp = panelEl.querySelector('#bf-tts-server-url');
+      const next = String(inp?.value || '').trim().replace(/\/+$/, '');
+      if (next && !/^https?:\/\//i.test(next)) {
+        state.ttsMsg = 'Enter a valid http:// or https:// server URL.';
+        state.ttsMsgKind = 'err';
+        renderPanel();
+        return;
+      }
+      state.ttsServerUrl = next;
+      writeStrPref(TTS_SERVER_URL_KEY, next);
+      state.ttsMsg = next ? 'Checking voice server…' : 'Reset to default server.';
+      state.ttsMsgKind = '';
+      renderPanel();
+      await refreshTtsVoices();
+      state.ttsMsg = state.ttsAvailable
+        ? 'Connected to Kitten TTS 2 Pico voice server.'
+        : 'Could not reach /api/tts/voices on that URL.';
+      state.ttsMsgKind = state.ttsAvailable ? 'ok' : 'err';
+      if (state.open && state.tab === 'voice') renderPanel();
+    });
     panelEl.querySelectorAll('[data-tts-engine]').forEach((btn) => {
       btn.addEventListener('click', () => setTtsEngine(btn.dataset.ttsEngine));
     });
@@ -1269,10 +1498,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         const valEl = panelEl.querySelector('#bf-tts-speed-val');
         if (valEl) valEl.textContent = `${state.ttsSpeed.toFixed(2)}×`;
         const sumEl = panelEl.querySelector('#bf-tts-active-summary');
-        if (sumEl && state.ttsAvailable) {
-          const av = state.ttsVoices.find((v) => v.id === state.ttsVoice);
-          sumEl.textContent = `On-device ONNX · 24 kHz · active: ${av?.name || state.ttsVoice} (${state.ttsSpeed.toFixed(2)}×)`;
-        }
+        if (sumEl) sumEl.textContent = ttsSummaryText();
       });
     }
     panelEl.querySelector('#bf-tts-speed-reset')?.addEventListener('click', () => {

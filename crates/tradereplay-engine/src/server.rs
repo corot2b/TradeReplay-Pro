@@ -32,7 +32,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::sync::{oneshot, RwLock};
 
-const PAGE_CSP: &str = "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:* http://[::1]:* ws://localhost:* ws://127.0.0.1:* wss://stream.binance.com:9443 wss://ws-feed.exchange.coinbase.com wss://stream.bybit.com wss://ws.okx.com:8443 wss://ws.twelvedata.com wss://streamer.finance.yahoo.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const PAGE_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:* http://[::1]:* ws://localhost:* ws://127.0.0.1:* wss://stream.binance.com:9443 wss://ws-feed.exchange.coinbase.com wss://stream.bybit.com wss://ws.okx.com:8443 wss://ws.twelvedata.com wss://streamer.finance.yahoo.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const SCRIPT_WORKER_CSP: &str = "default-src 'none'; script-src 'self'; connect-src 'none'";
 
 #[derive(Clone, Default)]
@@ -280,10 +280,11 @@ async fn dispatch_request(
     let path = uri.path();
     let query = uri.query().unwrap_or("");
     let history_post = method == Method::POST && path.starts_with("/api/history/");
+    let tts_post = method == Method::POST && path == "/api/tts";
     let mt5_any = path.starts_with("/api/mt5/");
     let backend_route = is_backend_path(path);
 
-    if method != Method::GET && method != Method::OPTIONS && !history_post && !mt5_any && !backend_route {
+    if method != Method::GET && method != Method::OPTIONS && !history_post && !tts_post && !mt5_any && !backend_route {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
     if path.starts_with("/api/") {
@@ -328,6 +329,68 @@ async fn handle_api(
             "version": VERSION,
             "engine": "rust",
             "features": features,
+        }));
+    }
+    if path == "/api/tts/voices" && method == Method::GET {
+        let proxy = std::env::var("TRADEREPLAY_TTS_URL")
+            .ok()
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"));
+        let voices = json!([
+            { "id": "eleanor", "name": "Eleanor", "gender": "Female", "description": "Somber historian · calm, articulate", "sampleUrl": "/tts-samples/eleanor.wav" },
+            { "id": "edith", "name": "Edith", "gender": "Female", "description": "Soft, gentle storyteller", "sampleUrl": "/tts-samples/edith.wav" },
+            { "id": "otis", "name": "Otis", "gender": "Male", "description": "Warm, deep rumbling baritone", "sampleUrl": "/tts-samples/otis.wav" },
+            { "id": "frank", "name": "Frank", "gender": "Male", "description": "Grizzled, gravelly veteran", "sampleUrl": "/tts-samples/frank.wav" }
+        ]);
+        if let Some(base) = proxy {
+            let client = reqwest::Client::new();
+            if let Ok(r) = client.get(format!("{base}/api/tts/voices")).send().await {
+                if r.status().is_success() {
+                    if let Ok(v) = r.json::<Value>().await {
+                        return build_cors_json(headers, StatusCode::OK, v);
+                    }
+                }
+            }
+        }
+        return build_cors_json(headers, StatusCode::OK, json!({
+            "available": false,
+            "engine": "KittenML/kitten-tts-2-pico",
+            "backend": "connect a Backframe web server URL in Voice settings",
+            "sampleRate": 24000,
+            "defaultVoice": "otis",
+            "voices": voices,
+        }));
+    }
+    if path == "/api/tts" && method == Method::POST {
+        let proxy = std::env::var("TRADEREPLAY_TTS_URL")
+            .ok()
+            .map(|s| s.trim().trim_end_matches('/').to_string())
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"));
+        if let Some(base) = proxy {
+            let client = reqwest::Client::new();
+            match client
+                .post(format!("{base}/api/tts"))
+                .header("content-type", "application/json")
+                .body(body.to_vec())
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => {
+                    if let Ok(wav) = r.bytes().await {
+                        let mut resp = Response::new(axum::body::Body::from(wav));
+                        *resp.status_mut() = StatusCode::OK;
+                        let hm = resp.headers_mut();
+                        hm.insert(HeaderName::from_static("content-type"), HeaderValue::from_static("audio/wav"));
+                        hm.insert(HeaderName::from_static("cache-control"), HeaderValue::from_static("no-store"));
+                        hm.insert(HeaderName::from_static("access-control-allow-origin"), HeaderValue::from_static("*"));
+                        return resp;
+                    }
+                }
+                _ => {}
+            }
+        }
+        return build_cors_json(headers, StatusCode::SERVICE_UNAVAILABLE, json!({
+            "error": "Local ONNX TTS runtime is not bundled in the app engine. Set a Voice Server URL in Atlas → Voice or use Browser Voice."
         }));
     }
     if path == "/api/mt5/status" {
@@ -924,6 +987,7 @@ async fn serve_static(state: &Arc<AppState>, req_path: &str) -> Response {
         "woff" => "font/woff",
         "ttf" => "font/ttf",
         "wasm" => "application/wasm",
+        "wav" => "audio/wav",
         _ => "application/octet-stream",
     };
     let mut resp = (StatusCode::OK, bytes).into_response();

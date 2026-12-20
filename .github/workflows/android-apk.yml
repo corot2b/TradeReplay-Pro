@@ -128,10 +128,18 @@ jobs:
           print(manifest_path.read_text(encoding='utf-8'))
           PY
 
-      - name: Strip non-runtime media & stale APKs before build
+      - name: Strip non-runtime media & verify bundled Kitten TTS WASM assets
         run: |
           rm -rf public/assets/aistudio
           rm -rf src-tauri/gen/android/app/build/outputs/apk
+          test -f public/models/kitten-tts-2-pico/kitten_tts_2_pico_en.onnx
+          test -f public/models/kitten-tts-2-pico/voices_en.npz
+          test -f public/models/kitten-tts-2-pico/cmu_misaki_us.json
+          test -f public/models/kitten-tts-2-pico/vocab.json
+          test -f public/vendor/ort/ort.wasm.bundle.min.mjs
+          test -f public/vendor/ort/ort-wasm-simd-threaded.mjs
+          test -f public/vendor/ort/ort-wasm-simd-threaded.wasm
+          ls -lh public/models/kitten-tts-2-pico public/vendor/ort
 
       - name: Build Android Release APK (aarch64 + armv7)
         run: cargo tauri android build --apk --target aarch64 --target armv7

@@ -63,6 +63,8 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+  '.wasm': 'application/wasm',
   '.wav': 'audio/wav',
 };
 
@@ -89,7 +91,7 @@ export const PAGE_CONNECT_SRC = [
 // The page served from here gets both, and the stricter one wins.
 export const PAGE_CSP = [
   "default-src 'self'",
-  "script-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
   "worker-src 'self'",
   "style-src 'self' 'unsafe-inline'", // style="" attributes, and the chart library adds a <style>
   "img-src 'self' data: blob:",
