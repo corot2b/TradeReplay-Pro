@@ -58,6 +58,7 @@ import { createBackNavigation } from './nav-back.js';
 import { HeatmapPanel, groupName as sectorName } from './heatmap.js';
 import { OptionsPanel } from './options.js';
 import { initVaultUI } from './vault-ui.js';
+import { initAiCompanion } from './ai-companion.js';
 import { openEmojiPicker, closeEmojiPicker } from './emoji-picker.js';
 import { $, esc, store, formatNumber, smartDecimals, fixed, registerFlushHook } from './util.js';
 import { workspaceStorageStatus } from './workspace-storage.js';
@@ -2688,4 +2689,441 @@ if (!POPOUT) {
     steps: backSteps,
     onExitPrompt: () => toast(t('nav.pressBackToExit')),
   });
+
+  // Floating OpenRouter AI Companion with live chart/drawing inspection & encrypted vault.
+  const roundPx = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return null;
+    const abs = Math.abs(v);
+    if (abs >= 1000) return Number(v.toFixed(2));
+    if (abs >= 10) return Number(v.toFixed(3));
+    return Number(v.toFixed(5));
+  };
+
+  const analyzeBarsAndDrawings = (view) => {
+    const bars = Array.isArray(view?.bars) ? view.bars.slice(-120) : (Array.isArray(view?.drawings?.bars) ? view.drawings.bars.slice(-120) : []);
+    const lastBar = bars.at(-1) || null;
+    let hi = -Infinity, lo = Infinity, rangeSum = 0;
+    for (const b of bars) {
+      if (b.high > hi) hi = b.high;
+      if (b.low < lo) lo = b.low;
+      rangeSum += Math.max(0, (b.high || 0) - (b.low || 0));
+    }
+    const atr = bars.length ? rangeSum / bars.length : 0;
+    const tol = Math.max(atr * 0.45, lastBar ? lastBar.close * 0.0018 : 0);
+
+    // Detect simple fractal swing highs & lows and cluster nearby touches.
+    const rawHighs = [], rawLows = [];
+    for (let i = 2; i < bars.length - 2; i++) {
+      const b = bars[i];
+      if (b.high >= bars[i - 1].high && b.high >= bars[i - 2].high && b.high >= bars[i + 1].high && b.high >= bars[i + 2].high) rawHighs.push(b.high);
+      if (b.low <= bars[i - 1].low && b.low <= bars[i - 2].low && b.low <= bars[i + 1].low && b.low <= bars[i + 2].low) rawLows.push(b.low);
+    }
+    const cluster = (pts) => {
+      const groups = [];
+      for (const p of pts) {
+        const g = groups.find((x) => Math.abs(x.avg - p) <= tol);
+        if (g) { g.sum += p; g.n++; g.avg = g.sum / g.n; }
+        else groups.push({ sum: p, n: 1, avg: p });
+      }
+      return groups.sort((a, b) => b.n - a.n).slice(0, 5).map((g) => ({ price: roundPx(g.avg), touches: g.n }));
+    };
+
+    const touchStats = (price) => {
+      if (!bars.length || !Number.isFinite(price)) return { wickTouches: null, bodyBreaks: null };
+      let wickTouches = 0, bodyBreaks = 0;
+      for (let i = 1; i < bars.length; i++) {
+        const b = bars[i], p = bars[i - 1];
+        if (b.low <= price + tol && b.high >= price - tol) wickTouches++;
+        if ((p.close < price && b.close > price) || (p.close > price && b.close < price)) bodyBreaks++;
+      }
+      return { wickTouches, bodyBreaks };
+    };
+
+    const trend = (() => {
+      if (bars.length < 10) return 'insufficient bars';
+      const first = bars[bars.length - 10].close;
+      const last = bars.at(-1).close;
+      const diff = last - first;
+      if (Math.abs(diff) < atr * 0.6) return 'ranging / sideways';
+      return diff > 0 ? 'bullish momentum' : 'bearish momentum';
+    })();
+
+    const drawings = (view?.drawings?.items || []).slice(0, 25).map((d) => {
+      const base = { type: d.type, label: d.text || d.label || '', aiAdded: Boolean(d.aiAdded) };
+      if ((d.type === 'hline' || d.type === 'hray') && d.p1?.price != null) {
+        const px = roundPx(d.p1.price);
+        return { ...base, price: px, ...touchStats(d.p1.price) };
+      }
+      if (d.p1?.price != null && d.p2?.price != null) {
+        const p1 = roundPx(d.p1.price), p2 = roundPx(d.p2.price);
+        if (['rect', 'srZone', 'sdZone', 'orderBlock', 'fvgZone', 'liquidityZone'].includes(d.type)) {
+          return { ...base, top: Math.max(p1, p2), bottom: Math.min(p1, p2) };
+        }
+        return { ...base, p1: { price: p1 }, p2: { price: p2 } };
+      }
+      return base;
+    });
+
+    return {
+      barCount: bars.length,
+      lastBar: lastBar ? { open: roundPx(lastBar.open), high: roundPx(lastBar.high), low: roundPx(lastBar.low), close: roundPx(lastBar.close) } : null,
+      range: Number.isFinite(hi) && Number.isFinite(lo) ? { high: roundPx(hi), low: roundPx(lo) } : null,
+      atr: roundPx(atr),
+      trend,
+      swingHighs: cluster(rawHighs),
+      swingLows: cluster(rawLows),
+      drawings,
+    };
+  };
+
+  const getAiAppContext = () => {
+    const onChart = chartVisible();
+    const viewName = onChart ? 'chart' : (dashboard?.rail === 'testing' || dashboard?.rail === 'live' ? (dashboard?.subtab || 'dashboard') : (dashboard?.rail || 'dashboard'));
+    const ctx = {
+      view: viewName,
+      mode: chartModeNow(),
+    };
+    if (activeView) {
+      const analysis = analyzeBarsAndDrawings(activeView);
+      const inds = (activeView.state?.indicators || [])
+        .map((i) => i?.name || i?.title || i?.type)
+        .filter(Boolean);
+      ctx.chart = {
+        symbol: activeView.state?.symbol || activeView.symbol || '',
+        tf: activeView.state?.tf || activeView.tf?.id || '',
+        replayActive: Boolean(activeView.replay),
+        replayPlaying: Boolean(activeView.replay?.playing),
+        replayStep: Number(activeView.replay?.step || activeView.replayStepSec || 0) || null,
+        indicators: inds,
+        ...analysis,
+      };
+    }
+    const activeSess = dashboard?.activeSession?.();
+    if (activeSess) {
+      const trs = activeSess.trades || [];
+      const net = trs.reduce((s, tr) => s + (Number(tr.pnl) || 0), 0);
+      const wins = trs.filter((tr) => (Number(tr.pnl) || 0) > 0).length;
+      ctx.session = {
+        id: activeSess.id,
+        name: activeSess.name,
+        symbol: activeSess.symbol,
+        tf: activeSess.tf,
+        mode: activeSess.mode || 'backtest',
+        balance: roundPx((Number(activeSess.balance) || 0) + net),
+        netPnl: roundPx(net),
+        tradesCount: trs.length,
+        winRate: trs.length ? Math.round((wins / trs.length) * 100) : null,
+      };
+      ctx.recentTrades = trs.slice(-8).map((tr) => ({ symbol: tr.symbol, side: tr.side, pnl: Number(tr.pnl) || 0 }));
+    }
+    if (Array.isArray(dashboard?.sessions)) {
+      ctx.sessions = dashboard.sessions.slice(0, 15).map((sess) => {
+        const trs = sess.trades || [];
+        const net = trs.reduce((sum, tr) => sum + (Number(tr.pnl) || 0), 0);
+        return {
+          id: sess.id,
+          name: sess.name,
+          symbol: sess.symbol,
+          tf: sess.tf,
+          mode: sess.mode || 'backtest',
+          balance: roundPx((Number(sess.balance) || 0) + net),
+          netPnl: roundPx(net),
+          tradesCount: trs.length,
+          startDate: sess.startDate || '',
+          active: activeSess ? String(activeSess.id) === String(sess.id) : false,
+        };
+      });
+    }
+    if (Array.isArray(dashboard?.strategies)) {
+      ctx.strategies = dashboard.strategies.slice(0, 12).map((st) => ({ id: st.id, name: st.name, rules: st.rules || '' }));
+    }
+    if (Array.isArray(dashboard?.journal)) {
+      ctx.journal = dashboard.journal.slice(0, 8).map((j) => ({ id: j.id, pair: j.pair || '', note: j.note || '' }));
+    }
+    try {
+      const acct = activeView ? trading?.accountFor?.(activeView) : trading?.live;
+      const posRaw = acct?.positions;
+      const posList = Array.isArray(posRaw) ? posRaw : (posRaw && typeof posRaw === 'object' ? Object.values(posRaw) : []);
+      if (posList.length) {
+        ctx.openPositions = posList.slice(0, 8).map((p) => {
+          const qty = Number(p.qty) || 0;
+          const last = acct?.last?.[p.symbol] ?? p.avg ?? p.entry ?? p.price;
+          const upnl = qty && Number.isFinite(Number(last)) && Number.isFinite(Number(p.avg))
+            ? (Number(last) - Number(p.avg)) * qty
+            : (p.pnl ?? p.upnl ?? 0);
+          return {
+            symbol: p.symbol,
+            side: qty < 0 || p.side === 'sell' || p.side === 'short' ? 'short' : 'long',
+            qty: Math.abs(qty),
+            entry: roundPx(p.avg ?? p.entry ?? p.price),
+            sl: p.sl != null ? roundPx(p.sl) : null,
+            tp: p.tp != null ? roundPx(p.tp) : null,
+            upnl: roundPx(upnl),
+          };
+        });
+      }
+      if (Array.isArray(acct?.orders) && acct.orders.length) {
+        ctx.pendingOrders = acct.orders.slice(0, 8).map((o) => ({
+          id: o.id,
+          symbol: o.symbol,
+          side: o.side,
+          type: o.type,
+          qty: o.qty,
+          price: roundPx(o.price),
+        }));
+      }
+    } catch { /* ignore */ }
+    return ctx;
+  };
+
+  const runAiAppAction = async (act) => {
+    try {
+      if (act.type === 'open_view') {
+        if (act.view === 'chart') {
+          dashboard?.hide?.();
+          return { ok: true, label: 'Opened Chart' };
+        }
+        if (dashboard) {
+          dashboard.show();
+          if (['dashboard', 'sessions', 'trades', 'analytics'].includes(act.view)) {
+            dashboard.rail = dashboard.mode === 'live' ? 'live' : 'testing';
+            dashboard.subtab = act.view;
+          } else if (act.view === 'live') {
+            switchChartMode('live');
+            dashboard.rail = 'live';
+            dashboard.subtab = 'dashboard';
+          } else {
+            dashboard.rail = act.view;
+          }
+          dashboard.render();
+          dashboard.animatePage?.();
+        }
+        return { ok: true, label: `Opened ${act.view}` };
+      }
+      if (act.type === 'set_chart_mode') {
+        switchChartMode(act.mode);
+        return { ok: true, label: `Mode → ${act.mode}` };
+      }
+      if (act.type === 'create_session' && dashboard?.createSession) {
+        const sym = act.symbol || activeView?.state?.symbol || 'BINANCE:BTCUSDT';
+        const tf = act.tf || activeView?.state?.tf || '1h';
+        const created = dashboard.createSession({ ...act, symbol: sym, tf }, { launch: act.launch !== false });
+        return { ok: true, label: `Created "${created.name}" ($${Number(created.balance).toLocaleString()})` };
+      }
+      if (act.type === 'open_session' && dashboard?.launchSessionById) {
+        const s = dashboard.launchSessionById(act.id || act.name);
+        if (!s) return { ok: false, label: `Session not found: ${act.name || act.id}` };
+        return { ok: true, label: `Opened "${s.name}"` };
+      }
+      if (act.type === 'update_session' && dashboard?.updateSessionById) {
+        const s = dashboard.updateSessionById(act.id || act.name, act);
+        if (!s) return { ok: false, label: 'Session not found' };
+        return { ok: true, label: `Updated "${s.name}"` };
+      }
+      if (act.type === 'delete_session' && dashboard?.deleteSessionById) {
+        const s = dashboard.deleteSessionById(act.id || act.name);
+        if (!s) return { ok: false, label: `Session not found: ${act.name || act.id}` };
+        return { ok: true, label: `Deleted "${s.name}"` };
+      }
+      if (act.type === 'replay_control' && activeView) {
+        dashboard?.hide?.();
+        if (chartMode !== 'backtest') switchChartMode('backtest');
+        if (act.speed) activeView.setReplaySpeed?.(act.speed);
+        if (act.command === 'play') {
+          if (!activeView.replay) return { ok: false, label: 'Start a session first to play replay' };
+          activeView.playReplay?.();
+          return { ok: true, label: 'Replay playing' };
+        }
+        if (act.command === 'pause') {
+          activeView.pauseReplay?.();
+          return { ok: true, label: 'Replay paused' };
+        }
+        if (act.command === 'step') {
+          if (!activeView.replay) return { ok: false, label: 'Start a session first to step' };
+          activeView.pauseReplay?.();
+          activeView.replayStep?.();
+          return { ok: true, label: 'Stepped 1 bar' };
+        }
+        if (act.command === 'stop') {
+          activeView.stopReplay?.();
+          return { ok: true, label: 'Replay stopped' };
+        }
+        if (act.command === 'toggle') {
+          if (!activeView.replay) return { ok: false, label: 'Start a session first' };
+          activeView.toggleReplayPlay?.();
+          return { ok: true, label: activeView.replay?.playing ? 'Replay playing' : 'Replay paused' };
+        }
+      }
+      if (act.type === 'place_order' && activeView && trading?.place) {
+        dashboard?.hide?.();
+        const res = trading.place(activeView, {
+          side: act.side,
+          type: act.orderType || 'market',
+          qty: act.qty,
+          price: act.price ?? undefined,
+          sl: act.sl ?? undefined,
+          tp: act.tp ?? undefined,
+          tags: act.tags?.length ? act.tags : undefined,
+        });
+        if (!res?.ok) return { ok: false, label: res?.error || 'Order rejected' };
+        return { ok: true, label: `${act.side.toUpperCase()} ${act.qty} (${act.orderType})` };
+      }
+      if (act.type === 'set_sl_tp' && activeView && trading?.accountFor) {
+        const acct = trading.accountFor(activeView);
+        const sym = act.symbol || activeView.state?.symbol;
+        const patch = {};
+        if (act.sl !== undefined) patch.sl = act.sl;
+        if (act.tp !== undefined) patch.tp = act.tp;
+        const res = acct.setBracket(sym, patch);
+        if (!res?.ok) return { ok: false, label: res?.error || 'Could not update SL/TP' };
+        trading.changed?.(acct, activeView);
+        return { ok: true, label: `Updated SL/TP on ${sym.split(':').pop()}` };
+      }
+      if (act.type === 'close_position' && activeView && trading?.accountFor) {
+        const acct = trading.accountFor(activeView);
+        const at = { price: trading.priceOf(activeView), time: trading.timeOf(activeView) };
+        if (!act.symbol || act.symbol === 'ALL') {
+          const fills = acct.closeAll(at);
+          if (!fills.length) return { ok: false, label: 'No open positions' };
+          trading.handleFills(acct, fills, { view: activeView });
+          return { ok: true, label: `Closed ${fills.length} position${fills.length === 1 ? '' : 's'}` };
+        }
+        const matchSym = Object.keys(acct.positions || {}).find((k) => k === act.symbol || k.endsWith(`:${act.symbol}`)) || act.symbol;
+        const res = acct.closePosition(matchSym, at);
+        if (!res?.ok) return { ok: false, label: res?.error || 'No matching position' };
+        trading.handleFills(acct, res.fills, { view: activeView });
+        return { ok: true, label: `Closed ${matchSym.split(':').pop()}` };
+      }
+      if (act.type === 'cancel_order' && activeView && trading?.accountFor) {
+        const acct = trading.accountFor(activeView);
+        if (!act.id || act.id.toLowerCase() === 'all') {
+          const n = acct.orders.length;
+          acct.cancelAll();
+          trading.changed?.(acct, activeView);
+          return { ok: true, label: `Cancelled ${n} order${n === 1 ? '' : 's'}` };
+        }
+        const ok = acct.cancelOrder(act.id);
+        trading.changed?.(acct, activeView);
+        return { ok, label: ok ? `Cancelled ${act.id}` : `Order ${act.id} not found` };
+      }
+      if (act.type === 'add_strategy' && dashboard?.addStrategy) {
+        const item = dashboard.addStrategy(act.name, act.rules);
+        return item ? { ok: true, label: `Added strategy "${item.name}"` } : { ok: false, label: 'Missing strategy name' };
+      }
+      if (act.type === 'delete_strategy' && dashboard?.deleteStrategyById) {
+        const item = dashboard.deleteStrategyById(act.id || act.name);
+        return item ? { ok: true, label: `Deleted strategy "${item.name}"` } : { ok: false, label: 'Strategy not found' };
+      }
+      if (act.type === 'add_journal_note' && dashboard?.addJournalEntry) {
+        const item = dashboard.addJournalEntry(act.pair || activeView?.state?.symbol?.split(':').pop() || 'Session Note', act.note);
+        return item ? { ok: true, label: 'Saved to Journal' } : { ok: false, label: 'Empty journal note' };
+      }
+      if (act.type === 'delete_journal_note' && dashboard?.deleteJournalEntryById) {
+        const item = dashboard.deleteJournalEntryById(act.id);
+        return item ? { ok: true, label: 'Deleted journal note' } : { ok: false, label: 'Journal note not found' };
+      }
+      if (act.type === 'set_timeframe' && activeView && tfIdOf(act.tf)) {
+        activeView.setTimeframe(tfIdOf(act.tf));
+        syncHeader();
+        return { ok: true, label: `TF → ${act.tf}` };
+      }
+      if (act.type === 'set_symbol' && activeView) {
+        dashboard?.hide?.();
+        activeView.setSymbol(act.symbol);
+        syncHeader();
+        return { ok: true, label: `Symbol → ${act.symbol}` };
+      }
+      if (act.type === 'add_indicator' && activeView) {
+        const key = Object.keys(INDICATORS).find((k) => k.toLowerCase() === act.indicator.toLowerCase()) || act.indicator;
+        if (!INDICATORS[key]) return { ok: false, label: `Unknown indicator: ${act.indicator}` };
+        activeView.addIndicator(key);
+        return { ok: true, label: `Added ${INDICATORS[key].name || key}` };
+      }
+      if (act.type === 'remove_indicator' && activeView) {
+        const target = act.indicator.toLowerCase();
+        const found = (activeView.state?.indicators || []).find((ind) =>
+          String(ind.type || '').toLowerCase() === target
+          || String(ind.name || '').toLowerCase().includes(target));
+        if (!found) return { ok: false, label: `Indicator not active: ${act.indicator}` };
+        activeView.removeIndicator(found.id);
+        return { ok: true, label: `Removed ${found.name || found.type}` };
+      }
+      if (act.type === 'draw_hline' && activeView?.drawings) {
+        dashboard?.hide?.();
+        const bars = activeView.drawings.bars || [];
+        const time = bars.at(-1)?.time;
+        if (!Number.isFinite(time)) return { ok: false, label: 'Chart still loading' };
+        const p = { time, price: Number(act.price) };
+        const item = {
+          id: crypto.randomUUID(),
+          type: 'hline',
+          p1: p,
+          p2: { ...p },
+          color: act.color || '#3B82F6',
+          text: act.label || 'AI Level',
+          aiAdded: true,
+        };
+        activeView.drawings.items.push(item);
+        activeView.drawings._changed?.(true);
+        activeView.drawings._request?.();
+        return { ok: true, label: `Drew ${act.label || 'Level'} @ ${roundPx(act.price)}` };
+      }
+      if (act.type === 'draw_zone' && activeView?.drawings) {
+        dashboard?.hide?.();
+        const bars = activeView.drawings.bars || [];
+        if (bars.length < 2) return { ok: false, label: 'Chart still loading' };
+        const t1 = bars[Math.max(0, bars.length - 30)].time;
+        const t2 = bars.at(-1).time;
+        const item = {
+          id: crypto.randomUUID(),
+          type: 'srZone',
+          p1: { time: t1, price: Number(act.top) },
+          p2: { time: t2, price: Number(act.bottom) },
+          color: act.color || '#10B981',
+          text: act.label || 'AI Zone',
+          aiAdded: true,
+        };
+        activeView.drawings.items.push(item);
+        activeView.drawings._changed?.(true);
+        activeView.drawings._request?.();
+        return { ok: true, label: `Drew ${act.label || 'Zone'}` };
+      }
+      if (act.type === 'draw_trendline' && activeView?.drawings) {
+        dashboard?.hide?.();
+        const bars = activeView.drawings.bars || [];
+        if (bars.length < 3) return { ok: false, label: 'Chart still loading' };
+        const i1 = Math.max(0, bars.length - 1 - Math.min(bars.length - 1, act.barsBack1 || 30));
+        const i2 = Math.max(0, bars.length - 1 - Math.min(bars.length - 1, act.barsBack2 || 0));
+        const item = {
+          id: crypto.randomUUID(),
+          type: 'trendline',
+          p1: { time: bars[i1].time, price: Number(act.p1Price) },
+          p2: { time: bars[i2].time, price: Number(act.p2Price) },
+          color: act.color || '#60A5FA',
+          text: act.label || 'AI Trendline',
+          aiAdded: true,
+        };
+        activeView.drawings.items.push(item);
+        activeView.drawings._changed?.(true);
+        activeView.drawings._request?.();
+        return { ok: true, label: `Drew ${act.label || 'Trendline'}` };
+      }
+      if (act.type === 'clear_ai_drawings' && activeView?.drawings) {
+        const before = activeView.drawings.items.length;
+        activeView.drawings.items = activeView.drawings.items.filter((d) => !d.aiAdded);
+        const removed = before - activeView.drawings.items.length;
+        if (removed > 0) {
+          activeView.drawings._changed?.(true);
+          activeView.drawings._request?.();
+        }
+        return { ok: true, label: `Cleared ${removed} AI drawing${removed === 1 ? '' : 's'}` };
+      }
+      return { ok: false, label: act.type };
+    } catch (err) {
+      return { ok: false, label: `${act.type} failed${err?.message ? `: ${err.message}` : ''}` };
+    }
+  };
+
+  initAiCompanion({ getContext: getAiAppContext, runAction: runAiAppAction });
 }

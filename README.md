@@ -1,160 +1,254 @@
+<div align="center">
+
+<img src="public/logo-mark.svg" alt="Backframe BF logo" width="84" height="84" />
+
 # Backframe
 
-Free, open-source charting, backtesting, market replay and trade analytics in one page. It runs on
-your machine with `node server.mjs`, and `public/` can be hosted as a plain static site.
+**Institutional-grade charting, bar-by-bar market replay, trade analytics, and Atlas AI coaching — all in one zero-dependency workspace.**
 
-## Run it
+<p>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/Node.js-22%2B-2563EB?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="Node.js 22+" /></a>
+  <a href="#atlas-ai--encrypted-vault"><img src="https://img.shields.io/badge/AI_Vault-AES--256--GCM-10B981?style=for-the-badge&logo=shield&logoColor=white" alt="AES-256-GCM Vault" /></a>
+  <a href="#project-layout"><img src="https://img.shields.io/badge/Rust-Engine-F59E0B?style=for-the-badge&logo=rust&logoColor=white" alt="Rust Engine" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=for-the-badge" alt="MIT License" /></a>
+</p>
 
-Requires **Node.js 22 or newer**. There is nothing to install — the app has no npm dependencies.
+<p>
+  <a href="#demo-video">Demo Video</a> &nbsp;·&nbsp;
+  <a href="#screenshots">Screenshots</a> &nbsp;·&nbsp;
+  <a href="#atlas-ai--encrypted-vault">Atlas AI &amp; Vault</a> &nbsp;·&nbsp;
+  <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
+  <a href="#live-trade-metatrader-read-only">MT5 Bridge</a> &nbsp;·&nbsp;
+  <a href="#how-the-numbers-are-calculated">Metrics</a>
+</p>
+
+<br />
+
+<img src="docs/assets/backframe-hero-chart.png" alt="Backframe live charting workspace showing BTCUSDT 1h candlesticks, EMA, Trading Sessions, Volume, RSI, Markets panel, and Atlas AI greeting" width="100%" />
+
+</div>
+
+---
+
+## Demo Video
+
+Watch a 14-second walkthrough of **Backframe** in action — live charting, **Bar Replay**, **Atlas AI Companion**, **Trading Dashboard**, **Analytics**, and **Ask AI to Improve**.
+
+<div align="center">
+
+<!-- Looping animated preview renders directly inside GitHub READMEs -->
+<img src="docs/assets/backframe-demo.gif" alt="Backframe animated walkthrough preview" width="100%" />
+
+<br />
+<br />
+
+<!-- Full-resolution H.264 MP4 video (1280×800 · 30fps · 714 KB) -->
+<video src="docs/assets/backframe-demo.mp4" controls muted loop playsinline width="100%" poster="docs/assets/backframe-hero-chart.png">
+  Your viewer does not support inline video — <a href="docs/assets/backframe-demo.mp4">download the full 1280×800 MP4 demo video</a>.
+</video>
+
+<p><sub>Direct link: <a href="docs/assets/backframe-demo.mp4"><code>docs/assets/backframe-demo.mp4</code></a> (H.264, 1280×800, 30 fps, 714 KB)</sub></p>
+
+</div>
+
+---
+
+## Highlights
+
+- **Zero-dependency server** — runs on **Node.js 22+** with `node server.mjs` (plus optional Rust engine & Tauri desktop packaging), and `public/` deploys as a standalone static site.
+- **Dual chart workspaces (`Backtest` & `Live`)** — separate symbols, timeframes, indicators, drawings, layouts, and replay docks stored independently.
+- **Institutional bar-by-bar replay** — movable replay dock advancing market time by step (`1s` → `1D`) with sub-bar micro-candle filling, SL/TP wick simulation, and persistent playback cursor.
+- **15,000+ searchable instruments** — crypto, forex, indices, commodities, US equities & ETFs, heatmaps, screener, news, and option chains.
+- **Atlas AI Companion & Proactive Coach** — full live control over charts, sessions, replay, paper orders, strategies, and journal notes, guided by strict key-level & risk rules in [`AGENT.md`](AGENT.md).
+- **Hands-free Voice & `"Hey Atlas"` wake word** — low-latency sentence-chunked natural voice replies plus optional continuous wake-word listening.
+- **AES-256-GCM Encrypted AI Vault (`ai-vault.enc`)** — your OpenRouter API key, chat history, and coaching notes stay encrypted on disk using `scrypt` key derivation and automatically power both **Atlas** and **Analytics → Ask AI to Improve**.
+- **Read-only MetaTrader 5 Live Trade bridge** — sync account balance, equity, open positions, and closed-trade analytics without ever holding order-execution permissions.
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/backframe-replay.png" alt="Backframe Bar Replay Mode over BTCUSDT 1h" width="100%" />
+      <br /><sub><b>Bar-by-Bar Replay Mode</b> — movable scrub dock, 1M step playback &amp; historical candle isolation</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/backframe-atlas-ai.png" alt="Atlas AI Companion floating over live chart" width="100%" />
+      <br /><sub><b>Atlas AI Companion</b> — live chart awareness, wake word, voice replies &amp; instant actions</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/backframe-dashboard.png" alt="Backframe Trading Dashboard and recent sessions" width="100%" />
+      <br /><sub><b>Trading Dashboard</b> — backtesting &amp; prop firm sessions, search, streaks &amp; live P&amp;L KPIs</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/backframe-analytics.png" alt="Backframe Analytics and Performance dashboard" width="100%" />
+      <br /><sub><b>Analytics &amp; Performance</b> — equity curve, RR histograms, drawdown &amp; simulation tabs</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/backframe-ask-ai.png" alt="Analytics Ask AI to Improve powered by encrypted vault" width="100%" />
+      <br /><sub><b>Ask AI to Improve</b> — automatically reuses your unlocked <code>ai-vault.enc</code> key &amp; <code>AGENT.md</code></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/backframe-settings-vault.png" alt="Settings Atlas AI and Encrypted Key Vault card" width="100%" />
+      <br /><sub><b>Settings → Encrypted Key Vault</b> — add/replace/remove key, lock/reset vault &amp; voice toggles</sub>
+    </td>
+  </tr>
+</table>
+
+<div align="center">
+  <img src="docs/assets/backframe-mobile.png" alt="Backframe mobile responsive Atlas AI view" width="320" />
+  <br /><sub><b>Mobile Responsive (390×844)</b> — full-width Atlas drawer, touch crosshair drawing &amp; pinch zoom</sub>
+</div>
+
+---
+
+## Atlas AI & Encrypted Vault
+
+**Atlas** is built directly into Backframe as a prop-desk mentor and execution copilot, enforcing the institutional key-level and risk-management specification in [`AGENT.md`](AGENT.md).
+
+### Capabilities
+- **Live app control** — draw clean support/resistance lines, supply/demand zones, and trendlines; clear stale AI drawings; switch symbol/timeframe/mode; create/open/update/delete sessions; play/pause/step replay; place orders and manage SL/TP; add strategies and journal notes.
+- **Key-level discipline (`AGENT.md`)** — max **2–4 clean levels/zones** near current price, ATR-sized zones anchored to rejection wicks, explicit color coding, and no mid-range clutter.
+- **Proactive coaching check-ins** — watches for new drawings (offers to validate wick touches), open positions without a Stop Loss (urgent risk nudge), symbol/timeframe changes, and idle sessions.
+- **Natural voice + `"Hey Atlas"` wake word** — prefers neural/natural browser voices, speaks sentence-by-sentence with minimal latency, and supports optional hands-free `"Hey Atlas …"` voice commands.
+- **Unified Ask AI** — unlocking your vault powers both the floating **Atlas** panel and **Dashboard → Analytics → Ask AI to Improve**.
+
+### Encrypted Storage (`ai-vault.enc`)
+- Stored server-side at `<dataDir>/ai-vault.enc` (`~/.tradereplay/ai-vault.enc` by default) with `0o600` file permissions and atomic writes.
+- Encrypted with **AES-256-GCM** using a 32-byte key derived via **scrypt** (`N=16384, r=8, p=1`) from your vault passcode.
+- API keys, chat messages, and coaching memory notes are **never** stored in plaintext or browser `localStorage`, and locking wipes the decrypted key from memory.
+- Manage everything from **Atlas → Vault** or **Settings → Atlas AI & Encrypted Key Vault** (create, unlock with Show/Hide toggle, add/replace/remove key, export/import `.enc`, or reset if forgotten).
+
+---
+
+## Quick Start
+
+Requires **Node.js 22 or newer**. There are no npm packages to install.
 
 ```sh
+git clone https://github.com/corot2b/TradeReplay-Pro.git
+cd TradeReplay-Pro
 npm start
 ```
 
-Then open <http://127.0.0.1:5173>. Set `PORT` and `HOST` to change the address (for example
-`HOST=0.0.0.0 PORT=8080 npm start` on a server or phone). The bundled `./start.sh` does the same with
-`HOST=0.0.0.0`, so other devices on your network can open it.
+Open **<http://127.0.0.1:5173>** (or your configured `PORT`).
 
-Your work (sessions, replay progress, theme, layout) is saved in the browser's local storage. With
-`npm start` the server also keeps its data in `~/.tradereplay` (`TRADEREPLAY_DATA_DIR` to change it).
+```sh
+# Bind to your LAN so phones & tablets can connect
+HOST=0.0.0.0 PORT=8080 npm start
 
-### AI Coach (OpenRouter)
+# Or use the bundled helper script
+./start.sh
+```
 
-AI Coach uses OpenRouter's `openrouter/free` router. Start the server with your own key:
+Session progress, theme, and layout persist in browser storage, while server data (sync DB, encrypted vault) lives in `~/.tradereplay` (`TRADEREPLAY_DATA_DIR` to override).
+
+### Optional Server Environment Variable
+
+You can either store your OpenRouter key inside the encrypted **Atlas AI Vault** in the app (recommended), or pass it on the server:
 
 ```sh
 OPENROUTER_API_KEY=your-key npm start
 ```
 
-Alternatively, copy `.env.example` to `.env`, set your replacement key, and run
-`node --env-file=.env server.mjs` (Node.js 22+).
+Or copy `.env.example` to `.env`, replace the placeholder value, and run:
 
-The Rust server accepts the same environment variable. Keys stay on the server; never put them in
-`public/` or commit them. No local model is started; the app always calls the OpenRouter free router.
-The static site needs a connection to a configured Backframe server for AI coaching.
+```sh
+node --env-file=.env server.mjs
+```
 
-### Touch drawing controls
+> Never commit API keys or place private secrets inside `public/`.
 
-Choosing a drawing tool shows a dotted crosshair with price and date/time labels. Drag anywhere
-in the chart to move it relative to its last position, then tap to place an anchor there. Lifting
-and dragging somewhere else continues from the last crosshair position. The first anchor keeps a
-horizontal dotted guide until the drawing is finished. In cursor mode, long-press to inspect with
-the same relative controls; tap once to dismiss. Pinch to zoom around the midpoint of your fingers.
-The price scale stays fixed during pinch zoom; double-click its axis to restore automatic fitting.
+---
 
-## Put it online
+## Touch & Mobile Drawing Controls
 
-The `public/` folder is a complete static site: charts, replay, the dashboard and session analytics
-work in the browser with no server. Publish it with GitHub Pages:
+Choosing a drawing tool displays a dotted crosshair with live price and timestamp labels. Drag anywhere to move the crosshair relative to its last position, then tap to drop an anchor. In cursor mode, long-press to inspect with the same precision controls and tap once to dismiss. Pinch to zoom around your fingers' midpoint; double-click the price scale to restore auto-fit.
+
+---
+
+## Deploy as a Static Site
+
+The `public/` directory is a complete standalone web app (charts, replay, dashboard, and analytics run without a backend):
 
 1. Repo **Settings → Pages → Source: GitHub Actions**.
-2. Run **Deploy to GitHub Pages** from the Actions tab.
+2. Trigger **Deploy to GitHub Pages** from the Actions tab.
 
-On GitHub's free plan Pages only works for public repositories; a private repository needs a paid
-plan or another static host (Render, Railway, Vercel, Netlify) pointed at `public/`.
+`.github/workflows/pages.yml` builds `public/` and refreshes bundled market lists via `scripts/update-data.mjs`. Server-only features (encrypted `ai-vault.enc`, AI coaching API, and local MetaTrader 5 bridge) require a connected `node server.mjs` backend.
 
-`.github/workflows/pages.yml` deploys `public/` and refreshes the bundled US market lists
-(`scripts/update-data.mjs`) on each deploy.
-
-A static site cannot reach a local MetaTrader terminal, so the Live Trade broker sync below needs
-`node server.mjs` running on the same computer as MetaTrader. Everything else works either way.
+---
 
 ## Live Trade (MetaTrader, read-only)
 
-**Live Trade → + Add account** asks for five things: platform, server, login, investor password and
-start date. Press **Sync broker** and the account appears with balance, equity, open positions and
-closed-trade analytics.
+1. Open **Live Trade → + Add account**.
+2. Enter platform, server, login, investor password, and start date.
+3. Click **Sync broker** to pull balance, equity, open positions, and closed-trade analytics.
 
-The first sync on a Windows PC needs **Python 3** once. The server then starts a small read-only
-connector (`mt5/`), installs the `MetaTrader5` package on first run and logs in through the
-MetaTrader terminal. The investor password is deleted from memory and from
-`~/.tradereplay/mt5-account.json` as soon as the login succeeds; only the account stays registered.
-Nothing in the connector can place, change or close an order. See [mt5/README.md](mt5/README.md).
+On Windows, the first sync requires **Python 3** once. The local read-only connector (`mt5/`) installs `MetaTrader5`, authenticates through your terminal, and immediately discards the investor password from memory and disk once connected. Nothing in the connector can place, modify, or close live orders. See [`mt5/README.md`](mt5/README.md).
 
-## How the numbers are calculated
+---
 
-Every figure on the dashboard and Live Trade comes from closed trades in `public/js/metrics.js`:
+## Two Independent Chart Workspaces
 
-| Figure | Definition |
+The **Backtest** and **Live** tabs operate as two isolated chart workspaces (`tradereplay.workspace` and `tradereplay.workspaceLive`), each preserving its own symbol, timeframe, indicators, drawings, layouts, and compare overlays. Per-workspace capabilities are configured in `public/js/chart-mode.js` (`CHART_FEATURES`).
+
+---
+
+## How the Numbers Are Calculated
+
+All analytics metrics are computed from closed trades in `public/js/metrics.js`:
+
+| Metric | Definition |
 | --- | --- |
-| Win rate | wins ÷ (wins + losses); breakeven trades are excluded. |
-| Profit factor | gross profit ÷ gross loss; no losing trades shows `—`, not a made-up number. |
-| Expectancy | net P&L ÷ every closed trade (breakeven included). |
-| Average win / loss | mean result of the winning / losing trades. |
-| Max drawdown | deepest peak-to-trough equity fall, as a % of the running peak. |
-| Average drawdown | mean depth of each drawdown episode (an episode still open at the end counts too). |
-| Recovery time | closed-trade time from a drawdown's trough back to its peak. |
-| R-multiple | P&L ÷ the initial risk (entry-to-first-stop × size); trades without a first stop are left out. |
-| MAE / MFE | how far price ran against / for the trade, in R, recorded while the position was open. |
-| Sessions, hours, weekdays | grouped by the trade's **open** time; monthly and daily figures use the close time. |
-| Streaks | longest run of wins / losses; a breakeven trade ends a run. |
+| **Win rate** | `wins ÷ (wins + losses)`; breakeven trades excluded. |
+| **Profit factor** | `gross profit ÷ gross loss`; displays `—` when there are no losing trades. |
+| **Expectancy** | `net P&L ÷ total closed trades` (breakeven included). |
+| **Average win / loss** | Mean P&L of winning / losing trades. |
+| **Max drawdown** | Deepest peak-to-trough equity fall as a `%` of the running peak. |
+| **Average drawdown** | Mean depth of every drawdown episode (including open episodes). |
+| **Recovery time** | Closed-trade duration from trough back to prior equity peak. |
+| **R-multiple** | `P&L ÷ initial risk` (`entry-to-first-stop × size`); trades without an initial stop are excluded. |
+| **MAE / MFE** | Maximum adverse / favorable excursion recorded in `R` while the trade was open. |
+| **Sessions / Hours / Weekdays** | Grouped by trade **open** time (`Asia` 00–07, `London` 07–12, `New York` 12–21, `Off` 21–24 UTC); monthly/daily use close time. |
+| **Streaks** | Longest consecutive win / loss run; breakeven ends a streak. |
 
-Sessions use exclusive UTC windows: Asia 00–07, London 07–12, New York 12–21, out of session
-21–24. The London/New York overlap counts as New York. Time-based buckets always follow the open
-time, so a trade opened in Asia and closed in New York counts as Asia.
+Stop-loss, RR, and Monte Carlo simulators use only verified recorded trade excursions, win rates, and standard deviations — nothing is fabricated.
 
-The Stop Loss and RR simulators only run on trades that have a recorded initial stop and real MAE/MFE
-excursions. When that data does not exist the tab says so instead of inventing values. The Monte
-Carlo simulator is seeded with the real win rate, average win/loss and their standard deviations;
-nothing is hardcoded.
+---
 
-## Two chart workspaces (Backtest and Live)
+## Project Layout
 
-The **Backtest** and **Live** tabs in the header are two separate charts, not one chart in two
-modes. Each keeps its own symbol, timeframe, chart type, indicators, drawings, compares and layout
-(`tradereplay.workspace` and `tradereplay.workspaceLive`), so changing one never moves the other.
-The choice is shared with the dashboard's Backtesting / Live Trade switch.
-
-Features are enabled per chart in `public/js/chart-mode.js` (`CHART_FEATURES`): replay and the
-movable replay dock belong to the backtest chart, MT5 open-position lines to the live chart. When a
-feature is meant for both, switch it on for both there. The replay dock is dragged by its grip and
-its position is stored per workspace, like the favorite drawing tools bar.
-
-## What is in the app
-
-- Candlestick and line charts, many timeframes, indicators, drawing tools, layouts and pop-out charts.
-- Changing timeframe keeps the same visible UTC time range, so candles and drawings line up across
-  intervals (turn off **Keep the same time range when changing interval** in Chart Settings to jump
-  to the latest candles instead).
-- Bar-by-bar replay with paper trading, stop loss / take profit and a Monte Carlo simulator.
-- The replay dock moves market time forward by a time step (1s, 10s, 1M … 1D) per real second, so a
-  5M step on a 5m chart closes one candle per five ticks; finer bars move the forming candle while
-  they exist, and nothing is invented when the source has none.
-- Backtesting sessions with a name, balance presets, strategy and asset (chosen from the searchable
-  symbol finder). The **Session period**
-  sets an initial date and either an automatic or a custom end date; creating the session opens the
-  chart replay at that initial date and pauses it at the end date. Candles before the initial date
-  are never shown, and the replay's candle, clock, price and step are saved every second so opening
-  the session again continues from the same second. **Create session** appears only
-  once every required field is filled, with **Cancel** beside it.
-- Every date, time, colour and select field opens an in-app picker, never the browser's own popup.
-- Dashboard with sessions, trades, analytics, drawdown and performance by time and weekday.
-- Community indicators and strategies in the **Community** tab.
-- Market news, calendars, screener, heatmaps and option chains.
-- Live Trade: read-only MetaTrader account overview and trade analysis.
-
-## Project layout
-
-| Path | What it is |
+| Path | Description |
 | --- | --- |
-| `server.mjs` | The local web server: static files, market data, news, Live Trade bridge. |
-| `public/` | The app itself (HTML, CSS, JS, fonts). This is the static site. |
-| `lib/` | Server-side modules (market lists, history, screener, news, community, proxy). |
-| `mt5/` | The read-only MetaTrader connector (`connector.py`, `boot.mjs`, manual launcher). |
-| `community/` | The bundled community script library. |
-| `scripts/update-data.mjs` | Refreshes the US stock and ETF lists used by the static site. |
+| `server.mjs` | Zero-dependency HTTP/API server: static files, market history, news, AI routes, MT5 bridge. |
+| `public/` | Standalone frontend app (HTML, CSS, vanilla ES modules, IBM Plex fonts, SVG brand assets). |
+| `lib/` | Server modules (`ai.mjs`, `ai-vault.mjs`, `backend.mjs`, `auth.mjs`, `trading-engine.mjs`, market data). |
+| `AGENT.md` | Institutional coaching & strict key-level specification loaded by Atlas and Analytics Coach. |
+| `crates/` | Rust core engine (`tradereplay-engine`). |
+| `src-tauri/` | Desktop packaging wrapper (Tauri). |
+| `mt5/` | Read-only MetaTrader 5 Python connector (`connector.py`, `boot.mjs`). |
+| `community/` | Bundled community indicator & strategy library. |
+| `docs/assets/` | Real app screenshots, MP4 demo video, and animated GIF used in this README. |
+| `scripts/` | Unit tests (`*.test.mjs`), browser verification, and market-list updaters. |
 
-## Checks
+---
+
+## Checks & Tests
 
 ```sh
 node --test scripts/*.test.mjs
-node scripts/chart-browser-check.mjs # Chromium on PATH, or set CHROMIUM=/path/to/chromium
+node scripts/chart-browser-check.mjs   # Chromium on PATH, or CHROMIUM=/path/to/chromium
 cargo check -p tradereplay-engine
 ```
 
-The browser check covers all drawing tools with mouse and relative touch input, anchor guides,
-and dotted trade levels.
+---
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

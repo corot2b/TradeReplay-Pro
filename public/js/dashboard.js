@@ -279,17 +279,8 @@ export class BacktestDashboard {
       <header class="fxr-topbar">
         <div class="fxr-top-left">
           <button type="button" class="fxr-icon-btn" id="fxr-rail-toggle" aria-label="Toggle navigation sidebar" title="Menu">${svgIcon('menu', 17)}</button>
-          <details class="fxr-profile">
-            <summary class="fxr-avatar" aria-label="Profile: choose Backtesting or Live Analysis" title="Account & mode">${avatarInner}</summary>
-            <nav aria-label="Account mode">
-              ${userHead}
-              <button type="button" data-acct-mode="backtest" aria-label="Backtesting mode" ${this.mode === 'backtest' ? 'aria-current="true"' : ''}>Backtesting</button>
-              <button type="button" data-acct-mode="live" aria-label="Live Trade mode" ${this.mode === 'live' ? 'aria-current="true"' : ''}>Live Trade</button>
-              ${authBtn}
-            </nav>
-          </details>
           <div class="fxr-brand-lockup">
-            <img src="logo-mark.png" alt="" class="brand-logo" width="24" height="24">
+            <img src="logo-mark.svg" alt="Backframe" class="brand-logo" width="26" height="26">
             <span>Backframe</span>
           </div>
         </div>
@@ -299,6 +290,15 @@ export class BacktestDashboard {
           <button type="button" class="fxr-icon-btn" data-rail="settings" aria-label="Settings" title="Settings">${svgIcon('settings', 16)}</button>
           <button type="button" class="fxr-icon-btn" data-fxr-act="theme" aria-label="Toggle theme" title="Toggle Theme">${svgIcon('theme', 16)}</button>
           <button type="button" class="fxr-icon-btn" data-fxr-act="fullscreen" aria-label="Fullscreen" title="Fullscreen">${svgIcon('fullscreen', 16)}</button>
+          <details class="fxr-profile">
+            <summary class="fxr-avatar" aria-label="Profile: choose Backtesting or Live Analysis" title="Account & mode">${avatarInner}</summary>
+            <nav aria-label="Account mode">
+              ${userHead}
+              <button type="button" data-acct-mode="backtest" aria-label="Backtesting mode" ${this.mode === 'backtest' ? 'aria-current="true"' : ''}>Backtesting</button>
+              <button type="button" data-acct-mode="live" aria-label="Live Trade mode" ${this.mode === 'live' ? 'aria-current="true"' : ''}>Live Trade</button>
+              ${authBtn}
+            </nav>
+          </details>
           <button type="button" class="fxr-pill-blue" data-fxr-act="chart"><span>Go to chart</span>${svgIcon('play', 12)}</button>
         </div>
       </header>
@@ -1199,6 +1199,163 @@ export class BacktestDashboard {
   }
 
   hide() { this.el.hidden = true; if (this.mode !== 'live') this.stopMt5Poll(); }
+
+  activeSession() {
+    if (this.running) {
+      return this.sessions.find((x) => String(x.id) === String(this.running.id)) || this.running;
+    }
+    return this.sessions.find((x) => String(x.id) === String(this.activeSessionId)) || this.sessions[0] || null;
+  }
+
+  _findSession(idOrName) {
+    if (!idOrName) return null;
+    const raw = String(idOrName).trim();
+    const byId = this.sessions.find((x) => String(x.id) === raw);
+    if (byId) return byId;
+    const low = raw.toLowerCase();
+    return this.sessions.find((x) => String(x.name || '').toLowerCase() === low)
+      || this.sessions.find((x) => String(x.name || '').toLowerCase().includes(low))
+      || null;
+  }
+
+  createSession(input = {}, { launch = true } = {}) {
+    const mode = input.mode === 'prop' ? 'prop' : 'backtest';
+    const pad = (n) => String(n).padStart(2, '0');
+    const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const now = new Date();
+    const defFrom = new Date(now);
+    defFrom.setFullYear(defFrom.getFullYear() - 1);
+    const normDate = (val, fallback) => {
+      if (!val) return fallback;
+      const s = String(val).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return `${s}T00:00`;
+      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) return s.slice(0, 16);
+      const parsed = new Date(s);
+      return Number.isNaN(parsed.getTime()) ? fallback : `${ymd(parsed)}T00:00`;
+    };
+    const endMode = input.endMode === 'custom' || (input.endDate && String(input.endDate).trim() && String(input.endDate).toLowerCase() !== 'today' && String(input.endDate).toLowerCase() !== 'live')
+      ? 'custom'
+      : 'automatic';
+    const symbol = String(input.symbol || this.getView?.()?.state?.symbol || 'BINANCE:BTCUSDT').trim().toUpperCase();
+    const tf = String(input.tf || this.getTf?.() || '1h').trim();
+    const balance = Math.max(100, Number(input.balance) || (mode === 'prop' ? 100000 : 10000));
+    const s = {
+      id: `sess-${Date.now()}`,
+      name: String(input.name || `${displayTicker(symbol)} ${mode === 'prop' ? 'Prop' : 'Replay'}`).trim().slice(0, 80),
+      symbol,
+      tf,
+      balance,
+      mode,
+      targetPct: mode === 'prop' ? Math.max(1, Math.min(100, Number(input.targetPct) || 8)) : undefined,
+      maxDrawdownPct: mode === 'prop' ? Math.max(1, Math.min(100, Number(input.maxDrawdownPct) || 10)) : undefined,
+      strategy: String(input.strategy || '').trim().slice(0, 60),
+      description: String(input.description || '').trim().slice(0, 400),
+      startDate: normDate(input.startDate, `${ymd(defFrom)}T00:00`),
+      endDate: endMode === 'custom' ? normDate(input.endDate, `${ymd(now)}T23:59`) : '',
+      endMode,
+      enforceMargin: Boolean(input.enforceMargin),
+      leverage: Math.min(500, Math.max(1, Number(input.leverage) || 100)),
+      trades: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    this.sessions.unshift(s);
+    this.activeSessionId = s.id;
+    saveList(SESSIONS_KEY, this.sessions);
+    if (launch) {
+      this.running = s;
+      this.hide();
+      this.onLaunchSession?.(s);
+      this.checkpoint();
+    } else if (!this.el.hidden) {
+      this.render();
+    }
+    return s;
+  }
+
+  launchSessionById(idOrName) {
+    const s = this._findSession(idOrName);
+    if (!s) return null;
+    this.activeSessionId = s.id;
+    this.running = s;
+    this.hide();
+    this._animateChartReturn();
+    this.onLaunchSession?.(s);
+    this.checkpoint();
+    return s;
+  }
+
+  updateSessionById(idOrName, patch = {}) {
+    const s = idOrName ? this._findSession(idOrName) : this.activeSession();
+    if (!s) return null;
+    if (patch.newName) s.name = String(patch.newName).trim().slice(0, 80);
+    if (Number.isFinite(Number(patch.balance)) && Number(patch.balance) >= 100) s.balance = Number(patch.balance);
+    if (patch.strategy !== undefined) s.strategy = String(patch.strategy).trim().slice(0, 60);
+    if (patch.description !== undefined) s.description = String(patch.description).trim().slice(0, 400);
+    s.updatedAt = Date.now();
+    saveList(SESSIONS_KEY, this.sessions);
+    if (!this.el.hidden) this.render();
+    return s;
+  }
+
+  deleteSessionById(idOrName) {
+    const s = this._findSession(idOrName);
+    if (!s) return null;
+    this.sessions = this.sessions.filter((x) => x.id !== s.id);
+    saveList(SESSIONS_KEY, this.sessions);
+    try {
+      localStorage.removeItem(`tradereplay.replayPaper_${s.id}`);
+      notifySync(`replayPaper_${s.id}`, null);
+    } catch {}
+    if (this.running?.id === s.id) this.running = null;
+    if (this.activeSessionId === s.id) this.activeSessionId = this.sessions[0]?.id || null;
+    if (!this.el.hidden) this.render();
+    return s;
+  }
+
+  addStrategy(name, rules = '') {
+    const cleanName = String(name || '').trim().slice(0, 80);
+    if (!cleanName) return null;
+    const item = { id: `s-${Date.now()}`, name: cleanName, rules: String(rules || '').trim().slice(0, 500) };
+    this.strategies.unshift(item);
+    saveList(STRATEGIES_KEY, this.strategies);
+    if (!this.el.hidden) this.render();
+    return item;
+  }
+
+  deleteStrategyById(idOrName) {
+    if (!idOrName) return null;
+    const raw = String(idOrName).trim();
+    const low = raw.toLowerCase();
+    const item = this.strategies.find((x) => String(x.id) === raw)
+      || this.strategies.find((x) => String(x.name || '').toLowerCase() === low)
+      || this.strategies.find((x) => String(x.name || '').toLowerCase().includes(low));
+    if (!item) return null;
+    this.strategies = this.strategies.filter((x) => x.id !== item.id);
+    saveList(STRATEGIES_KEY, this.strategies);
+    if (!this.el.hidden) this.render();
+    return item;
+  }
+
+  addJournalEntry(pair, note) {
+    const cleanNote = String(note || '').trim().slice(0, 1200);
+    if (!cleanNote) return null;
+    const item = { id: `j-${Date.now()}`, pair: String(pair || 'Session Note').trim().slice(0, 80), note: cleanNote, at: Date.now() };
+    this.journal.unshift(item);
+    saveList(JOURNAL_KEY, this.journal);
+    if (!this.el.hidden) this.render();
+    return item;
+  }
+
+  deleteJournalEntryById(id) {
+    if (!id) return null;
+    const item = this.journal.find((x) => String(x.id) === String(id));
+    if (!item) return null;
+    this.journal = this.journal.filter((x) => x.id !== item.id);
+    saveList(JOURNAL_KEY, this.journal);
+    if (!this.el.hidden) this.render();
+    return item;
+  }
 
   destroy() {
     clearInterval(this._checkpointTimer);

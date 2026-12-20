@@ -35,6 +35,7 @@ import { exnessKey, handleExness } from './lib/exness.mjs';
 import { TradeReplayDB } from './lib/db.mjs';
 import { createBackend, isBackendPath, corsHeadersFor } from './lib/backend.mjs';
 import { createAIService } from './lib/ai.mjs';
+import { createAIVault } from './lib/ai-vault.mjs';
 import os from 'node:os';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -1721,7 +1722,8 @@ export function startServer({ port = PORT, host = HOST, dataDir = null } = {}) {
   backendDb?.close?.();
   backendDb = new TradeReplayDB(dataDir);
   aiService ??= createAIService();
-  backend = createBackend({ db: backendDb, readJson, sendPrivate, ai: aiService });
+  const aiVault = createAIVault({ dataDir });
+  backend = createBackend({ db: backendDb, readJson, sendPrivate, ai: aiService, aiVault });
   if (dataDir && !cryptocap.file) cryptocap = new CryptocapStore({ dir: dataDir });
   if (dataDir && !history) history = new History({ dir: dataDir, sources: { yahoo: { first: async () => null, month: null } } });
   // Keep the MT5 bridge token across restarts, so the EA's saved settings keep working.

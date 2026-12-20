@@ -94,8 +94,8 @@ export function renderOverviewHtml({
         <span class="fxr-quick-scrim" aria-hidden="true"></span>
         <div class="fxr-hero-ico">${svgIcon('plus', 17)}</div>
         <div class="fxr-quick-copy">
-          <strong><span>Backtesting session</span>${svgIcon('info', 12)}</strong>
-          <span>Start a session</span>
+          <strong>Backtesting session</strong>
+          <span>Start a replay session <span class="fxr-qc-arrow" aria-hidden="true">→</span></span>
         </div>
       </button>
       <button type="button" class="fxr-quick-card" data-fxr-act="new-prop">
@@ -103,8 +103,8 @@ export function renderOverviewHtml({
         <span class="fxr-quick-scrim" aria-hidden="true"></span>
         <div class="fxr-hero-ico">${svgIcon('trophy', 17)}</div>
         <div class="fxr-quick-copy">
-          <strong><span>Prop firm session</span>${svgIcon('info', 12)}</strong>
-          <span>Start a challenge</span>
+          <strong>Prop firm session</strong>
+          <span>Start a funded challenge <span class="fxr-qc-arrow" aria-hidden="true">→</span></span>
         </div>
       </button>
       <button type="button" class="fxr-quick-card" data-rail="education">
@@ -112,21 +112,24 @@ export function renderOverviewHtml({
         <span class="fxr-quick-scrim" aria-hidden="true"></span>
         <div class="fxr-hero-ico">${svgIcon('book', 17)}</div>
         <div class="fxr-quick-copy">
-          <strong><span>Tutorials</span>${svgIcon('info', 12)}</strong>
-          <span>Learn more</span>
+          <strong>Tutorials</strong>
+          <span>Explore replay guides <span class="fxr-qc-arrow" aria-hidden="true">→</span></span>
         </div>
       </button>
     </div>
 
     <div class="fxr-section-block">
       <div class="fxr-session-heading">
-        <h2>Recent Sessions</h2>
+        <div class="fxr-heading-with-count">
+          <h2>Recent Sessions</h2>
+          <span class="fxr-inline-count">${filteredSessions.length} of ${sessions.length}</span>
+        </div>
       </div>
 
       <div class="fxr-session-toolbar">
         <div class="fxr-search-wrap">
           ${svgIcon('search', 14)}
-          <input type="search" class="fxr-search-input" id="fxr-sess-search" value="${esc(sessionSearch || '')}" placeholder="Search Here" aria-label="Search sessions">
+          <input type="search" class="fxr-search-input" id="fxr-sess-search" value="${esc(sessionSearch || '')}" placeholder="Search sessions, symbols or strategies…" aria-label="Search sessions">
         </div>
         <div class="fxr-toolbar-controls">
           <div class="fxr-select-with-ico ${sessionFilterType !== 'all' ? 'has-filter' : ''}">
@@ -137,19 +140,12 @@ export function renderOverviewHtml({
               <option value="prop" ${sessionFilterType === 'prop' ? 'selected' : ''}>Prop Firm</option>
             </select>
           </div>
-          <select class="fxr-filter-select" id="fxr-sess-sort" aria-label="Sort sessions">
-            <option value="newest" ${sessionSort === 'newest' ? 'selected' : ''}>Newest to oldest</option>
-            <option value="oldest" ${sessionSort === 'oldest' ? 'selected' : ''}>Oldest to newest</option>
+          <select class="fxr-filter-select fxr-sort-select" id="fxr-sess-sort" aria-label="Sort sessions">
+            <option value="newest" ${sessionSort === 'newest' ? 'selected' : ''}>Newest first</option>
+            <option value="oldest" ${sessionSort === 'oldest' ? 'selected' : ''}>Oldest first</option>
             <option value="balance" ${sessionSort === 'balance' ? 'selected' : ''}>Highest balance</option>
             <option value="trades" ${sessionSort === 'trades' ? 'selected' : ''}>Most trades</option>
           </select>
-        </div>
-      </div>
-
-      <div class="fxr-sess-counter-row">
-        <div class="fxr-sess-counter">
-          <span>${filteredSessions.length} out of ${sessions.length} sessions</span>
-          <i><b style="width:${shownPct.toFixed(1)}%"></b></i>
         </div>
       </div>
 
@@ -159,53 +155,76 @@ export function renderOverviewHtml({
           const smTrades = item.trades || [];
           const net = smTrades.reduce((sum, tr) => sum + (Number(tr.pnl) || 0), 0);
           const curBal = (Number(item.balance) || 0) + net;
+          const wins = smTrades.filter((tr) => (Number(tr.pnl) || 0) > 0).length;
+          const winRate = smTrades.length ? Math.round((wins / smTrades.length) * 100) : null;
           const dCount = Object.keys(item.days || {}).length;
           const isOpen = expandedSessions.has(item.id);
           const isAct = item.id === s?.id;
+          const netSign = net > 0 ? '+' : '';
+          const netTone = net > 0 ? 'up' : net < 0 ? 'down' : 'flat';
           return `
             <div class="fxr-sess-row ${isAct ? 'active' : ''}" data-sess-card="${esc(item.id)}">
-              <div class="fxr-sess-top">
+              <div class="fxr-sess-main">
                 <button class="fxr-play-circle" data-launch="${esc(item.id)}" title="Resume session on chart" aria-label="Open ${esc(item.name)} on chart">${svgIcon('play', 14)}</button>
                 <div class="fxr-sess-body-col">
                   <div class="fxr-sess-title">
                     <span>${esc(item.name)}</span>
-                    ${dCount ? `<span class="fxr-inline-meta">${dCount} day${dCount === 1 ? '' : 's'}</span>` : ''}
+                    ${isAct ? '<span class="fxr-inline-meta fxr-inline-active">Active</span>' : ''}
                     ${item.mode === 'prop' ? '<span class="fxr-inline-meta fxr-inline-accent">Prop challenge</span>' : ''}
                   </div>
                   <div class="fxr-sess-meta-line">
-                    <span class="fxr-meta-item">${svgIcon('calendar', 12)}<span>${fmtSessionDates(item)}</span></span>
-                    <span class="fxr-meta-item">${svgIcon('wallet', 12)}<strong style="color:var(--text-strong)">${money(curBal)}</strong></span>
-                  </div>
-                  <div class="fxr-sess-tags-line">
                     <span class="fxr-inline-ticker">${esc(displayTicker(item.symbol))}</span>
-                    ${item.strategy ? `<span class="fxr-muted">· ${esc(item.strategy)}</span>` : ''}
+                    <span class="fxr-dot-sep" aria-hidden="true">·</span>
+                    <span>${esc(item.tf || '15m')}</span>
+                    ${item.strategy ? `<span class="fxr-dot-sep" aria-hidden="true">·</span><span>${esc(item.strategy)}</span>` : ''}
+                    <span class="fxr-dot-sep" aria-hidden="true">·</span>
+                    <span>${fmtSessionDates(item)}</span>
+                    ${dCount ? `<span class="fxr-dot-sep" aria-hidden="true">·</span><span>${dCount}d</span>` : ''}
                   </div>
                 </div>
-                <button type="button" class="fxr-sess-chev-btn" data-sess-toggle="${esc(item.id)}" aria-expanded="${isOpen}" title="Toggle session details" aria-label="Toggle ${esc(item.name)} details">${svgIcon(isOpen ? 'chevUp' : 'chevDown', 14)}</button>
+
+                <div class="fxr-sess-metrics">
+                  <div class="fxr-sess-metric">
+                    <span class="lbl">Balance</span>
+                    <strong>${money(curBal)}</strong>
+                  </div>
+                  <div class="fxr-sess-metric">
+                    <span class="lbl">Net P&amp;L</span>
+                    <strong class="is-${netTone}">${netSign}${money(net)}</strong>
+                  </div>
+                  <div class="fxr-sess-metric fxr-hide-sm">
+                    <span class="lbl">Trades</span>
+                    <strong>${smTrades.length}${winRate != null ? `<small> · ${winRate}%</small>` : ''}</strong>
+                  </div>
+                </div>
+
+                <div class="fxr-sess-actions-inline">
+                  <button type="button" class="fxr-circ-btn" data-sess-analytics="${esc(item.id)}" title="Open analytics for session" aria-label="Analytics for ${esc(item.name)}">${svgIcon('bars', 14)}</button>
+                  <button type="button" class="fxr-circ-btn" data-sess-edit="${esc(item.id)}" title="Session settings" aria-label="Edit ${esc(item.name)}">${svgIcon('edit', 14)}</button>
+                  <button type="button" class="fxr-circ-btn" data-sess-dup="${esc(item.id)}" title="Duplicate session" aria-label="Duplicate ${esc(item.name)}">${svgIcon('copy', 14)}</button>
+                  <button type="button" class="fxr-circ-btn fxr-btn-del" data-del-session="${esc(item.id)}" title="Delete session" aria-label="Delete ${esc(item.name)}">${svgIcon('trash', 14)}</button>
+                  <button type="button" class="fxr-sess-chev-btn" data-sess-toggle="${esc(item.id)}" aria-expanded="${isOpen}" title="Toggle session details" aria-label="Toggle ${esc(item.name)} details">${svgIcon(isOpen ? 'chevUp' : 'chevDown', 14)}</button>
+                </div>
               </div>
-              <div class="fxr-sess-rem-wide">
-                <i><b style="width:${rem.pct != null ? rem.pct.toFixed(1) : '0'}%"></b></i>
-                <span>${esc(rem.label)}</span>
-              </div>
-              <div class="fxr-sess-foot">
-                <button type="button" class="fxr-circ-btn fxr-btn-del" data-del-session="${esc(item.id)}" title="Delete session" aria-label="Delete session">${svgIcon('trash', 14)}</button>
-                <button type="button" class="fxr-circ-btn" data-sess-edit="${esc(item.id)}" title="Session settings" aria-label="Edit session">${svgIcon('edit', 14)}</button>
-                <button type="button" class="fxr-circ-btn" data-sess-analytics="${esc(item.id)}" title="Open analytics for session" aria-label="Analytics">${svgIcon('bars', 14)}</button>
-                <button type="button" class="fxr-circ-btn" data-sess-dup="${esc(item.id)}" title="Duplicate session" aria-label="Duplicate session">${svgIcon('copy', 14)}</button>
-                <button type="button" class="fxr-sess-summary-btn" data-sess-toggle="${esc(item.id)}" aria-expanded="${isOpen}">${svgIcon('search', 12)}<span>Summary</span></button>
-              </div>
+              ${rem.pct != null ? `
+                <div class="fxr-sess-progress">
+                  <i><b style="width:${rem.pct.toFixed(1)}%"></b></i>
+                  <span>${esc(rem.label)}</span>
+                </div>
+              ` : ''}
               ${isOpen ? `
                 <div class="fxr-sess-drawer">
-                  <div><span class="fxr-muted">Closed Trades</span><div style="font-weight:700;color:var(--text-strong);margin-top:2px;">${smTrades.length}</div></div>
-                  <div><span class="fxr-muted">Net P&amp;L</span><div style="font-weight:700;color:${net >= 0 ? 'var(--up)' : 'var(--down)'};margin-top:2px;">${money(net)}</div></div>
-                  <div><span class="fxr-muted">Timeframe</span><div style="font-weight:700;color:var(--text-strong);margin-top:2px;">${esc(item.tf || '15m')}</div></div>
-                  <div><span class="fxr-muted">Chart Time</span><div style="font-weight:700;color:var(--text-strong);margin-top:2px;">${formatReplaySpan(Math.round((item.chartMs || 0) / 1000))}</div></div>
-                  ${item.description ? `<div style="grid-column:1/-1;"><span class="fxr-muted">Notes: </span>${esc(item.description)}</div>` : ''}
+                  <div><span class="fxr-muted">Closed Trades</span><div class="fxr-drawer-val">${smTrades.length}</div></div>
+                  <div><span class="fxr-muted">Win Rate</span><div class="fxr-drawer-val">${winRate != null ? `${winRate}%` : '—'}</div></div>
+                  <div><span class="fxr-muted">Net P&amp;L</span><div class="fxr-drawer-val is-${netTone}">${netSign}${money(net)}</div></div>
+                  <div><span class="fxr-muted">Timeframe</span><div class="fxr-drawer-val">${esc(item.tf || '15m')}</div></div>
+                  <div><span class="fxr-muted">Chart Time</span><div class="fxr-drawer-val">${formatReplaySpan(Math.round((item.chartMs || 0) / 1000))}</div></div>
+                  ${item.description ? `<div class="fxr-drawer-notes"><span class="fxr-muted">Notes: </span>${esc(item.description)}</div>` : ''}
                 </div>
               ` : ''}
             </div>
           `;
-        }).join('') : '<div class="fxr-card fxr-muted" style="text-align:center;padding:24px;">No sessions match your search criteria.</div>'}
+        }).join('') : '<div class="fxr-card fxr-muted" style="text-align:center;padding:32px;">No sessions match your search criteria.</div>'}
       </div>
     </div>
 

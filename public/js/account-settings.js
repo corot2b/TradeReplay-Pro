@@ -7,9 +7,11 @@
 // - Delete my account (72-hour cancellation window)
 // - Reset my account (with optional keep-published-indicators toggle)
 
+import { apiUrl, isRemoteServer } from './env.js';
 import {
   cancelAccountDeletion,
   changeAccountPassword,
+  getAuthHeaders,
   getCurrentUser,
   getLocalProfilePrefs,
   isBackendActive,
@@ -19,6 +21,30 @@ import {
   scheduleAccountDeletion,
   updateAccountProfile,
 } from './backend-sync.js';
+
+const AI_MODELS = [
+  ['openrouter/free', 'OpenRouter Free (auto)'],
+  ['google/gemini-2.5-flash', 'Gemini 2.5 Flash (OpenRouter)'],
+  ['google/gemini-2.5-pro', 'Gemini 2.5 Pro (OpenRouter)'],
+  ['openai/gpt-4o-mini', 'GPT-4o mini'],
+  ['anthropic/claude-3.5-haiku', 'Claude 3.5 Haiku'],
+  ['meta-llama/llama-3.3-70b-instruct:free', 'Llama 3.3 70B (free)'],
+];
+
+async function aiVaultReq(sub, { method = 'GET', body } = {}) {
+  const r = await fetch(apiUrl(`api/ai/${sub}`), {
+    method,
+    credentials: isRemoteServer() ? 'omit' : 'same-origin',
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...getAuthHeaders(),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data?.error || `Request failed (${r.status})`);
+  return data;
+}
 
 export const ACCOUNT_TIMEZONES = [
   ['UTC', 'UTC (Coordinated Universal Time)'],
@@ -289,6 +315,23 @@ export function renderAccountSettingsHtml({ storage, synced, svgIcon }) {
         </div>
       </section>
 
+      <section class="fxr-card fxr-settings-card" id="fxr-ai-vault-card">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <div>
+            <h3 class="fxr-card-title">Atlas AI &amp; Encrypted Key Vault</h3>
+            <p class="fxr-settings-desc" style="margin-top:4px;">Your OpenRouter API key, chats, and coaching notes stay encrypted inside <code>ai-vault.enc</code> (AES-256-GCM + scrypt) and power both Atlas and Analytics Ask AI.</p>
+          </div>
+          <span class="fxr-ai-badge-pill" id="fxr-ai-vault-pill">Checking…</span>
+        </div>
+        <div id="fxr-ai-vault-body" style="display:flex;flex-direction:column;gap:12px;"></div>
+        <div class="fxr-ai-prefs-row">
+          <label class="fxr-reset-chk"><input type="checkbox" id="fxr-ai-pref-voice"><span>Voice replies (low-latency natural voice)</span></label>
+          <label class="fxr-reset-chk"><input type="checkbox" id="fxr-ai-pref-wake"><span>Wake word &ldquo;Hey Atlas&rdquo; hands-free mic</span></label>
+          <label class="fxr-reset-chk"><input type="checkbox" id="fxr-ai-pref-proactive"><span>Proactive live coaching check-ins</span></label>
+        </div>
+        <p class="fxr-settings-msg" id="fxr-ai-vault-msg" role="status"></p>
+      </section>
+
       <section class="fxr-card fxr-settings-card">
         <h3 class="fxr-card-title">Workspace &amp; Backup</h3>
         <p class="fxr-muted" data-storage-status style="margin:0;">${esc(storage.location)} · ${esc(storage.state === 'error' ? storage.error : storage.state)}</p>
@@ -489,4 +532,265 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
       },
     });
   });
+
+  // ---- Atlas AI & Encrypted Vault Settings card ----
+  const aiCard = main.querySelector('#fxr-ai-vault-card');
+  if (aiCard) {
+    const pillEl = aiCard.querySelector('#fxr-ai-vault-pill');
+    const bodyEl = aiCard.querySelector('#fxr-ai-vault-body');
+    const msgEl = aiCard.querySelector('#fxr-ai-vault-msg');
+    const prefVoice = aiCard.querySelector('#fxr-ai-pref-voice');
+    const prefWake = aiCard.querySelector('#fxr-ai-pref-wake');
+    const prefProactive = aiCard.querySelector('#fxr-ai-pref-proactive');
+
+    const getBool = (k, def) => {
+      try {
+        const v = localStorage.getItem(k);
+        return v === null ? def : v === '1';
+      } catch { return def; }
+    };
+    const syncPrefsUi = () => {
+      if (prefVoice) prefVoice.checked = getBool('bf_ai_voice_on', true);
+      if (prefWake) prefWake.checked = getBool('bf_ai_wake_on', false);
+      if (prefProactive) prefProactive.checked = getBool('bf_ai_proactive_on', true);
+    };
+    syncPrefsUi();
+    prefVoice?.addEventListener('change', () => window.__bfAiCompanion?.setVoice?.(prefVoice.checked));
+    prefWake?.addEventListener('change', () => window.__bfAiCompanion?.setWakeWord?.(prefWake.checked));
+    prefProactive?.addEventListener('change', () => window.__bfAiCompanion?.setProactive?.(prefProactive.checked));
+
+    const modelOpts = (selected) => {
+      const known = new Set(AI_MODELS.map((m) => m[0]));
+      const rows = AI_MODELS.map(([id, label]) => `<option value="${esc(id)}" ${selected === id ? 'selected' : ''}>${esc(label)}</option>`);
+      if (selected && !known.has(selected)) rows.unshift(`<option value="${esc(selected)}" selected>${esc(selected)} (custom)</option>`);
+      return rows.join('');
+    };
+
+    const bindPwToggles = (scope) => {
+      scope.querySelectorAll('[data-ai-pw-toggle]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const inp = btn.parentElement?.querySelector('input');
+          if (!inp) return;
+          const show = inp.type === 'password';
+          inp.type = show ? 'text' : 'password';
+          btn.textContent = show ? 'Hide' : 'Show';
+        });
+      });
+    };
+
+    const notifyCompanion = () => { void window.__bfAiCompanion?.sync?.(); };
+
+    const renderVaultState = (st) => {
+      if (!st) return;
+      if (pillEl) {
+        if (!st.exists) { pillEl.textContent = 'No vault yet'; pillEl.className = 'fxr-ai-badge-pill'; }
+        else if (!st.unlocked) { pillEl.textContent = 'Locked · ai-vault.enc'; pillEl.className = 'fxr-ai-badge-pill warn'; }
+        else if (st.hasKey) { pillEl.textContent = `Unlocked · ${st.keyMask || 'Ready'}`; pillEl.className = 'fxr-ai-badge-pill ok'; }
+        else { pillEl.textContent = 'Unlocked · No API key'; pillEl.className = 'fxr-ai-badge-pill warn'; }
+      }
+      if (!bodyEl) return;
+
+      if (!st.exists) {
+        bodyEl.innerHTML = `
+          <form id="fxr-ai-st-setup" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="fxr-settings-grid">
+              <label class="dash-field">
+                <span>Vault Passcode (min 6 chars)</span>
+                <div class="fxr-pw-row">
+                  <input name="passcode" type="password" minlength="6" required placeholder="Create vault passcode">
+                  <button type="button" class="auth-pw-toggle" data-ai-pw-toggle>Show</button>
+                </div>
+              </label>
+              <label class="dash-field">
+                <span>OpenRouter API Key</span>
+                <div class="fxr-pw-row">
+                  <input name="apiKey" type="password" placeholder="sk-or-v1-..." autocomplete="off">
+                  <button type="button" class="auth-pw-toggle" data-ai-pw-toggle>Show</button>
+                </div>
+              </label>
+            </div>
+            <div class="fxr-settings-grid">
+              <label class="dash-field">
+                <span>Model</span>
+                <select name="model">${modelOpts(st.model || 'openrouter/free')}</select>
+              </label>
+              <label class="dash-field">
+                <span>Your Name (for Atlas greetings)</span>
+                <input name="traderName" maxlength="48" value="${esc(st.traderName || '')}" placeholder="e.g. Alex">
+              </label>
+            </div>
+            <div class="fxr-btn-row-end">
+              <button type="submit" class="fxr-pill-blue">Create Encrypted Vault &amp; Save Key</button>
+            </div>
+          </form>
+        `;
+        bindPwToggles(bodyEl);
+        bodyEl.querySelector('#fxr-ai-st-setup')?.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.currentTarget);
+          try {
+            const res = await aiVaultReq('vault/setup', {
+              method: 'POST',
+              body: {
+                passcode: String(fd.get('passcode') || ''),
+                apiKey: String(fd.get('apiKey') || ''),
+                model: String(fd.get('model') || 'openrouter/free'),
+                traderName: String(fd.get('traderName') || ''),
+              },
+            });
+            setMsg(msgEl, 'Encrypted ai-vault.enc created and unlocked.', 'ok');
+            renderVaultState(res.status);
+            notifyCompanion();
+          } catch (err) {
+            setMsg(msgEl, err.message, 'err');
+          }
+        });
+        return;
+      }
+
+      if (!st.unlocked) {
+        bodyEl.innerHTML = `
+          <form id="fxr-ai-st-unlock" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="fxr-settings-grid" style="align-items:end;">
+              <label class="dash-field">
+                <span>Vault Passcode</span>
+                <div class="fxr-pw-row">
+                  <input name="passcode" type="password" required placeholder="Enter passcode for ai-vault.enc">
+                  <button type="button" class="auth-pw-toggle" data-ai-pw-toggle>Show</button>
+                </div>
+              </label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;padding-bottom:1px;">
+                <button type="submit" class="fxr-pill-blue">Unlock Vault</button>
+                <button type="button" class="fxr-pill-red" id="fxr-ai-st-reset">Reset Vault</button>
+              </div>
+            </div>
+          </form>
+          <p class="fxr-muted" style="margin:0;font-size:12px;">Forgot your passcode? Click <strong>Reset Vault</strong> to wipe the old unreadable file and create a new one with your OpenRouter key.</p>
+        `;
+        bindPwToggles(bodyEl);
+        bodyEl.querySelector('#fxr-ai-st-unlock')?.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.currentTarget);
+          try {
+            const res = await aiVaultReq('vault/unlock', {
+              method: 'POST',
+              body: { passcode: String(fd.get('passcode') || '') },
+            });
+            setMsg(msgEl, 'Vault unlocked — API key active for Atlas & Analytics Ask AI.', 'ok');
+            renderVaultState(res.status);
+            notifyCompanion();
+          } catch (err) {
+            setMsg(msgEl, err.message, 'err');
+          }
+        });
+        bodyEl.querySelector('#fxr-ai-st-reset')?.addEventListener('click', () => {
+          showDangerModal({
+            title: 'Reset Encrypted AI Vault',
+            description: 'This permanently deletes the existing ai-vault.enc file (stored API key, chats, and AI notes) so you can create a fresh vault with a new passcode.',
+            confirmLabel: 'Delete & Reset Vault',
+            onConfirm: async () => {
+              const res = await aiVaultReq('vault/reset', { method: 'POST', body: { confirm: true } });
+              setMsg(msgEl, 'Old vault cleared. Create a new passcode and add your key below.', 'ok');
+              renderVaultState(res.status);
+              notifyCompanion();
+            },
+          });
+        });
+        return;
+      }
+
+      bodyEl.innerHTML = `
+        <form id="fxr-ai-st-update" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="fxr-settings-grid">
+            <label class="dash-field">
+              <span>${st.hasKey ? `Replace OpenRouter API Key (${esc(st.keyMask || 'saved')})` : 'Add OpenRouter API Key'}</span>
+              <div class="fxr-pw-row">
+                <input name="apiKey" type="password" placeholder="${st.hasKey ? 'Paste new sk-or-... key to replace' : 'sk-or-v1-...'}" autocomplete="off">
+                <button type="button" class="auth-pw-toggle" data-ai-pw-toggle>Show</button>
+              </div>
+            </label>
+            <label class="dash-field">
+              <span>Model (OpenRouter)</span>
+              <select name="model">${modelOpts(st.model)}</select>
+            </label>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;align-items:center;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              ${st.hasKey ? `<button type="button" class="fxr-pill-red" id="fxr-ai-st-remove-key">Remove API Key</button>` : ''}
+              <button type="button" class="fxr-pill-dark" id="fxr-ai-st-lock">Lock Vault</button>
+              <button type="button" class="fxr-pill-dark" id="fxr-ai-st-open-atlas">Open Atlas</button>
+              <button type="button" class="fxr-pill-red" id="fxr-ai-st-reset">Reset Vault</button>
+            </div>
+            <button type="submit" class="fxr-pill-blue">Save Key &amp; Settings</button>
+          </div>
+        </form>
+      `;
+      bindPwToggles(bodyEl);
+      bodyEl.querySelector('#fxr-ai-st-update')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        const keyVal = String(fd.get('apiKey') || '').trim();
+        try {
+          const res = await aiVaultReq('vault/update', {
+            method: 'POST',
+            body: {
+              ...(keyVal ? { apiKey: keyVal } : {}),
+              model: String(fd.get('model') || 'openrouter/free'),
+            },
+          });
+          setMsg(msgEl, 'Saved & re-encrypted inside ai-vault.enc.', 'ok');
+          renderVaultState(res.status);
+          notifyCompanion();
+        } catch (err) {
+          setMsg(msgEl, err.message, 'err');
+        }
+      });
+      bodyEl.querySelector('#fxr-ai-st-remove-key')?.addEventListener('click', () => {
+        showDangerModal({
+          title: 'Remove OpenRouter API Key',
+          description: 'Removes the saved OpenRouter API key from ai-vault.enc. Your encrypted chat history and coaching notes stay safe.',
+          confirmLabel: 'Remove Key',
+          onConfirm: async () => {
+            const res = await aiVaultReq('vault/update', { method: 'POST', body: { apiKey: '__CLEAR__' } });
+            setMsg(msgEl, 'API key removed from encrypted vault.', 'ok');
+            renderVaultState(res.status);
+            notifyCompanion();
+          },
+        });
+      });
+      bodyEl.querySelector('#fxr-ai-st-lock')?.addEventListener('click', async () => {
+        try {
+          const res = await aiVaultReq('vault/lock', { method: 'POST' });
+          setMsg(msgEl, 'Vault locked. Key cleared from server memory.', 'ok');
+          renderVaultState(res.status);
+          notifyCompanion();
+        } catch (err) {
+          setMsg(msgEl, err.message, 'err');
+        }
+      });
+      bodyEl.querySelector('#fxr-ai-st-open-atlas')?.addEventListener('click', () => {
+        window.__bfAiCompanion?.open?.();
+      });
+      bodyEl.querySelector('#fxr-ai-st-reset')?.addEventListener('click', () => {
+        showDangerModal({
+          title: 'Reset Encrypted AI Vault',
+          description: 'Permanently deletes ai-vault.enc (API key, chats, and AI notes) so you can start fresh with a new passcode.',
+          confirmLabel: 'Delete & Reset Vault',
+          onConfirm: async () => {
+            const res = await aiVaultReq('vault/reset', { method: 'POST', body: { confirm: true } });
+            setMsg(msgEl, 'Vault reset. Create a new passcode below.', 'ok');
+            renderVaultState(res.status);
+            notifyCompanion();
+          },
+        });
+      });
+    };
+
+    void aiVaultReq('vault/status')
+      .then((st) => renderVaultState(st))
+      .catch(() => {
+        if (pillEl) pillEl.textContent = 'Unavailable';
+        if (bodyEl) bodyEl.innerHTML = `<p class="fxr-muted" style="margin:0;">Connect to the Backframe server to manage your encrypted AI vault.</p>`;
+      });
+  }
 }

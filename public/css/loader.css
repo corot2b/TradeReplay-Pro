@@ -26,7 +26,7 @@
   padding: max(24px, var(--safe-top, 0px)) max(24px, var(--safe-right, 0px)) max(24px, var(--safe-bottom, 0px)) max(24px, var(--safe-left, 0px));
   background: var(--ld-bg);
   color: var(--ld-fg);
-  font-family: var(--font-sans, 'Nunito Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+  font-family: var(--font-sans, 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
   -webkit-font-smoothing: antialiased;
   opacity: 1;
   transform: scale(1);

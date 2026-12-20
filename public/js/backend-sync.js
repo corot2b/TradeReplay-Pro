@@ -503,7 +503,7 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
             </div>
             <div class="auth-pane">
               <div class="auth-brand">
-                <img src="logo-mark.png" alt="" class="auth-logo" width="34" height="34">
+                <img src="logo-mark.svg" alt="" class="auth-logo" width="34" height="34">
                 <span id="auth-title" class="auth-title-text">Backframe</span>
               </div>
               <p class="auth-sub">To log in and sync your workspace, enter your Backframe server URL below or stay in on-device mode.</p>
@@ -590,7 +590,7 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
           </div>
           <div class="auth-pane">
             <div class="auth-brand">
-              <img src="logo-mark.png" alt="" class="auth-logo" width="34" height="34">
+              <img src="logo-mark.svg" alt="" class="auth-logo" width="34" height="34">
               <span id="auth-title" class="auth-title-text">Backframe</span>
             </div>
             ${remoteServer ? `<div class="auth-server-pill">Server connected: <b>${esc(activeBase)}</b></div>` : ''}

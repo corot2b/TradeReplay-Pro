@@ -9,7 +9,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 export async function getAiStatus(force = false) {
   try {
     if ((await dataMode()) !== 'server') {
-      return { ok: false, error: 'Connect to the Backframe server to use OpenRouter AI Coach.' };
+      return { ok: false, error: 'Connect to the Backframe server to use Atlas AI Coach.' };
     }
     const r = await fetch(apiUrl(`api/ai/status${force ? '?force=1' : ''}`), {
       credentials: isRemoteServer() ? 'omit' : 'same-origin',
@@ -24,7 +24,7 @@ export async function getAiStatus(force = false) {
 
 export async function sendAiImproveChat({ messages, context }) {
   if ((await dataMode()) !== 'server') {
-    throw new Error('AI Coach requires a Backframe server configured with OPENROUTER_API_KEY.');
+    throw new Error('AI Coach requires the Backframe server with your encrypted OpenRouter key.');
   }
   const r = await fetch(apiUrl('api/ai/chat'), {
     method: 'POST',
@@ -95,9 +95,10 @@ export function renderAnalyticsAiHtml({ status = null, messages = [], busy = fal
   const net = Number(am?.netPnl || 0);
   const dd = (am?.maxDdPct || 0).toFixed(2);
 
+  const srcTag = status?.keySource === 'vault' ? ' · Vault' : '';
   const statusHtml = status?.ok
-    ? `<span class="ai-status-pill online">● ${esc(status.model)} configured</span>`
-    : `<span class="ai-status-pill offline">● ${esc(status?.error || 'Checking OpenRouter…')}</span>`;
+    ? `<span class="ai-status-pill online">● ${esc(status.model)}${srcTag} ready</span>`
+    : `<span class="ai-status-pill offline">● ${esc(status?.error || 'Checking AI Vault…')}</span>`;
 
   const threadHtml = messages.length
     ? messages.map((m) => `<div class="ai-chat-msg ai-chat-${esc(m.role)}">
