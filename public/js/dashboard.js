@@ -269,52 +269,67 @@ export class BacktestDashboard {
       : `<button type="button" data-fxr-act="login">Log in</button>
          <button type="button" data-fxr-act="signup">Create account</button>`;
 
-    const railBtn = (id, ico, label, current = false) => `
-      <button type="button" class="fxr-rail-btn" data-rail="${id}" ${current ? 'aria-current="page"' : ''} title="${label}">
-        ${svgIcon(ico, 17)}<span>${label}</span>
-      </button>
-    `;
+    const navLink = (rail, label, subtab = '') => {
+      const subAttr = subtab ? `data-subtab="${subtab}"` : '';
+      return `<button type="button" class="bf-topnav-link" data-rail="${rail}" ${subAttr}>${label}</button>`;
+    };
+    const drawerBtn = (id, ico, label, subtab = '') => {
+      const subAttr = subtab ? `data-subtab="${subtab}"` : '';
+      return `<button type="button" class="fxr-rail-btn" data-rail="${id}" ${subAttr} title="${label}">${svgIcon(ico, 16)}<span>${label}</span></button>`;
+    };
 
     el.innerHTML = `
-      <header class="fxr-topbar">
-        <div class="fxr-top-left">
-          <button type="button" class="fxr-icon-btn" id="fxr-rail-toggle" aria-label="Toggle navigation sidebar" title="Menu">${svgIcon('menu', 17)}</button>
-          <div class="fxr-brand-lockup">
-            <img src="logo-mark.svg" alt="Backframe" class="brand-logo" width="26" height="26">
+      <header class="bf-topbar">
+        <div class="bf-topbar-left">
+          <button type="button" class="fxr-icon-btn bf-mobile-menu-btn" id="fxr-rail-toggle" aria-label="Open navigation menu" title="Menu">${svgIcon('menu', 18)}</button>
+          <button type="button" class="bf-brand-btn" data-rail="testing" data-subtab="dashboard" aria-label="Backframe Home">
+            <img src="logo-mark.svg" alt="Backframe" class="brand-logo" width="24" height="24">
             <span>Backframe</span>
-          </div>
+          </button>
         </div>
-        <div class="fxr-top-right">
-          ${user ? '' : `<button type="button" class="fxr-top-auth-btn" data-fxr-act="login">Log in</button><button type="button" class="fxr-top-auth-btn hide-sm" data-fxr-act="signup">Sign up</button>`}
-          <button type="button" class="fxr-icon-btn" data-rail="education" aria-label="Tutorials" title="Tutorials &amp; Guide">${svgIcon('book', 16)}</button>
-          <button type="button" class="fxr-icon-btn" data-rail="settings" aria-label="Settings" title="Settings">${svgIcon('settings', 16)}</button>
-          <button type="button" class="fxr-icon-btn" data-fxr-act="theme" aria-label="Toggle theme" title="Toggle Theme">${svgIcon('theme', 16)}</button>
-          <button type="button" class="fxr-icon-btn" data-fxr-act="fullscreen" aria-label="Fullscreen" title="Fullscreen">${svgIcon('fullscreen', 16)}</button>
+        <nav class="bf-topnav" aria-label="Primary navigation">
+          ${navLink('testing', 'Desk', 'dashboard')}
+          ${navLink('testing', 'Sessions', 'sessions')}
+          ${navLink('testing', 'Trades', 'trades')}
+          ${navLink('testing', 'Analytics', 'analytics')}
+          ${navLink('strategies', 'Strategies')}
+          ${navLink('journal', 'Journal')}
+          ${navLink('prop', 'Prop Firm')}
+        </nav>
+        <div class="bf-topbar-right">
+          ${user ? '' : `<button type="button" class="bf-auth-link" data-fxr-act="login">Log in</button>`}
+          <button type="button" class="fxr-icon-btn bf-top-ico" data-rail="education" aria-label="Guides" title="Guides">${svgIcon('book', 15)}</button>
+          <button type="button" class="fxr-icon-btn bf-top-ico" data-rail="settings" aria-label="Settings" title="Settings">${svgIcon('settings', 15)}</button>
+          <button type="button" class="fxr-icon-btn bf-top-ico" data-fxr-act="theme" aria-label="Toggle theme" title="Toggle Theme">${svgIcon('theme', 15)}</button>
           <details class="fxr-profile">
-            <summary class="fxr-avatar" aria-label="Profile: choose Backtesting or Live Analysis" title="Account & mode">${avatarInner}</summary>
+            <summary class="fxr-avatar" aria-label="Account and workspace mode" title="Account & mode">${avatarInner}</summary>
             <nav aria-label="Account mode">
               ${userHead}
               <button type="button" data-acct-mode="backtest" aria-label="Backtesting mode" ${this.mode === 'backtest' ? 'aria-current="true"' : ''}>Backtesting</button>
               <button type="button" data-acct-mode="live" aria-label="Live Trade mode" ${this.mode === 'live' ? 'aria-current="true"' : ''}>Live Trade</button>
+              <button type="button" data-rail="education">Guides</button>
               ${authBtn}
             </nav>
           </details>
-          <button type="button" class="fxr-pill-blue" data-fxr-act="chart"><span>Go to chart</span>${svgIcon('play', 12)}</button>
+          <button type="button" class="bf-chart-cta" data-fxr-act="chart"><span>Open Chart</span>${svgIcon('arrowRight', 13)}</button>
         </div>
       </header>
-      <aside class="fxr-rail" aria-label="Workspace navigation">
+      <aside class="fxr-rail bf-drawer" aria-label="Mobile navigation">
         <div class="fxr-rail-group">
           <div class="bf-rail-section">Workspace</div>
-          ${railBtn('testing', 'dashboard', 'Desk', true)}
-          ${railBtn('live', 'live', 'Live Trade')}
-          ${railBtn('strategies', 'strategies', 'Strategies')}
-          ${railBtn('journal', 'journal', 'Journal')}
-          ${railBtn('prop', 'trophy', 'Prop Firm')}
+          ${drawerBtn('testing', 'dashboard', 'Desk', 'dashboard')}
+          ${drawerBtn('testing', 'sessions', 'Sessions', 'sessions')}
+          ${drawerBtn('testing', 'trades', 'Trades', 'trades')}
+          ${drawerBtn('testing', 'analytics', 'Analytics', 'analytics')}
+          ${drawerBtn('live', 'live', 'Live Trade', 'dashboard')}
+          ${drawerBtn('strategies', 'strategies', 'Strategies')}
+          ${drawerBtn('journal', 'journal', 'Journal')}
+          ${drawerBtn('prop', 'trophy', 'Prop Firm')}
         </div>
         <div class="fxr-rail-group fxr-rail-bottom">
           <div class="bf-rail-section">System</div>
-          ${railBtn('education', 'book', 'Guides')}
-          ${railBtn('settings', 'settings', 'Settings')}
+          ${drawerBtn('education', 'book', 'Guides')}
+          ${drawerBtn('settings', 'settings', 'Settings')}
         </div>
       </aside>
       <div class="fxr-rail-backdrop" id="fxr-rail-backdrop"></div>
@@ -334,13 +349,8 @@ export class BacktestDashboard {
       if (!profile.contains(e.target)) profile.open = false;
 
       if (e.target.closest('#fxr-rail-toggle')) {
-        if (window.innerWidth <= 820) {
-          this.mobileRailOpen = !this.mobileRailOpen;
-          el.classList.toggle('mobile-rail-open', this.mobileRailOpen);
-        } else {
-          this.railCollapsed = !this.railCollapsed;
-          el.classList.toggle('rail-collapsed', this.railCollapsed);
-        }
+        this.mobileRailOpen = !this.mobileRailOpen;
+        el.classList.toggle('mobile-rail-open', this.mobileRailOpen);
         return;
       }
       if (e.target.id === 'fxr-rail-backdrop') {
@@ -506,8 +516,10 @@ export class BacktestDashboard {
   }
 
   _syncRailAria() {
-    this.el.querySelectorAll('.fxr-rail [data-rail]').forEach((b) => {
-      if (b.dataset.rail === this.rail) b.setAttribute('aria-current', 'page');
+    this.el.querySelectorAll('.bf-topnav [data-rail], .fxr-rail [data-rail], .bf-topbar-right [data-rail]').forEach((b) => {
+      const matchRail = b.dataset.rail === this.rail;
+      const matchSub = !b.dataset.subtab || b.dataset.subtab === this.subtab;
+      if (matchRail && matchSub) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
   }
@@ -1530,16 +1542,24 @@ export class BacktestDashboard {
       ['trades', 'trades', 'Trades'],
       ['analytics', 'analytics', 'Analytics'],
     ];
+    const titles = { dashboard: 'Command Desk', sessions: 'Sessions', trades: 'Trade Log', analytics: 'Analytics' };
+    const sectionTitle = live ? 'Live Trade Desk' : (titles[this.subtab] || 'Command Desk');
+    // For Backtest Desk overview, the open-canvas hero replaces the redundant page header/subnav
+    if (!live && this.subtab === 'dashboard') {
+      return '';
+    }
     return `
-      <header class="bf-desk-head">
-        <div class="bf-desk-head-left">
+      <header class="bf-section-head">
+        <div class="bf-section-head-left">
           <div class="bf-desk-title-row">
-            <h1 class="fxr-page-title">${live ? 'Live Trade Desk' : 'Command Desk'}</h1>
+            <h1 class="fxr-page-title">${sectionTitle}</h1>
             ${live ? '<span class="bf-meta-inline">Read-only MT5</span>' : headerRight}
           </div>
-          <nav class="fxr-subnav bf-desk-tabs" role="tablist" aria-label="${live ? 'Live trade sections' : 'Command Desk sections'}">
-            ${items.map(([id, ico, lbl]) => `<button type="button" role="tab" aria-selected="${this.subtab === id}" class="fxr-subnav-btn ${this.subtab === id ? 'on' : ''}" data-subtab="${id}">${svgIcon(ico, 14)}<span>${lbl}</span></button>`).join('')}
-          </nav>
+          ${live ? `
+            <nav class="fxr-subnav bf-desk-tabs" role="tablist" aria-label="Live trade sections">
+              ${items.map(([id, ico, lbl]) => `<button type="button" role="tab" aria-selected="${this.subtab === id}" class="fxr-subnav-btn ${this.subtab === id ? 'on' : ''}" data-subtab="${id}">${svgIcon(ico, 14)}<span>${lbl}</span></button>`).join('')}
+            </nav>
+          ` : ''}
         </div>
         ${actionsRight ? `<div class="bf-desk-head-actions">${actionsRight}</div>` : ''}
       </header>
