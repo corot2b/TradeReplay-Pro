@@ -77,7 +77,8 @@ applyI18n();
 initThemedSelects();
 
 const POPOUT = new URLSearchParams(location.search).get('popout') === '1';
-if (POPOUT) document.body.classList.add('popout', 'wl-closed');
+document.body.classList.add('wl-closed');
+if (POPOUT) document.body.classList.add('popout');
 
 // A layout's panes drawn in a 20 × 14 box, 1 apart.
 const layoutIcon = (id) => {
@@ -308,6 +309,23 @@ function loadWorkspace(mode = chartMode, fromHash = true) {
     w = { layout: '1', active: 0, charts: [base] };
   }
   w.charts = w.charts.map(normalizeChartState);
+  if (!store.get('chartDefaultsVolOnly', false)) {
+    const isOldFactory = (list) => Array.isArray(list)
+      && list.length === 4
+      && list[0]?.type === 'volume'
+      && list[1]?.type === 'sessions'
+      && list[2]?.type === 'ema' && Number(list[2]?.params?.length) === 21
+      && list[3]?.type === 'rsi' && Number(list[3]?.params?.length) === 14;
+    let migrated = false;
+    for (const c of w.charts) {
+      if (isOldFactory(c.indicators)) {
+        c.indicators = [c.indicators[0]];
+        migrated = true;
+      }
+    }
+    if (migrated) store.set(workspaceKey(mode), w);
+    store.set('chartDefaultsVolOnly', true);
+  }
   w.layout = layoutOf(w.layout).id;
   w.active = Math.max(0, Math.min(w.active || 0, layoutOf(w.layout).n - 1));
   w.sync = { ...DEFAULT_SYNC, ...w.sync };
@@ -2545,6 +2563,8 @@ if (!POPOUT) {
     getTf: () => activeView?.state.tf || '15m',
     getView: () => sessionView,
     onLaunchSession: (session) => {
+      document.body.classList.add('wl-closed');
+      document.body.classList.remove('wl-open');
       if (chartMode !== 'backtest') switchChartMode('backtest'); // sessions belong to the backtest chart
       if (activeView) {
         sessionView = activeView;
@@ -2579,6 +2599,8 @@ if (!POPOUT) {
       }
     },
     onOpenChart: () => {
+      document.body.classList.add('wl-closed');
+      document.body.classList.remove('wl-open');
       activeView?.chart?.timeScale().fitContent();
     },
   });
@@ -3108,6 +3130,77 @@ if (!POPOUT) {
         activeView.drawings._changed?.(true);
         activeView.drawings._request?.();
         return { ok: true, label: `Drew ${act.label || 'Trendline'}` };
+      }
+      if (act.type === 'draw_circle' && activeView?.drawings) {
+        dashboard?.hide?.();
+        const bars = activeView.drawings.bars || [];
+        if (bars.length < 3) return { ok: false, label: 'Chart still loading' };
+        const back = Math.max(0, Math.min(bars.length - 1, act.barsBack || 0));
+        const idx = bars.length - 1 - back;
+        const barStep = Math.max(60, bars.at(-1).time - bars.at(-2).time);
+        const radBars = Math.max(2, Math.min(18, act.radiusBars || 5));
+        const slice = bars.slice(-Math.min(bars.length, 30));
+        const avgRange = slice.reduce((s, b) => s + Math.max(0, b.high - b.low), 0) / Math.max(1, slice.length);
+        const px = Number(act.price);
+        const centerTime = bars[idx].time;
+        const item = {
+          id: crypto.randomUUID(),
+          type: 'circle',
+          p1: { time: centerTime, price: px },
+          p2: { time: centerTime + barStep * radBars, price: px + Math.max(avgRange * 0.9, px * 0.002) },
+          color: act.color || '#3B82F6',
+          text: act.label || 'Watch Area',
+          aiAdded: true,
+        };
+        activeView.drawings.items.push(item);
+        activeView.drawings._changed?.(true);
+        activeView.drawings._request?.();
+        return { ok: true, label: `Circled ${act.label || 'Area'} @ ${roundPx(px)}` };
+      }
+      if (act.type === 'draw_cross' && activeView?.drawings) {
+        dashboard?.hide?.();
+        const bars = activeView.drawings.bars || [];
+        if (!bars.length) return { ok: false, label: 'Chart still loading' };
+        const back = Math.max(0, Math.min(bars.length - 1, act.barsBack || 0));
+        const idx = bars.length - 1 - back;
+        const px = Number(act.price);
+        const item = {
+          id: crypto.randomUUID(),
+          type: 'crossMark',
+          p1: { time: bars[idx].time, price: px },
+          p2: { time: bars[idx].time, price: px },
+          size: 11,
+          color: act.color || '#F43F5E',
+          text: act.label || 'Key Spot',
+          aiAdded: true,
+        };
+        activeView.drawings.items.push(item);
+        activeView.drawings._changed?.(true);
+        activeView.drawings._request?.();
+        return { ok: true, label: `Marked ✕ ${act.label || 'Spot'} @ ${roundPx(px)}` };
+      }
+      if (act.type === 'draw_arrow' && activeView?.drawings) {
+        dashboard?.hide?.();
+        const bars = activeView.drawings.bars || [];
+        if (!bars.length) return { ok: false, label: 'Chart still loading' };
+        const back = Math.max(0, Math.min(bars.length - 1, act.barsBack || 0));
+        const idx = bars.length - 1 - back;
+        const px = Number(act.price);
+        const isUp = act.direction !== 'down';
+        const item = {
+          id: crypto.randomUUID(),
+          type: isUp ? 'arrowUp' : 'arrowDown',
+          p1: { time: bars[idx].time, price: px },
+          p2: { time: bars[idx].time, price: px },
+          size: 13,
+          color: act.color || (isUp ? '#10B981' : '#F43F5E'),
+          text: act.label || (isUp ? 'Long Bias' : 'Short Bias'),
+          aiAdded: true,
+        };
+        activeView.drawings.items.push(item);
+        activeView.drawings._changed?.(true);
+        activeView.drawings._request?.();
+        return { ok: true, label: `Marked ${isUp ? '↑' : '↓'} ${act.label || (isUp ? 'Long' : 'Short')}` };
       }
       if (act.type === 'clear_ai_drawings' && activeView?.drawings) {
         const before = activeView.drawings.items.length;

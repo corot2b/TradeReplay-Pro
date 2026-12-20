@@ -21,6 +21,8 @@ import {
 } from './dash-views.js';
 import { getAiStatus, sendAiImproveChat, buildAnalyticsAiContext, renderAnalyticsAiHtml } from './ai-improve.js';
 import { bindAccountSettingsEvents, getActiveProfileDisplay, renderAccountSettingsHtml } from './account-settings.js';
+import { JournalController } from './journal-view.js';
+import { normalizeEntry as normalizeJournalEntry } from './journal-core.js';
 
 const SESSIONS_KEY = 'tradereplay.sessions';
 const STRATEGIES_KEY = 'tradereplay.strategies';
@@ -180,6 +182,15 @@ export class BacktestDashboard {
     this.activeSessionId = this.sessions[0]?.id || null;
     this.strategies = loadList(STRATEGIES_KEY, DEFAULT_STRATEGIES);
     this.journal = loadList(JOURNAL_KEY, []);
+    this.journalCtrl = new JournalController({
+      getEntries: () => this.journal,
+      saveEntries: (next) => {
+        this.journal = Array.isArray(next) ? next : [];
+        saveList(JOURNAL_KEY, this.journal);
+      },
+      getStrategies: () => this.strategies,
+      askConfirmFn: (opts) => askConfirm(opts),
+    });
     this.calDate = new Date();
     this.mcPaths = null;
     this.mcParams = null;
@@ -1354,7 +1365,12 @@ export class BacktestDashboard {
   addJournalEntry(pair, note) {
     const cleanNote = String(note || '').trim().slice(0, 1200);
     if (!cleanNote) return null;
-    const item = { id: `j-${Date.now()}`, pair: String(pair || 'Session Note').trim().slice(0, 80), note: cleanNote, at: Date.now() };
+    const item = normalizeJournalEntry({
+      id: `j-${Date.now()}`,
+      pair: String(pair || 'Session Note').trim().slice(0, 80),
+      note: cleanNote,
+      at: Date.now(),
+    });
     this.journal.unshift(item);
     saveList(JOURNAL_KEY, this.journal);
     if (!this.el.hidden) this.render();
@@ -1372,6 +1388,7 @@ export class BacktestDashboard {
   }
 
   destroy() {
+    this.journalCtrl?.destroy();
     clearInterval(this._checkpointTimer);
     this._checkpointTimer = null;
     this.stopMt5Poll();
@@ -1647,33 +1664,13 @@ export class BacktestDashboard {
     }
 
     if (this.rail === 'journal') {
-      main.innerHTML = `
-        <h1 class="fxr-page-title">Trade Journal</h1>
-        <form id="fxr-j-form" class="fxr-card" style="max-width:680px;">
-          <label class="dash-field">Pair / Session<input name="pair" placeholder="e.g. XAUUSD London" value="${esc(this._journalPrefill || '')}"></label>
-          <label class="dash-field" style="margin-top:8px;">Observation / Lesson<textarea name="note" rows="3" required placeholder="Document trade execution, emotions, and mistakes..."></textarea></label>
-          <div style="margin-top:10px;"><button type="submit" class="fxr-pill-blue">Save Entry</button></div>
-        </form>
-        <div class="fxr-grid-3">
-          ${this.journal.length ? this.journal.map((n) => `
-            <div class="fxr-card">
-              <div class="fxr-card-head"><h3 class="fxr-card-title">${esc(n.pair || 'Session Note')}</h3><button class="fxr-icon-btn" data-del-note="${esc(n.id)}" aria-label="Delete note">${svgIcon('close', 14)}</button></div>
-              <p style="margin:0 0 8px;font-size:13px;white-space:pre-wrap">${esc(n.note)}</p>
-              <div class="fxr-muted">${new Date(n.at).toLocaleString()}</div>
-            </div>
-          `).join('') : '<p class="fxr-muted">No journal entries yet.</p>'}
-        </div>
-      `;
+      const prefill = this._journalPrefill || '';
       this._journalPrefill = '';
-      main.querySelector('#fxr-j-form')?.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        this.journal.unshift({ id: `j-${Date.now()}`, pair: String(fd.get('pair')).trim(), note: String(fd.get('note')).trim(), at: Date.now() });
-        saveList(JOURNAL_KEY, this.journal);
-        this.render();
-      });
+      this.journalCtrl.mount(main, { prefillPair: prefill });
       return;
     }
+    this.journalCtrl?.stopAudio();
+    this.journalCtrl?._stopRecorderSilent();
 
     if (this.rail === 'settings') {
       const activeSession = this.sessions.find((x) => x.id === this.activeSessionId) || this.sessions[0];
@@ -1760,6 +1757,7 @@ export class BacktestDashboard {
           m: ovMetrics,
           s,
           sessions: this.sessions,
+          journal: this.journal,
           overviewScope: this.overviewScope,
           overviewRange: this.overviewRange,
           sessionSearch: this.sessionSearch,
@@ -2074,6 +2072,35 @@ export class BacktestDashboard {
       const inp = this.el.querySelector('#fxr-sess-search');
       if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
     });
+    main.querySelector('[data-open-atlas]')?.addEventListener('click', () => window.__bfAiCompanion?.open?.());
+    main.querySelector('[data-open-atlas-memory]')?.addEventListener('click', () => window.__bfAiCompanion?.openMemory?.());
+    main.querySelector('[data-open-atlas-voice]')?.addEventListener('click', () => window.__bfAiCompanion?.openVoiceSettings?.());
+
+    // Hydrate live Atlas memory & voice counts cleanly when the server responds.
+    const rulesEl = main.querySelector('#bf-desk-mem-rules');
+    const levelsEl = main.querySelector('#bf-desk-mem-levels');
+    const digestEl = main.querySelector('#bf-desk-mem-digest');
+    const voiceEl = main.querySelector('#bf-desk-voice-name');
+    if (voiceEl && window.__bfAiCompanion?.getVoiceSettings) {
+      const vs = window.__bfAiCompanion.getVoiceSettings();
+      const hit = vs?.voices?.find((v) => v.id === vs.voice);
+      voiceEl.textContent = vs.engine === 'local' ? `${hit?.name || vs.voice} · 24 kHz` : 'Browser Speech';
+    }
+    if (rulesEl || levelsEl || digestEl) {
+      const base = effectiveApiBase() || '';
+      const url = base ? `${base.replace(/\/$/, '')}/api/ai/memory` : '/api/ai/memory';
+      fetch(url).then((r) => (r.ok ? r.json() : null)).then((data) => {
+        const mem = data?.memory || data;
+        if (!mem) return;
+        const rCount = Array.isArray(mem.rules) ? mem.rules.length : 0;
+        const lCount = mem.levels && typeof mem.levels === 'object'
+          ? Object.values(mem.levels).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0) : 0;
+        const dCount = mem.counts?.conversations ?? (Array.isArray(mem.recentConversations) ? mem.recentConversations.length : 0);
+        if (rulesEl) rulesEl.textContent = String(rCount);
+        if (levelsEl) levelsEl.textContent = String(lCount);
+        if (digestEl) digestEl.textContent = String(dCount);
+      }).catch(() => {});
+    }
   }
 
   _bindSessionDetailEvents(main, s) {

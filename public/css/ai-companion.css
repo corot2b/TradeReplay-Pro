@@ -256,27 +256,32 @@
 
 .bf-ai-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding: 6px 10px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  padding: 6px 8px;
   background: var(--ai-surface);
   border-bottom: 1px solid var(--ai-border);
   flex: none;
 }
 .bf-ai-tabs button {
   height: 30px;
+  padding: 0 4px;
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ai-muted);
-  font-size: 12px;
+  font-size: 11.2px;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
+  white-space: nowrap;
   transition: all 140ms ease;
+}
+.bf-ai-tabs button svg {
+  flex: none;
 }
 .bf-ai-tabs button.on {
   background: var(--ai-surface-2);
@@ -793,6 +798,369 @@
   border-top: 1px solid #232936;
 }
 
+/* Local Kitten TTS 2 Pico Voice Audition & Settings Tab */
+.bf-tts-body {
+  gap: 8px;
+  padding: 10px 12px 12px;
+}
+.bf-tts-engine-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--ai-surface);
+  border: 1px solid var(--ai-border);
+  flex: none;
+}
+.bf-tts-seg {
+  height: 27px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ai-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 140ms ease;
+}
+.bf-tts-seg.on {
+  background: var(--ai-accent-soft);
+  border-color: rgba(59, 130, 246, 0.36);
+  color: var(--ai-strong);
+}
+.bf-tts-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--ai-border);
+  flex: none;
+}
+.bf-tts-section-head span {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ai-muted);
+}
+.bf-tts-section-head small {
+  font-family: var(--mono, 'IBM Plex Mono', monospace);
+  font-size: 10px;
+  color: var(--ai-muted);
+}
+.bf-tts-voice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: none;
+}
+.bf-tts-voice-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--ai-surface);
+  border: 1px solid var(--ai-border);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.bf-tts-voice-row.is-active {
+  border-color: rgba(59, 130, 246, 0.55);
+  background: var(--ai-accent-soft);
+}
+.bf-tts-voice-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.bf-tts-voice-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.bf-tts-voice-name strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ai-strong);
+}
+.bf-tts-gender {
+  font-family: var(--mono, 'IBM Plex Mono', monospace);
+  font-size: 9px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--ai-muted);
+}
+.bf-tts-voice-info small {
+  font-size: 10.6px;
+  color: var(--ai-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bf-tts-voice-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.bf-tts-sample-btn,
+.bf-tts-use-btn {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ai-border);
+  background: var(--ai-bg);
+  color: var(--ai-text);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: all 140ms ease;
+}
+.bf-tts-use-btn {
+  min-width: 56px;
+}
+.bf-tts-sample-btn:hover,
+.bf-tts-use-btn:hover {
+  border-color: var(--ai-border-hi);
+  color: var(--ai-strong);
+}
+.bf-tts-sample-btn.is-playing {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+  color: #34D399;
+}
+.bf-tts-use-btn.on {
+  border-color: var(--ai-accent-hi);
+  background: var(--ai-accent);
+  color: #FFFFFF;
+}
+.bf-tts-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bf-tts-speed-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.bf-tts-speed-val {
+  font-family: var(--mono, 'IBM Plex Mono', monospace);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ai-strong);
+  font-variant-numeric: tabular-nums;
+}
+.bf-tts-reset-btn {
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--ai-border);
+  background: transparent;
+  color: var(--ai-muted);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bf-tts-reset-btn:hover {
+  color: var(--ai-strong);
+  border-color: var(--ai-border-hi);
+}
+.bf-tts-range {
+  width: 100%;
+  accent-color: var(--ai-accent-hi);
+  cursor: pointer;
+  height: 18px;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.bf-tts-test-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--ai-border);
+  background: var(--ai-surface);
+  color: var(--ai-strong);
+  font-family: inherit;
+  font-size: 11.8px;
+  line-height: 1.4;
+  resize: vertical;
+  outline: none !important;
+  margin-bottom: 3px;
+}
+.bf-tts-test-input:focus {
+  border-color: var(--ai-accent-hi);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.22);
+}
+
+.bf-ai-think-timer,
+.bf-ai-lat {
+  font-family: var(--mono, 'IBM Plex Mono', monospace);
+  font-size: 10px;
+  color: #60A5FA;
+  font-variant-numeric: tabular-nums;
+}
+.bf-ai-think-timer {
+  margin-left: 4px;
+  opacity: 0.9;
+}
+
+/* Atlas Persistent Memory Folder Tab */
+.bf-mem-body {
+  gap: 10px;
+  padding: 10px 12px 14px;
+}
+.bf-mem-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: none;
+}
+.bf-mem-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--ai-surface);
+  border: 1px solid var(--ai-border);
+  font-family: var(--mono, 'IBM Plex Mono', monospace);
+  font-size: 10px;
+  color: var(--ai-text);
+}
+.bf-mem-file em {
+  font-style: normal;
+  color: var(--ai-muted);
+  font-size: 9.5px;
+}
+.bf-mem-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+}
+.bf-mem-add-form {
+  display: flex;
+  gap: 6px;
+}
+.bf-mem-add-form input {
+  flex: 1;
+  min-width: 0;
+  height: 31px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--ai-border);
+  background: var(--ai-surface);
+  color: var(--ai-strong);
+  font-family: inherit;
+  font-size: 11.8px;
+  outline: none !important;
+}
+.bf-mem-add-form input:focus {
+  border-color: var(--ai-accent-hi);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.22);
+}
+.bf-mem-add-btn {
+  height: 31px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: none;
+  background: var(--ai-accent);
+  color: #FFFFFF;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex: none;
+}
+.bf-mem-add-btn:hover { background: var(--ai-accent-hi); }
+.bf-mem-empty {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--ai-border);
+  color: var(--ai-muted);
+  font-size: 11.2px;
+  line-height: 1.4;
+}
+.bf-mem-sym-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--ai-surface);
+  border: 1px solid var(--ai-border);
+}
+.bf-mem-sym-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--mono, 'IBM Plex Mono', monospace);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #60A5FA;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--ai-border);
+  margin-bottom: 2px;
+}
+.bf-mem-sym-head span {
+  color: var(--ai-muted);
+  font-weight: 500;
+}
+.bf-mem-lvl-row {
+  display: grid;
+  grid-template-columns: 16px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  font-size: 11.2px;
+  color: var(--ai-text);
+  padding: 2px 0;
+}
+.bf-mem-glyph {
+  text-align: center;
+  font-size: 11px;
+  color: #34D399;
+}
+.bf-mem-lvl-row strong {
+  color: var(--ai-strong);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.bf-mem-lvl-row small {
+  color: var(--ai-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bf-mem-digest {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.bf-mem-ex {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--ai-surface);
+  border: 1px solid var(--ai-border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  line-height: 1.38;
+}
+.bf-mem-ex-q { color: var(--ai-strong); }
+.bf-mem-ex-a { color: var(--ai-muted); }
+
 @media (max-width: 560px) {
   .bf-ai-root {
     right: max(12px, env(safe-area-inset-right, 0px));
@@ -809,5 +1177,16 @@
   }
   .bf-ai-greet {
     max-width: calc(100vw - 24px);
+  }
+  .bf-tts-voice-row {
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .bf-tts-voice-info small {
+    white-space: normal;
+  }
+  .bf-tts-voice-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 }

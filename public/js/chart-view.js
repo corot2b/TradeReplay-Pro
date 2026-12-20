@@ -226,9 +226,6 @@ scriptStore.onChange((id) => {
 
 export const defaultIndicators = () => [
   { id: uid(), type: 'volume', params: {} },
-  { id: uid(), type: 'sessions', params: defaultParams('sessions'), colors: {} },
-  { id: uid(), type: 'ema', params: { length: 21, source: 'close' }, colors: { ma: '#F2A33A' } },
-  { id: uid(), type: 'rsi', params: { length: 14, source: 'close' } },
 ];
 
 /** A saved indicator, checked: it comes from storage or a pop-out link, so nothing in it is trusted. */

@@ -6,12 +6,12 @@ import { apiUrl, dataMode, isRemoteServer } from './env.js';
 import { getAuthHeaders } from './backend-sync.js';
 
 const PRESET_MODELS = [
-  ['openrouter/free', 'OpenRouter Free (auto)'],
-  ['google/gemini-2.5-flash', 'Gemini 2.5 Flash (OpenRouter)'],
-  ['google/gemini-2.5-pro', 'Gemini 2.5 Pro (OpenRouter)'],
-  ['openai/gpt-4o-mini', 'GPT-4o mini'],
-  ['anthropic/claude-3.5-haiku', 'Claude 3.5 Haiku'],
-  ['meta-llama/llama-3.3-70b-instruct:free', 'Llama 3.3 70B (free)'],
+  ['google/gemini-2.5-flash', 'Gemini 2.5 Flash (Fast)'],
+  ['openai/gpt-4o-mini', 'GPT-4o mini (Fast)'],
+  ['anthropic/claude-3.5-haiku', 'Claude 3.5 Haiku (Fast)'],
+  ['openrouter/free', 'OpenRouter Free (Auto · slower)'],
+  ['meta-llama/llama-3.3-70b-instruct:free', 'Llama 3.3 70B (Free)'],
+  ['google/gemini-2.5-pro', 'Gemini 2.5 Pro (Deep)'],
 ];
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
@@ -187,10 +187,25 @@ const ICON_SPEAK = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" 
 const ICON_MUTE = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
 const ICON_MIC = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`;
 const ICON_WAVE = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>`;
+const ICON_PLAY = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>`;
+const ICON_STOP = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`;
+const ICON_MEMORY = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`;
+
+const DEFAULT_KITTEN_VOICES = [
+  { id: 'eleanor', name: 'Eleanor', gender: 'Female', description: 'Somber historian · calm, articulate', sampleUrl: '/tts-samples/eleanor.wav' },
+  { id: 'edith', name: 'Edith', gender: 'Female', description: 'Soft, gentle storyteller', sampleUrl: '/tts-samples/edith.wav' },
+  { id: 'otis', name: 'Otis', gender: 'Male', description: 'Warm, deep rumbling baritone', sampleUrl: '/tts-samples/otis.wav' },
+  { id: 'frank', name: 'Frank', gender: 'Male', description: 'Grizzled, gravelly veteran', sampleUrl: '/tts-samples/frank.wav' },
+];
+const DEFAULT_VOICE_ID = 'otis';
+const DEFAULT_TTS_SAMPLE_TEXT = "Hey, I'm Atlas on Backframe. Bitcoin is testing support near $46,500. Want me to check your stop loss?";
 
 const VOICE_PREF_KEY = 'bf_ai_voice_on';
 const WAKE_PREF_KEY = 'bf_ai_wake_on';
 const PROACTIVE_PREF_KEY = 'bf_ai_proactive_on';
+const TTS_VOICE_KEY = 'bf_ai_tts_voice';
+const TTS_SPEED_KEY = 'bf_ai_tts_speed';
+const TTS_ENGINE_KEY = 'bf_ai_tts_engine';
 const SpeechRecCtor = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition || null) : null;
 const hasTts = () => typeof window !== 'undefined' && 'speechSynthesis' in window && typeof window.SpeechSynthesisUtterance === 'function';
 
@@ -202,6 +217,20 @@ const readPref = (k, def) => {
 };
 const writePref = (k, val) => {
   try { localStorage.setItem(k, val ? '1' : '0'); } catch { /* ignore */ }
+};
+const readStrPref = (k, def) => {
+  try {
+    const v = localStorage.getItem(k);
+    return v ? v : def;
+  } catch { return def; }
+};
+const writeStrPref = (k, val) => {
+  try { localStorage.setItem(k, String(val)); } catch { /* ignore */ }
+};
+const clampSpeed = (n) => {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return 1.0;
+  return Math.round(Math.max(0.75, Math.min(1.35, num)) * 20) / 20;
 };
 
 export function initAiCompanion({ getContext, runAction } = {}) {
@@ -216,6 +245,16 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     voiceOn: readPref(VOICE_PREF_KEY, true),
     wakeOn: readPref(WAKE_PREF_KEY, false),
     proactiveOn: readPref(PROACTIVE_PREF_KEY, true),
+    ttsEngine: readStrPref(TTS_ENGINE_KEY, 'local') === 'browser' ? 'browser' : 'local',
+    ttsVoice: readStrPref(TTS_VOICE_KEY, DEFAULT_VOICE_ID),
+    ttsSpeed: clampSpeed(readStrPref(TTS_SPEED_KEY, '1.0')),
+    ttsAvailable: true,
+    ttsVoices: DEFAULT_KITTEN_VOICES,
+    ttsTestText: DEFAULT_TTS_SAMPLE_TEXT,
+    ttsTesting: false,
+    ttsMsg: '',
+    ttsMsgKind: '',
+    samplePlayingId: null,
     wakeAwake: false,
     speaking: false,
     listening: false,
@@ -229,6 +268,11 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     vaultMsg: '',
     vaultMsgKind: '',
     pendingImport: null,
+    memory: null,
+    memoryLoading: false,
+    memoryMsg: '',
+    memoryMsgKind: '',
+    thinkStartedAt: 0,
   };
 
   let recognizer = null;
@@ -237,6 +281,10 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   let wakeAwaitingUntil = 0;
   let cachedVoices = [];
   let speechToken = 0;
+  let activeAudio = null;
+  let activeAudioUrl = null;
+  let ttsAbort = null;
+  let thinkTimer = null;
   let lastCheckInAt = Date.now();
   let lastNoSlAlertAt = 0;
   let lastChartSig = '';
@@ -300,21 +348,125 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     fabEl.classList.toggle('is-wake', state.wakeOn && !state.open);
   }
 
-  function stopSpeaking() {
-    speechToken += 1;
-    if (!hasTts()) return;
-    try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
-    state.speaking = false;
+  const canSpeak = () => (state.ttsEngine === 'local' && state.ttsAvailable && state.serverOk) || hasTts();
+
+  function cleanupAudio() {
+    if (activeAudio) {
+      try {
+        activeAudio.onended = null;
+        activeAudio.onerror = null;
+        activeAudio.pause();
+        activeAudio.src = '';
+      } catch { /* ignore */ }
+      activeAudio = null;
+    }
+    if (activeAudioUrl) {
+      try { URL.revokeObjectURL(activeAudioUrl); } catch { /* ignore */ }
+      activeAudioUrl = null;
+    }
   }
 
-  // Low-latency chunked natural voice playback — starts speaking the first sentence immediately.
-  function speakText(raw, { force = false } = {}) {
-    if (!hasTts() || (!force && !state.voiceOn)) return;
+  function syncSampleBtnUi() {
+    panelEl.querySelectorAll('[data-play-sample]').forEach((btn) => {
+      const id = btn.dataset.playSample;
+      const isPlaying = state.samplePlayingId === id;
+      btn.classList.toggle('is-playing', isPlaying);
+      btn.setAttribute('aria-pressed', isPlaying ? 'true' : 'false');
+      btn.innerHTML = `${isPlaying ? ICON_STOP : ICON_PLAY}<span>${isPlaying ? 'Stop' : 'Sample'}</span>`;
+    });
+    const testBtn = panelEl.querySelector('#bf-tts-test-btn');
+    if (testBtn) {
+      testBtn.disabled = state.ttsTesting;
+      testBtn.textContent = state.ttsTesting ? 'Synthesizing…' : 'Speak Live';
+    }
+  }
+
+  function stopSpeaking() {
+    speechToken += 1;
+    if (ttsAbort) {
+      try { ttsAbort.abort(); } catch { /* ignore */ }
+      ttsAbort = null;
+    }
+    cleanupAudio();
+    if (hasTts()) {
+      try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
+    }
+    state.speaking = false;
+    state.samplePlayingId = null;
+    state.ttsTesting = false;
+    if (state.open && state.tab === 'voice') syncSampleBtnUi();
+  }
+
+  async function refreshTtsVoices() {
+    try {
+      const r = await fetch(apiUrl('api/tts/voices'), {
+        credentials: isRemoteServer() ? 'omit' : 'same-origin',
+        headers: getAuthHeaders(),
+      });
+      if (!r.ok) return;
+      const data = await r.json();
+      if (typeof data?.available === 'boolean') state.ttsAvailable = data.available;
+      if (Array.isArray(data?.voices) && data.voices.length) state.ttsVoices = data.voices;
+      if (!state.ttsVoices.some((v) => v.id === state.ttsVoice)) {
+        state.ttsVoice = data?.defaultVoice || DEFAULT_VOICE_ID;
+      }
+      if (state.open && state.tab === 'voice') renderPanel();
+    } catch { /* keep defaults */ }
+  }
+
+  async function fetchLocalTtsBlob(text, { voice, speed, signal } = {}) {
+    const r = await fetch(apiUrl('api/tts'), {
+      method: 'POST',
+      signal,
+      credentials: isRemoteServer() ? 'omit' : 'same-origin',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ text, voice, speed }),
+    });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      throw new Error(err?.error || `TTS failed (${r.status})`);
+    }
+    return r.blob();
+  }
+
+  function playAudioSource(src, token, { isObjectUrl = false } = {}) {
+    return new Promise((resolve) => {
+      if (token !== speechToken) {
+        if (isObjectUrl) URL.revokeObjectURL(src);
+        resolve(false);
+        return;
+      }
+      cleanupAudio();
+      const audio = new Audio(src);
+      activeAudio = audio;
+      activeAudioUrl = isObjectUrl ? src : null;
+      audio.onended = () => {
+        if (activeAudio === audio) cleanupAudio();
+        resolve(true);
+      };
+      audio.onerror = () => {
+        if (activeAudio === audio) cleanupAudio();
+        resolve(false);
+      };
+      audio.play().catch(() => {
+        if (activeAudio === audio) cleanupAudio();
+        resolve(false);
+      });
+    });
+  }
+
+  function speakWithBrowser(raw, token) {
+    if (!hasTts()) {
+      if (token === speechToken) state.speaking = false;
+      return;
+    }
     const chunks = splitSpeechChunks(raw);
-    if (!chunks.length) return;
+    if (!chunks.length) {
+      if (token === speechToken) state.speaking = false;
+      return;
+    }
     if (!cachedVoices.length) loadVoices();
     const pref = pickNaturalVoice(cachedVoices, state.vault.language);
-    const token = ++speechToken;
     try {
       window.speechSynthesis.cancel();
       window.speechSynthesis.resume?.();
@@ -327,7 +479,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         const u = new SpeechSynthesisUtterance(chunks[idx]);
         if (pref) u.voice = pref;
         u.lang = pref?.lang || (state.vault.language === 'hinglish' ? 'en-IN' : 'en-US');
-        u.rate = 1.06;
+        u.rate = clampSpeed(state.ttsSpeed * 1.04);
         u.pitch = 1.0;
         u.onend = () => playNext(idx + 1);
         u.onerror = () => {
@@ -337,8 +489,103 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       };
       playNext(0);
     } catch {
-      state.speaking = false;
+      if (token === speechToken) state.speaking = false;
     }
+  }
+
+  // Local Kitten TTS 2 Pico playback (24 kHz ONNX) with chunk prefetching and Web Speech fallback.
+  async function speakText(raw, { force = false, voice = state.ttsVoice, speed = state.ttsSpeed, engine = state.ttsEngine } = {}) {
+    if (!force && !state.voiceOn) return false;
+    const chunks = splitSpeechChunks(raw, 210);
+    if (!chunks.length) return false;
+
+    stopSpeaking();
+    const token = speechToken;
+
+    if (engine !== 'local' || !state.ttsAvailable || !state.serverOk) {
+      speakWithBrowser(raw, token);
+      return true;
+    }
+
+    const ac = new AbortController();
+    ttsAbort = ac;
+    state.speaking = true;
+    try {
+      let nextPromise = fetchLocalTtsBlob(chunks[0], { voice, speed, signal: ac.signal });
+      for (let i = 0; i < chunks.length; i += 1) {
+        const blob = await nextPromise;
+        if (token !== speechToken) return false;
+        if (i + 1 < chunks.length) {
+          nextPromise = fetchLocalTtsBlob(chunks[i + 1], { voice, speed, signal: ac.signal });
+          nextPromise.catch(() => {});
+        }
+        const url = URL.createObjectURL(blob);
+        const ok = await playAudioSource(url, token, { isObjectUrl: true });
+        if (!ok && i === 0 && token === speechToken) {
+          throw new Error('Audio playback blocked or failed');
+        }
+      }
+      return true;
+    } catch (err) {
+      if (token !== speechToken || err?.name === 'AbortError') return false;
+      speakWithBrowser(raw, token);
+      return false;
+    } finally {
+      if (ttsAbort === ac) ttsAbort = null;
+      if (token === speechToken) state.speaking = false;
+    }
+  }
+
+  async function playSampleVoice(voiceId) {
+    if (state.samplePlayingId === voiceId) {
+      stopSpeaking();
+      return;
+    }
+    stopSpeaking();
+    const token = speechToken;
+    const v = state.ttsVoices.find((x) => x.id === voiceId);
+    const sampleUrl = apiUrl((v?.sampleUrl || `/tts-samples/${voiceId}.wav`).replace(/^\//, ''));
+    state.samplePlayingId = voiceId;
+    state.speaking = true;
+    state.ttsMsg = '';
+    syncSampleBtnUi();
+    const ok = await playAudioSource(sampleUrl, token, { isObjectUrl: false });
+    if (token === speechToken) {
+      state.samplePlayingId = null;
+      state.speaking = false;
+      if (!ok) {
+        state.ttsMsg = `Could not play ${v?.name || voiceId} sample.`;
+        state.ttsMsgKind = 'err';
+        if (state.open && state.tab === 'voice') renderPanel();
+      } else {
+        syncSampleBtnUi();
+      }
+    }
+  }
+
+  function setTtsVoice(voiceId) {
+    const valid = state.ttsVoices.some((v) => v.id === voiceId) ? voiceId : DEFAULT_VOICE_ID;
+    state.ttsVoice = valid;
+    writeStrPref(TTS_VOICE_KEY, valid);
+    const v = state.ttsVoices.find((x) => x.id === valid);
+    state.ttsMsg = `Default voice set to ${v?.name || valid}.`;
+    state.ttsMsgKind = 'ok';
+    if (state.open && state.tab === 'voice') renderPanel();
+  }
+
+  function setTtsSpeed(speed) {
+    state.ttsSpeed = clampSpeed(speed);
+    writeStrPref(TTS_SPEED_KEY, state.ttsSpeed.toFixed(2));
+  }
+
+  function setTtsEngine(engine) {
+    state.ttsEngine = engine === 'browser' ? 'browser' : 'local';
+    writeStrPref(TTS_ENGINE_KEY, state.ttsEngine);
+    state.ttsMsg = state.ttsEngine === 'local'
+      ? 'Switched to Kitten TTS 2 Pico (local 24 kHz).'
+      : 'Switched to browser speech voice.';
+    state.ttsMsgKind = 'ok';
+    if (state.open) renderPanel();
   }
 
   // Wake-word ("Atlas" / "Hey Atlas") background listener.
@@ -479,6 +726,9 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   function renderPanel() {
     const v = state.vault;
     const isChat = state.tab === 'chat';
+    const isMemory = state.tab === 'memory';
+    const isVoice = state.tab === 'voice';
+    const isVault = state.tab === 'vault';
 
     panelEl.innerHTML = `
       <header class="bf-ai-head">
@@ -491,15 +741,17 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         </div>
         <div class="bf-ai-head-right">
           ${SpeechRecCtor ? `<button type="button" class="bf-ai-icon-btn ${state.wakeOn ? 'is-on is-wake' : ''}" id="bf-ai-wake-toggle" aria-label="${state.wakeOn ? 'Disable Hey Atlas wake word' : 'Enable Hey Atlas wake word'}" title="${state.wakeOn ? 'Hey Atlas Wake Word ON' : 'Enable Hey Atlas hands-free wake word'}">${ICON_WAVE}</button>` : ''}
-          ${hasTts() ? `<button type="button" class="bf-ai-icon-btn ${state.voiceOn ? 'is-on' : ''}" id="bf-ai-voice-toggle" aria-label="${state.voiceOn ? 'Mute Atlas voice' : 'Unmute Atlas voice'}" title="${state.voiceOn ? 'Voice ON (click to mute)' : 'Voice OFF (click to speak)'}">${state.voiceOn ? ICON_SPEAK : ICON_MUTE}</button>` : ''}
+          ${canSpeak() ? `<button type="button" class="bf-ai-icon-btn ${state.voiceOn ? 'is-on' : ''}" id="bf-ai-voice-toggle" aria-label="${state.voiceOn ? 'Mute Atlas voice' : 'Unmute Atlas voice'}" title="${state.voiceOn ? 'Voice ON (click to mute)' : 'Voice OFF (click to speak)'}">${state.voiceOn ? ICON_SPEAK : ICON_MUTE}</button>` : ''}
           <button type="button" class="bf-ai-icon-btn" id="bf-ai-close" aria-label="Close Atlas panel" title="Minimize">${ICON_CLOSE}</button>
         </div>
       </header>
       <div class="bf-ai-tabs" role="tablist">
-        <button type="button" data-ai-tab="chat" class="${isChat ? 'on' : ''}">${ICON_CHAT}<span>Chat</span></button>
-        <button type="button" data-ai-tab="vault" class="${!isChat ? 'on' : ''}">${ICON_LOCK}<span>${v.unlocked ? 'Vault · Open' : v.exists ? 'Vault · Locked' : 'Key & Vault'}</span></button>
+        <button type="button" role="tab" aria-selected="${isChat}" data-ai-tab="chat" class="${isChat ? 'on' : ''}">${ICON_CHAT}<span>Chat</span></button>
+        <button type="button" role="tab" aria-selected="${isMemory}" data-ai-tab="memory" class="${isMemory ? 'on' : ''}">${ICON_MEMORY}<span>Memory</span></button>
+        <button type="button" role="tab" aria-selected="${isVoice}" data-ai-tab="voice" class="${isVoice ? 'on' : ''}">${ICON_SPEAK}<span>Voice</span></button>
+        <button type="button" role="tab" aria-selected="${isVault}" data-ai-tab="vault" class="${isVault ? 'on' : ''}">${ICON_LOCK}<span>${v.unlocked ? 'Vault' : v.exists ? 'Locked' : 'Vault'}</span></button>
       </div>
-      ${isChat ? renderChatTab() : renderVaultTab()}
+      ${isChat ? renderChatTab() : isMemory ? renderMemoryTab() : isVoice ? renderVoiceTab() : renderVaultTab()}
     `;
 
     bindPanelEvents();
@@ -532,29 +784,31 @@ export function initAiCompanion({ getContext, runAction } = {}) {
               </div>` : ''}
             <div class="bf-ai-msg-meta">
               <span>${m.role === 'user' ? 'You' : m.role === 'error' ? 'Error' : esc(m.model || 'Atlas')}</span>
+              ${m.latencyMs ? `<span class="bf-ai-lat">${(m.latencyMs / 1000).toFixed(1)}s</span>` : ''}
               ${m.ts ? `<span>· ${esc(fmtTime(m.ts))}</span>` : ''}
-              ${m.role === 'assistant' && hasTts() ? `<button type="button" class="bf-ai-speak-btn" data-speak-idx="${idx}" title="Read aloud" aria-label="Read message aloud">${ICON_SPEAK}</button>` : ''}
+              ${m.role === 'assistant' && canSpeak() ? `<button type="button" class="bf-ai-speak-btn" data-speak-idx="${idx}" title="Read aloud" aria-label="Read message aloud">${ICON_SPEAK}</button>` : ''}
             </div>
           </div>`).join('')
       : `<div class="bf-ai-msg assistant">
-          <div class="bf-ai-bubble">${renderSafeMd(state.greeting || 'Hey! I\'m Atlas — ask me to check your support/resistance levels, create a session, mark clean zones, or say "Hey Atlas" hands-free.')}</div>
+          <div class="bf-ai-bubble">${renderSafeMd(state.greeting || 'Hey! I\'m Atlas — ask me where price should go, check your support/resistance levels, or say "Hey Atlas" hands-free.')}</div>
           <div class="bf-ai-msg-meta">
             <span>Atlas</span>
-            ${hasTts() ? `<button type="button" class="bf-ai-speak-btn" data-speak-greet title="Read greeting aloud" aria-label="Read greeting aloud">${ICON_SPEAK}</button>` : ''}
+            ${canSpeak() ? `<button type="button" class="bf-ai-speak-btn" data-speak-greet title="Read greeting aloud" aria-label="Read greeting aloud">${ICON_SPEAK}</button>` : ''}
           </div>
         </div>`;
 
+    const elapsedSec = state.thinkStartedAt ? ((Date.now() - state.thinkStartedAt) / 1000).toFixed(1) : '0.0';
     return `
       <div class="bf-ai-body">
         ${noticeHtml}
         ${list}
-        ${state.busy ? `<div class="bf-ai-thinking"><span class="bf-ai-dots"><i></i><i></i><i></i></span><span>Atlas is reading your chart…</span></div>` : ''}
+        ${state.busy ? `<div class="bf-ai-thinking"><span class="bf-ai-dots"><i></i><i></i><i></i></span><span>Reading chart…</span><span class="bf-ai-think-timer" id="bf-ai-think-timer">${elapsedSec}s</span></div>` : ''}
       </div>
       <div class="bf-ai-chips">
+        <button type="button" class="bf-ai-chip" data-q="Where should price go next and which level matters? Mark it on the chart with a circle, cross, or arrow.">Mark target &amp; levels</button>
         <button type="button" class="bf-ai-chip" data-q="Look at my chart drawings — did I put my support/resistance right, and why?">Check my support</button>
         <button type="button" class="bf-ai-chip" data-q="Look at what I'm doing right now on Backframe and give me honest coaching feedback.">Look what I'm doing</button>
-        <button type="button" class="bf-ai-chip" data-q="Clear old AI drawings and mark only 2 to 4 institutional key levels near current price.">Mark clean levels</button>
-        <button type="button" class="bf-ai-chip" data-q="Create a $10,000 backtest session on my current chart symbol and timeframe starting Oct 1, 2025, and open it.">New $10k session</button>
+        <button type="button" class="bf-ai-chip" data-q="Clear old AI drawings and mark only 2 to 4 clean institutional key levels near current price.">Clean key levels</button>
       </div>
       <form class="bf-ai-form" id="bf-ai-chat-form">
         <textarea class="bf-ai-input" id="bf-ai-input" rows="1" placeholder="${state.wakeOn ? 'Say “Hey Atlas…” or type here…' : 'Ask Atlas or command Backframe…'}" ${state.busy ? 'disabled' : ''}></textarea>
@@ -578,6 +832,176 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       <input id="${esc(id)}" name="${esc(name)}" type="password" ${minlength ? `minlength="${minlength}"` : ''} ${required ? 'required' : ''} placeholder="${esc(placeholder)}" autocomplete="off">
       <button type="button" class="bf-ai-pw-eye" data-pw-toggle>Show</button>
     </div>`;
+  }
+
+  function renderVoiceTab() {
+    const isLocal = state.ttsEngine === 'local';
+    const activeVoice = state.ttsVoices.find((v) => v.id === state.ttsVoice) || state.ttsVoices[0];
+    const msgHtml = `<div class="bf-ai-status-msg ${esc(state.ttsMsgKind)}" id="bf-ai-tts-msg">${esc(state.ttsMsg)}</div>`;
+
+    return `
+      <div class="bf-ai-body bf-tts-body">
+        <div class="bf-ai-vault-box">
+          <strong>${ICON_SPEAK} Kitten TTS 2 Pico · Local Voice</strong>
+          <small id="bf-tts-active-summary">${state.ttsAvailable && state.serverOk
+            ? `On-device ONNX · 24 kHz · active: ${esc(activeVoice?.name || state.ttsVoice)} (${state.ttsSpeed.toFixed(2)}×)`
+            : 'Local model unavailable — using browser speech fallback'}</small>
+        </div>
+
+        <div class="bf-tts-engine-row" role="group" aria-label="Voice engine">
+          <button type="button" data-tts-engine="local" class="bf-tts-seg ${isLocal ? 'on' : ''}">Kitten Local</button>
+          <button type="button" data-tts-engine="browser" class="bf-tts-seg ${!isLocal ? 'on' : ''}">Browser Voice</button>
+        </div>
+
+        <div class="bf-tts-section-head">
+          <span>Audition &amp; Choose Default Voice</span>
+          <small>${state.ttsVoices.length} English voices</small>
+        </div>
+
+        <div class="bf-tts-voice-list">
+          ${state.ttsVoices.map((v) => {
+            const isActive = state.ttsVoice === v.id;
+            const isPlaying = state.samplePlayingId === v.id;
+            return `
+              <div class="bf-tts-voice-row ${isActive ? 'is-active' : ''}">
+                <div class="bf-tts-voice-info">
+                  <div class="bf-tts-voice-name">
+                    <strong>${esc(v.name)}</strong>
+                    <span class="bf-tts-gender">${esc(v.gender)}</span>
+                  </div>
+                  <small>${esc(v.description)}</small>
+                </div>
+                <div class="bf-tts-voice-actions">
+                  <button type="button" class="bf-tts-sample-btn ${isPlaying ? 'is-playing' : ''}" data-play-sample="${esc(v.id)}" aria-pressed="${isPlaying ? 'true' : 'false'}" aria-label="Play ${esc(v.name)} sample">
+                    ${isPlaying ? ICON_STOP : ICON_PLAY}<span>${isPlaying ? 'Stop' : 'Sample'}</span>
+                  </button>
+                  <button type="button" class="bf-tts-use-btn ${isActive ? 'on' : ''}" data-pick-voice="${esc(v.id)}" aria-pressed="${isActive ? 'true' : 'false'}">
+                    ${isActive ? 'Default' : 'Use'}
+                  </button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="bf-ai-field">
+          <div class="bf-tts-slider-head">
+            <label for="bf-tts-speed">Speech Speed</label>
+            <div class="bf-tts-speed-right">
+              <span class="bf-tts-speed-val" id="bf-tts-speed-val">${state.ttsSpeed.toFixed(2)}×</span>
+              <button type="button" class="bf-tts-reset-btn" id="bf-tts-speed-reset">Reset</button>
+            </div>
+          </div>
+          <input type="range" id="bf-tts-speed" class="bf-tts-range" min="0.75" max="1.35" step="0.05" value="${state.ttsSpeed.toFixed(2)}">
+        </div>
+
+        <div class="bf-ai-field">
+          <label for="bf-tts-test-input">Live Test Phrase</label>
+          <textarea id="bf-tts-test-input" class="bf-tts-test-input" rows="2" maxlength="320" placeholder="Type anything for Atlas to speak…">${esc(state.ttsTestText)}</textarea>
+          <div class="bf-ai-btn-grid">
+            <button type="button" class="bf-ai-btn-primary" id="bf-tts-test-btn" ${state.ttsTesting ? 'disabled' : ''}>${state.ttsTesting ? 'Synthesizing…' : 'Speak Live'}</button>
+            <button type="button" class="bf-ai-btn-ghost" id="bf-tts-stop-btn">Stop Audio</button>
+          </div>
+        </div>
+        ${msgHtml}
+      </div>
+    `;
+  }
+
+  function renderMemoryTab() {
+    const mem = state.memory;
+    const files = Array.isArray(mem?.files) && mem.files.length ? mem.files : ['INDEX.md', 'profile.md', 'rules.md', 'levels.json', 'conversations.md'];
+    const rules = Array.isArray(mem?.rules) ? mem.rules : [];
+    const levelsMap = mem?.levels && typeof mem.levels === 'object' ? mem.levels : {};
+    const levelGroups = Object.entries(levelsMap).filter(([, list]) => Array.isArray(list) && list.length);
+    const totalLevels = levelGroups.reduce((n, [, list]) => n + list.length, 0);
+    const exchanges = Array.isArray(mem?.recentConversations) ? mem.recentConversations : [];
+    const msgHtml = `<div class="bf-ai-status-msg ${esc(state.memoryMsgKind)}" id="bf-ai-mem-msg">${esc(state.memoryMsg)}</div>`;
+
+    const kindBadge = (k) => {
+      const key = String(k || 'level').toLowerCase();
+      if (key.includes('circle')) return '◎';
+      if (key.includes('cross')) return '✕';
+      if (key.includes('arrow')) return '→';
+      if (key.includes('zone')) return '▭';
+      return '—';
+    };
+
+    return `
+      <div class="bf-ai-body bf-mem-body">
+        <div class="bf-ai-vault-box">
+          <strong>${ICON_MEMORY} Persistent Memory Folder</strong>
+          <small>memory/ · ${rules.length} rules · ${totalLevels} levels · ${mem?.counts?.conversations ?? exchanges.length} digest entries</small>
+          <small>Keys &amp; passcodes are automatically stripped — never saved here.</small>
+        </div>
+
+        <div class="bf-mem-files" aria-label="Memory files">
+          ${files.map((f) => {
+            const name = typeof f === 'string' ? f : f.name;
+            const size = typeof f === 'object' && f.bytes != null ? ` ${f.bytes >= 1024 ? `${(f.bytes / 1024).toFixed(1)}k` : `${f.bytes}B`}` : '';
+            return `<span class="bf-mem-file" title="Saved in memory/${esc(name)}">${esc(name)}${size ? `<em>${esc(size)}</em>` : ''}</span>`;
+          }).join('')}
+        </div>
+
+        <div class="bf-mem-section">
+          <div class="bf-tts-section-head">
+            <span>Trader Rules (rules.md)</span>
+            <small>${rules.length} saved</small>
+          </div>
+          <form class="bf-mem-add-form" id="bf-mem-rule-form">
+            <input type="text" id="bf-mem-rule-input" maxlength="220" placeholder="Add a rule Atlas should always remember…" required>
+            <button type="submit" class="bf-mem-add-btn">Save</button>
+          </form>
+          ${rules.length ? `
+            <div class="bf-ai-notes-list">
+              ${rules.map((r, idx) => `
+                <div class="bf-ai-note-item">
+                  <span>${esc(typeof r === 'string' ? r : r.text)}</span>
+                  <button type="button" data-del-mem-rule="${idx}" aria-label="Remove rule">×</button>
+                </div>`).join('')}
+            </div>` : `<div class="bf-mem-empty">No rules yet. Tell Atlas “remember my rule…” or add one above.</div>`}
+        </div>
+
+        <div class="bf-mem-section">
+          <div class="bf-tts-section-head">
+            <span>Tracked Levels &amp; Markers (levels.json)</span>
+            <small>${totalLevels} marks</small>
+          </div>
+          ${levelGroups.length ? levelGroups.slice(0, 4).map(([sym, list]) => `
+            <div class="bf-mem-sym-group">
+              <div class="bf-mem-sym-head">${esc(sym.split(':').pop())}<span>${list.length}</span></div>
+              ${list.slice(-5).reverse().map((lv) => `
+                <div class="bf-mem-lvl-row">
+                  <span class="bf-mem-glyph">${kindBadge(lv.kind)}</span>
+                  <strong class="mono">${lv.price != null ? esc(String(lv.price)) : '—'}</strong>
+                  <small>${esc(lv.label || lv.kind || 'level')}</small>
+                </div>`).join('')}
+            </div>`).join('') : `<div class="bf-mem-empty">Ask Atlas to mark levels, circles, crosses, or arrows — they save here.</div>`}
+        </div>
+
+        <div class="bf-mem-section">
+          <div class="bf-tts-section-head">
+            <span>Conversation Digest (conversations.md)</span>
+            <small>${mem?.counts?.conversations ?? exchanges.length} saved</small>
+          </div>
+          ${exchanges.length ? `
+            <div class="bf-mem-digest">
+              ${exchanges.slice(-5).reverse().map((ex) => `
+                <div class="bf-mem-ex">
+                  <div class="bf-mem-ex-q"><strong>You:</strong> ${esc(String(ex.q || '').slice(0, 110))}</div>
+                  <div class="bf-mem-ex-a"><strong>Atlas:</strong> ${esc(String(ex.a || '').slice(0, 140))}</div>
+                </div>`).join('')}
+            </div>` : `<div class="bf-mem-empty">Recent Q&amp;A summaries appear here after you chat.</div>`}
+        </div>
+
+        ${msgHtml}
+        <div class="bf-ai-btn-grid">
+          <button type="button" class="bf-ai-btn-ghost" id="bf-mem-refresh">Refresh Folder</button>
+          <button type="button" class="bf-ai-btn-ghost danger" id="bf-mem-clear-levels">Clear Levels</button>
+        </div>
+        <button type="button" class="bf-ai-btn-ghost danger" id="bf-mem-clear-all">Clear Conversation Digest</button>
+      </div>
+    `;
   }
 
   function renderVaultTab() {
@@ -782,10 +1206,129 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       btn.addEventListener('click', () => {
         state.tab = btn.dataset.aiTab;
         state.vaultMsg = '';
+        state.ttsMsg = '';
+        state.memoryMsg = '';
         state.confirmReset = false;
+        if (state.tab === 'voice') void refreshTtsVoices();
+        if (state.tab === 'memory') void refreshMemory();
         renderPanel();
       });
     });
+
+    // Memory folder events
+    panelEl.querySelector('#bf-mem-rule-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const inp = panelEl.querySelector('#bf-mem-rule-input');
+      const text = String(inp?.value || '').trim();
+      if (!text) return;
+      try {
+        const res = await apiFetch('memory/rule', { method: 'POST', body: { text } });
+        state.memory = res.memory || res;
+        state.memoryMsg = 'Saved rule to memory/rules.md.';
+        state.memoryMsgKind = 'ok';
+        renderPanel();
+      } catch (err) {
+        state.memoryMsg = err.message || 'Could not save rule.';
+        state.memoryMsgKind = 'err';
+        renderPanel();
+      }
+    });
+    panelEl.querySelectorAll('[data-del-mem-rule]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          const res = await apiFetch('memory/rule/delete', { method: 'POST', body: { index: Number(btn.dataset.delMemRule) } });
+          state.memory = res.memory || res;
+          state.memoryMsg = 'Removed rule from memory/rules.md.';
+          state.memoryMsgKind = 'ok';
+          renderPanel();
+        } catch (err) {
+          state.memoryMsg = err.message || 'Could not delete rule.';
+          state.memoryMsgKind = 'err';
+          renderPanel();
+        }
+      });
+    });
+    panelEl.querySelector('#bf-mem-refresh')?.addEventListener('click', () => void refreshMemory(true));
+    panelEl.querySelector('#bf-mem-clear-levels')?.addEventListener('click', async () => {
+      try {
+        const res = await apiFetch('memory/clear', { method: 'POST', body: { scope: 'levels' } });
+        state.memory = res.memory || res;
+        state.memoryMsg = 'Cleared memory/levels.json.';
+        state.memoryMsgKind = 'ok';
+        renderPanel();
+      } catch (err) {
+        state.memoryMsg = err.message || 'Could not clear levels.';
+        state.memoryMsgKind = 'err';
+        renderPanel();
+      }
+    });
+    panelEl.querySelector('#bf-mem-clear-all')?.addEventListener('click', async () => {
+      try {
+        const res = await apiFetch('memory/clear', { method: 'POST', body: { scope: 'conversations' } });
+        state.memory = res.memory || res;
+        state.memoryMsg = 'Cleared conversation digest.';
+        state.memoryMsgKind = 'ok';
+        renderPanel();
+      } catch (err) {
+        state.memoryMsg = err.message || 'Could not clear digest.';
+        state.memoryMsgKind = 'err';
+        renderPanel();
+      }
+    });
+
+    // Voice audition & settings events
+    panelEl.querySelectorAll('[data-tts-engine]').forEach((btn) => {
+      btn.addEventListener('click', () => setTtsEngine(btn.dataset.ttsEngine));
+    });
+    panelEl.querySelectorAll('[data-play-sample]').forEach((btn) => {
+      btn.addEventListener('click', () => void playSampleVoice(btn.dataset.playSample));
+    });
+    panelEl.querySelectorAll('[data-pick-voice]').forEach((btn) => {
+      btn.addEventListener('click', () => setTtsVoice(btn.dataset.pickVoice));
+    });
+    const speedInput = panelEl.querySelector('#bf-tts-speed');
+    if (speedInput) {
+      speedInput.addEventListener('input', () => {
+        setTtsSpeed(speedInput.value);
+        const valEl = panelEl.querySelector('#bf-tts-speed-val');
+        if (valEl) valEl.textContent = `${state.ttsSpeed.toFixed(2)}×`;
+        const sumEl = panelEl.querySelector('#bf-tts-active-summary');
+        if (sumEl && state.ttsAvailable && state.serverOk) {
+          const av = state.ttsVoices.find((v) => v.id === state.ttsVoice);
+          sumEl.textContent = `On-device ONNX · 24 kHz · active: ${av?.name || state.ttsVoice} (${state.ttsSpeed.toFixed(2)}×)`;
+        }
+      });
+    }
+    panelEl.querySelector('#bf-tts-speed-reset')?.addEventListener('click', () => {
+      setTtsSpeed(1.0);
+      renderPanel();
+    });
+    const testInput = panelEl.querySelector('#bf-tts-test-input');
+    if (testInput) {
+      testInput.addEventListener('input', () => { state.ttsTestText = testInput.value; });
+      testInput.addEventListener('keydown', (e) => e.stopPropagation());
+    }
+    panelEl.querySelector('#bf-tts-test-btn')?.addEventListener('click', async () => {
+      const text = String(testInput?.value || state.ttsTestText || '').trim();
+      if (!text) return;
+      state.ttsTestText = text;
+      state.ttsTesting = true;
+      state.ttsMsg = '';
+      syncSampleBtnUi();
+      const t0 = performance.now();
+      const ok = await speakText(text, { force: true });
+      const ms = Math.round(performance.now() - t0);
+      state.ttsTesting = false;
+      state.ttsMsg = ok ? `Played with ${state.ttsEngine === 'local' ? state.ttsVoice : 'browser voice'} (${(ms / 1000).toFixed(1)}s total).` : 'Playback stopped or fell back to browser voice.';
+      state.ttsMsgKind = ok ? 'ok' : '';
+      if (state.open && state.tab === 'voice') renderPanel();
+    });
+    panelEl.querySelector('#bf-tts-stop-btn')?.addEventListener('click', () => {
+      stopSpeaking();
+      state.ttsMsg = '';
+      if (state.open && state.tab === 'voice') renderPanel();
+    });
+
     panelEl.querySelector('[data-jump-vault]')?.addEventListener('click', () => {
       state.tab = 'vault';
       renderPanel();
@@ -1039,25 +1582,62 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     });
   }
 
+  async function refreshMemory(showStatus = false) {
+    if (!state.serverOk) return;
+    state.memoryLoading = true;
+    try {
+      const res = await apiFetch('memory');
+      state.memory = res.memory || res;
+      if (showStatus) {
+        state.memoryMsg = 'Memory folder synced.';
+        state.memoryMsgKind = 'ok';
+      }
+    } catch { /* silent */ }
+    finally {
+      state.memoryLoading = false;
+      if (state.open && state.tab === 'memory') renderPanel();
+    }
+  }
+
+  function cleanPlainGreeting(raw) {
+    return String(raw || '')
+      .replace(/\[\[ACTION:[\s\S]*?\]\]/g, '')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/[*_#]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   async function sendChat(text) {
     lastCheckInAt = Date.now();
     state.messages.push({ role: 'user', content: text, ts: Date.now() });
     state.busy = true;
+    state.thinkStartedAt = Date.now();
+    clearInterval(thinkTimer);
+    thinkTimer = setInterval(() => {
+      const tEl = panelEl.querySelector('#bf-ai-think-timer');
+      if (tEl && state.thinkStartedAt) {
+        tEl.textContent = `${((Date.now() - state.thinkStartedAt) / 1000).toFixed(1)}s`;
+      }
+    }, 200);
     renderPanel();
+    const t0 = performance.now();
     try {
       const appContext = safeContext();
       const res = await apiFetch('companion/chat', {
         method: 'POST',
         body: {
           message: text,
-          messages: state.messages.slice(-20).map((m) => ({ role: m.role, content: m.content })),
+          messages: state.messages.slice(-12).map((m) => ({ role: m.role, content: m.content })),
           appContext,
         },
       });
+      const latencyMs = Math.round(performance.now() - t0);
       const actionResults = [];
       for (const act of res.actions || []) {
         if (act.type === 'remember_note') {
-          actionResults.push({ label: 'Saved note', ok: true });
+          actionResults.push({ label: 'Saved to memory', ok: true });
           continue;
         }
         if (typeof runAction === 'function') {
@@ -1069,16 +1649,21 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         role: 'assistant',
         content: res.text,
         model: res.model,
+        latencyMs,
         ts: Date.now(),
         actions: actionResults,
       });
       if (state.voiceOn && res.text) speakText(res.text);
       if (res.vaultStatus) state.vault = res.vaultStatus;
       if (Array.isArray(res.notes)) state.notes = res.notes;
+      if (res.memory) state.memory = res.memory;
     } catch (err) {
       state.messages.push({ role: 'error', content: err.message || 'Could not reach Atlas.', ts: Date.now() });
       if (err.code === 'missing_api_key') state.tab = 'vault';
     } finally {
+      clearInterval(thinkTimer);
+      thinkTimer = null;
+      state.thinkStartedAt = 0;
       state.busy = false;
       updateDot();
       renderPanel();
@@ -1086,8 +1671,9 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   }
 
   function showGreetingBubble(text, { force = false } = {}) {
-    if (!text || state.open || (!force && state.greetDismissed)) return;
-    greetTextEl.textContent = text;
+    const clean = cleanPlainGreeting(text);
+    if (!clean || state.open || (!force && state.greetDismissed)) return;
+    greetTextEl.textContent = clean;
     greetEl.hidden = false;
     state.unread = true;
     updateDot();
@@ -1238,22 +1824,38 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     }
   }, 8000);
 
-  // Trigger personal greeting shortly after app paints.
-  setTimeout(() => { void refreshGreeting(true); }, 1300);
+  // Trigger personal greeting & fetch local TTS voice catalog + memory folder shortly after app paints.
+  setTimeout(() => { void refreshGreeting(true); void refreshTtsVoices(); void refreshMemory(); }, 1300);
   if (state.wakeOn) setTimeout(() => startWakeWord(), 1800);
 
-  // Expose live hooks for Settings sync, Analytics, and keyboard navigation.
+  // Expose live hooks for Settings sync, Dashboard pulse, Analytics, voice audition, and keyboard navigation.
   window.__bfAiCompanion = {
     open: () => toggleOpen(true),
+    openMemory: () => { state.tab = 'memory'; toggleOpen(true); void refreshMemory(); },
+    openVoiceSettings: () => { state.tab = 'voice'; toggleOpen(true); void refreshTtsVoices(); },
+    runAction: (act) => (typeof runAction === 'function' ? runAction(act) : Promise.resolve({ ok: false })),
     close: () => toggleOpen(false),
     isOpen: () => state.open,
     sync: () => refreshGreeting(false),
+    refreshMemory: () => refreshMemory(false),
+    getMemorySummary: () => {
+      const mem = state.memory;
+      const rulesCount = Array.isArray(mem?.rules) ? mem.rules.length : 0;
+      const levelsCount = mem?.levels && typeof mem.levels === 'object'
+        ? Object.values(mem.levels).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0) : 0;
+      const exchangesCount = mem?.counts?.conversations ?? (Array.isArray(mem?.recentConversations) ? mem.recentConversations.length : 0);
+      return { rulesCount, levelsCount, exchangesCount, hasKey: state.vault.hasKey, unlocked: state.vault.unlocked, model: state.vault.model };
+    },
     setVoice: (on) => {
       state.voiceOn = Boolean(on);
       writePref(VOICE_PREF_KEY, state.voiceOn);
       if (!state.voiceOn) stopSpeaking();
       if (state.open) renderPanel();
     },
+    setTtsVoice,
+    setTtsSpeed: (s) => { setTtsSpeed(s); if (state.open && state.tab === 'voice') renderPanel(); },
+    setTtsEngine,
+    getVoiceSettings: () => ({ engine: state.ttsEngine, voice: state.ttsVoice, speed: state.ttsSpeed, available: state.ttsAvailable, voices: state.ttsVoices }),
     setWakeWord: (on) => setWakeEnabled(on),
     setProactive: (on) => {
       state.proactiveOn = Boolean(on);

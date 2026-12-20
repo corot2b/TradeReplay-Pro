@@ -69,6 +69,7 @@ export const TOOLS = {
   rotatedRect: { label: 'Rotated Rectangle', points: 3, color: '#9C27B0' },
   circle: { label: 'Circle', points: 2, color: '#9C27B0' },
   ellipse: { label: 'Ellipse', points: 2, color: '#9C27B0' },
+  crossMark: { label: 'Cross Mark', points: 1, color: '#F43F5E' },
   triangle: { label: 'Triangle', points: 3, color: '#9C27B0' },
   polyline: { label: 'Polyline', points: 2, color: '#4FA3F7' },
   polygon: { label: 'Polygon', points: 3, color: '#9C27B0' },
@@ -151,12 +152,12 @@ export const isSymbol = (type) => !!TOOLS[type]?.symbol;
 export const SIZE_TOOLS = new Set([
   'arrowUp', 'arrowDown', 'text',
   'note', 'anchoredText', 'anchoredNote', 'label', 'priceLabel',
-  'callout', 'comment', 'stickyNote', 'emojiMarker',
+  'callout', 'comment', 'stickyNote', 'emojiMarker', 'crossMark',
 ]);
 export const TEXT_EDIT_TOOLS = SIZE_TOOLS;
 const EXTRA_TEXT_TOOLS = new Set([
   'note', 'anchoredText', 'anchoredNote', 'label', 'priceLabel',
-  'callout', 'comment', 'stickyNote', 'emojiMarker',
+  'callout', 'comment', 'stickyNote', 'emojiMarker', 'crossMark',
 ]);
 const ZONE_TOOLS = new Set(['srZone', 'sdZone', 'orderBlock', 'fvgZone', 'liquidityZone']);
 const BOX_TOOLS = new Set([

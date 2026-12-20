@@ -35,7 +35,9 @@ import { exnessKey, handleExness } from './lib/exness.mjs';
 import { TradeReplayDB } from './lib/db.mjs';
 import { createBackend, isBackendPath, corsHeadersFor } from './lib/backend.mjs';
 import { createAIService } from './lib/ai.mjs';
+import { getTtsStatus, synthesizeWav, KITTEN_VOICES, resolveVoiceId } from './lib/kitten-tts.mjs';
 import { createAIVault } from './lib/ai-vault.mjs';
+import { createAIMemory } from './lib/ai-memory.mjs';
 import os from 'node:os';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -61,6 +63,7 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
+  '.wav': 'audio/wav',
 };
 
 export const SCRIPT_WORKER_CSP = "default-src 'none'; script-src 'self' 'unsafe-eval'";
@@ -89,7 +92,8 @@ export const PAGE_CSP = [
   "script-src 'self'",
   "worker-src 'self'",
   "style-src 'self' 'unsafe-inline'", // style="" attributes, and the chart library adds a <style>
-  "img-src 'self' data:",
+  "img-src 'self' data: blob:",
+  "media-src 'self' blob: data:",
   `connect-src 'self' ${PAGE_CONNECT_SRC.join(' ')}`,
   "object-src 'none'",
   "base-uri 'none'",
@@ -1646,6 +1650,33 @@ async function handleApi(url, req, res) {
     if (url.pathname === '/api/yahoo/screener') {
       return sendJson(res, 200, await yahooScreener(p.get('id') || 'most_actives'));
     }
+    if (url.pathname === '/api/tts/voices' && req.method === 'GET') {
+      return sendJson(res, 200, getTtsStatus());
+    }
+    if (url.pathname === '/api/tts' && req.method === 'POST') {
+      const body = await readJson(req, 32 * 1024).catch(() => ({}));
+      const text = String(body?.text || '').trim().slice(0, 1200);
+      if (!text) return sendJson(res, 400, { error: 'text is required' });
+      const voice = resolveVoiceId(body?.voice);
+      const speed = Math.max(0.65, Math.min(1.5, Number(body?.speed) || 1.0));
+      const { wav, sampleRate, durationSec } = await synthesizeWav({ text, voice, speed });
+      res.writeHead(200, {
+        'Content-Type': 'audio/wav',
+        'Content-Length': wav.length,
+        'Cache-Control': 'no-store',
+        'X-TTS-Voice': voice,
+        'X-TTS-Sample-Rate': String(sampleRate),
+        'X-TTS-Duration': durationSec.toFixed(2),
+        ...SECURITY_HEADERS,
+        ...CORS,
+      });
+      return res.end(wav);
+    }
+    if (url.pathname.startsWith('/api/tts/sample/') && (req.method === 'GET' || req.method === 'HEAD')) {
+      const v = url.pathname.slice('/api/tts/sample/'.length).replace(/[^a-z]/gi, '').toLowerCase();
+      if (!KITTEN_VOICES.some((x) => x.id === v)) return sendJson(res, 404, { error: 'Unknown voice' });
+      return serveFile(path.join(PUBLIC_DIR, 'tts-samples', `${v}.wav`), res);
+    }
     if (url.pathname === '/api/yahoo/search') {
       const q = (p.get('q') || '').trim();
       return sendJson(res, 200, q ? await yahooSearch(q) : []);
@@ -1696,9 +1727,10 @@ async function routeRequest(req, res) {
   let url;
   try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); } catch { return sendJson(res, 400, { error: 'Bad request' }); }
   const historyPost = req.method === 'POST' && url.pathname.startsWith('/api/history/');
+  const ttsPost = req.method === 'POST' && url.pathname === '/api/tts';
   const mt5Any = url.pathname.startsWith('/api/mt5/');
   const backendRoute = isBackendPath(url.pathname);
-  if (req.method !== 'GET' && req.method !== 'OPTIONS' && !historyPost && !mt5Any && !backendRoute) { res.writeHead(405); return res.end(); }
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS' && !historyPost && !ttsPost && !mt5Any && !backendRoute) { res.writeHead(405); return res.end(); }
   // A user script's import('/api/...') loads as a script (the worker's CSP allows this server's files).
   // The API answers fetches only; Sec-Fetch-Dest is set by the browser and a page can't change it.
   if (url.pathname.startsWith('/api/') && /^(script|worker|sharedworker|serviceworker)$/.test(req.headers['sec-fetch-dest'] || '')) {
@@ -1723,7 +1755,8 @@ export function startServer({ port = PORT, host = HOST, dataDir = null } = {}) {
   backendDb = new TradeReplayDB(dataDir);
   aiService ??= createAIService();
   const aiVault = createAIVault({ dataDir });
-  backend = createBackend({ db: backendDb, readJson, sendPrivate, ai: aiService, aiVault });
+  const aiMemory = createAIMemory({ memoryDir: path.join(ROOT, 'memory') });
+  backend = createBackend({ db: backendDb, readJson, sendPrivate, ai: aiService, aiVault, aiMemory });
   if (dataDir && !cryptocap.file) cryptocap = new CryptocapStore({ dir: dataDir });
   if (dataDir && !history) history = new History({ dir: dataDir, sources: { yahoo: { first: async () => null, month: null } } });
   // Keep the MT5 bridge token across restarts, so the EA's saved settings keep working.

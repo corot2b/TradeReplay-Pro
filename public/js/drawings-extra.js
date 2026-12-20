@@ -231,11 +231,80 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
     }
     case 'circle': {
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
-      const r = Math.hypot(x2 - x1, y2 - y1);
-      ctx.fillStyle = rgba(c, 0.14);
+      const r = Math.max(12, Math.hypot(x2 - x1, y2 - y1));
+      ctx.fillStyle = rgba(c, d.aiAdded ? 0.10 : 0.14);
+      ctx.lineWidth = d.aiAdded ? Math.max(2, stroke.width) : stroke.width;
       ctx.beginPath();
       ctx.arc(x1, y1, r, 0, Math.PI * 2);
       ctx.fill(); ctx.stroke();
+      if (d.aiAdded) {
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = rgba(c, 0.55);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(x1, y1, r + 5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      if (d.text) {
+        ctx.save();
+        ctx.font = '600 11px "IBM Plex Sans", system-ui, sans-serif';
+        const tw = ctx.measureText(d.text).width;
+        const lx = x1 - tw / 2 - 6;
+        const ly = y1 - r - 22;
+        ctx.fillStyle = rgba('#0B0E15', 0.88);
+        ctx.strokeStyle = rgba(c, 0.8);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect ? ctx.roundRect(lx, ly, tw + 12, 18, 4) : ctx.rect(lx, ly, tw + 12, 18);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#F8FAFC';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(d.text, x1, ly + 9);
+        ctx.restore();
+      }
+      break;
+    }
+    case 'crossMark': {
+      if (x1 == null || y1 == null) break;
+      const s = Math.max(9, Math.min(18, Number(d.size) || 11));
+      ctx.save();
+      ctx.lineCap = 'round';
+      // Backing circle for high contrast over candles
+      ctx.fillStyle = rgba('#0B0E15', 0.85);
+      ctx.strokeStyle = rgba(c, 0.9);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x1, y1, s + 5, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+      // Bold crisp X mark
+      ctx.strokeStyle = c;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(x1 - s * 0.55, y1 - s * 0.55);
+      ctx.lineTo(x1 + s * 0.55, y1 + s * 0.55);
+      ctx.moveTo(x1 + s * 0.55, y1 - s * 0.55);
+      ctx.lineTo(x1 - s * 0.55, y1 + s * 0.55);
+      ctx.stroke();
+      if (d.text) {
+        ctx.font = '600 11px "IBM Plex Sans", system-ui, sans-serif';
+        const tw = ctx.measureText(d.text).width;
+        const lx = x1 - tw / 2 - 6;
+        const ly = y1 + s + 9;
+        ctx.fillStyle = rgba('#0B0E15', 0.9);
+        ctx.strokeStyle = rgba(c, 0.78);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect ? ctx.roundRect(lx, ly, tw + 12, 18, 4) : ctx.rect(lx, ly, tw + 12, 18);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#F8FAFC';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(d.text, x1, ly + 9);
+      }
+      ctx.restore();
       break;
     }
     case 'ellipse': {
@@ -476,12 +545,12 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
       const top = Math.min(y1, y2), bot = Math.max(y1, y2);
       const left = Math.min(x1, x2);
-      ctx.fillStyle = rgba(c, 0.18);
+      ctx.fillStyle = rgba(c, 0.16);
       ctx.fillRect(left, top, size.width - left, bot - top);
       ctx.strokeRect(left, top, size.width - left, bot - top);
       ctx.fillStyle = c;
-      ctx.font = '10px system-ui, sans-serif';
-      ctx.fillText(d.type.toUpperCase(), left + 6, top + 12);
+      ctx.font = '600 10.5px "IBM Plex Sans", system-ui, sans-serif';
+      ctx.fillText(d.text || d.type.toUpperCase(), left + 7, top + 13);
       break;
     }
     case 'forecast':

@@ -24,5 +24,8 @@
     "backtesting",
     "metatrader"
   ],
-  "author": "NXION-XD"
+  "author": "NXION-XD",
+  "dependencies": {
+    "onnxruntime-node": "^1.31.1"
+  }
 }
