@@ -9,6 +9,90 @@
  * @param {number|null} endTime - inclusive end timestamp (null = to last bar)
  * @param {object} opts - { rows: 24, valueAreaPct: 70 }
  */
+/**
+ * Detect High Volume Nodes (HVN) and Low Volume Nodes (LVN) from price bins.
+ * Uses a 3-bin smoothing kernel [0.25, 0.5, 0.25] to avoid single-bin noise,
+ * returning up to 3 strongest HVNs and 3 deepest LVNs inside the populated range.
+ */
+export function detectVolumeNodes(bins, volKey = 'vol', midKey = 'price') {
+  const n = Array.isArray(bins) ? bins.length : 0;
+  if (n < 3) return { hvn: [], lvn: [] };
+  const raw = bins.map((b) => Math.max(0, Number(b?.[volKey]) || 0));
+  let first = -1, last = -1;
+  for (let i = 0; i < n; i++) {
+    if (raw[i] > 0) {
+      if (first === -1) first = i;
+      last = i;
+    }
+  }
+  if (first === -1 || last - first < 2) return { hvn: [], lvn: [] };
+
+  const sm = new Array(n).fill(0);
+  let maxS = 0, sum = 0, cnt = 0;
+  for (let i = first; i <= last; i++) {
+    const l = i > first ? raw[i - 1] : raw[i];
+    const c = raw[i];
+    const r = i < last ? raw[i + 1] : raw[i];
+    sm[i] = l * 0.25 + c * 0.5 + r * 0.25;
+    if (sm[i] > maxS) maxS = sm[i];
+    sum += sm[i];
+    cnt++;
+  }
+  if (!(maxS > 0) || cnt < 3) return { hvn: [], lvn: [] };
+  const mean = sum / cnt;
+
+  const hvns = [];
+  const lvns = [];
+  for (let i = first + 1; i < last; i++) {
+    const prev = sm[i - 1], cur = sm[i], next = sm[i + 1];
+    const isPeak = cur >= prev && cur >= next && (cur > prev || cur > next);
+    const isValley = cur <= prev && cur <= next && (cur < prev || cur < next);
+    const b = bins[i];
+    const price = Number.isFinite(b[midKey]) ? b[midKey] : (b.low + b.high) / 2;
+    if (isPeak && cur >= Math.max(mean * 1.12, maxS * 0.52)) {
+      hvns.push({ idx: i, price, low: b.low, high: b.high, vol: raw[i], score: cur });
+    } else if (isValley && cur <= Math.min(mean * 0.9, maxS * 0.48)) {
+      lvns.push({ idx: i, price, low: b.low, high: b.high, vol: raw[i], score: cur });
+    }
+  }
+
+  // Fallback if distribution is unimodal/smooth: pick strongest non-POC peak or quietest interior bin
+  if (!hvns.length) {
+    let best = -1;
+    for (let i = first; i <= last; i++) {
+      if (best === -1 || sm[i] > sm[best]) best = i;
+    }
+    if (best >= 0) {
+      const b = bins[best];
+      hvns.push({ idx: best, price: Number.isFinite(b[midKey]) ? b[midKey] : (b.low + b.high) / 2, low: b.low, high: b.high, vol: raw[best], score: sm[best] });
+    }
+  }
+  if (!lvns.length && last - first >= 4) {
+    let lowIdx = -1;
+    for (let i = first + 1; i < last; i++) {
+      if (sm[i] <= mean * 0.9 && (lowIdx === -1 || sm[i] < sm[lowIdx])) lowIdx = i;
+    }
+    if (lowIdx >= 0) {
+      const b = bins[lowIdx];
+      lvns.push({ idx: lowIdx, price: Number.isFinite(b[midKey]) ? b[midKey] : (b.low + b.high) / 2, low: b.low, high: b.high, vol: raw[lowIdx], score: sm[lowIdx] });
+    }
+  }
+
+  const spread = (arr, limit) => {
+    const out = [];
+    for (const item of arr) {
+      if (out.some((o) => Math.abs(o.idx - item.idx) <= 1)) continue;
+      out.push({ price: item.price, low: item.low, high: item.high, vol: item.vol });
+      if (out.length >= limit) break;
+    }
+    return out;
+  };
+
+  hvns.sort((a, b) => b.score - a.score);
+  lvns.sort((a, b) => a.score - b.score);
+  return { hvn: spread(hvns, 3), lvn: spread(lvns, 3) };
+}
+
 export function calcVolumeProfile(bars, startTime, endTime, opts = {}) {
   if (!bars || !bars.length) return null;
   const rows = Math.max(8, Math.min(200, opts.rows || 24));
@@ -23,16 +107,19 @@ export function calcVolumeProfile(bars, startTime, endTime, opts = {}) {
 
   let minLow = Infinity;
   let maxHigh = -Infinity;
-  let totalVolume = 0;
+  let anyVolume = false;
   for (const b of slice) {
+    if (!Number.isFinite(b.low) || !Number.isFinite(b.high)) continue;
     if (b.low < minLow) minLow = b.low;
     if (b.high > maxHigh) maxHigh = b.high;
-    if (b.volume > 0) totalVolume += b.volume;
+    if (Number.isFinite(b.volume) && b.volume > 0) anyVolume = true;
   }
 
-  const hasVolume = totalVolume > 0;
-  if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh) || maxHigh <= minLow) {
-    return null;
+  if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh)) return null;
+  if (maxHigh <= minLow) {
+    const pad = Math.max(Math.abs(minLow) * 1e-4, 0.01);
+    minLow -= pad;
+    maxHigh += pad;
   }
 
   const step = (maxHigh - minLow) / rows;
@@ -45,9 +132,12 @@ export function calcVolumeProfile(bars, startTime, endTime, opts = {}) {
     total: 0,
   }));
 
+  let totalVolume = 0;
   for (const b of slice) {
-    const vol = hasVolume ? (b.volume || 0) : 0;
+    if (!Number.isFinite(b.low) || !Number.isFinite(b.high)) continue;
+    const vol = anyVolume ? (Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0) : 1;
     if (vol <= 0) continue;
+    totalVolume += vol;
     const isUp = b.close >= b.open;
     const i0 = Math.max(0, Math.min(rows - 1, Math.floor((b.low - minLow) / step)));
     const i1 = Math.max(0, Math.min(rows - 1, Math.floor((b.high - minLow) / step)));
@@ -88,16 +178,21 @@ export function calcVolumeProfile(bars, startTime, endTime, opts = {}) {
     }
   }
 
+  const { hvn, lvn } = detectVolumeNodes(bins, 'total', 'mid');
+
   return {
     bins,
     minLow,
     maxHigh,
     totalVolume,
-    hasVolume,
+    hasVolume: totalVolume > 0,
+    timeAtPrice: !anyVolume,
     maxBinVol,
     poc: bins[pocIdx].mid,
     vah: bins[hiIdx].high,
     val: bins[loIdx].low,
+    hvn,
+    lvn,
     barCount: slice.length,
     startTime: slice[0].time,
     endTime: slice[slice.length - 1].time,
@@ -169,19 +264,32 @@ export function drawVolumeProfile(ctx, size, d, bars, xOf, yOf, rgba) {
       ctx.fillRect(leftX, Math.min(yTop, yBot), rawSpan, Math.abs(yBot - yTop));
     }
   }
+  const setBounds = (b) => {
+    try {
+      Object.defineProperty(d, '_vpBounds', { value: b, writable: true, configurable: true, enumerable: false });
+    } catch { /* frozen object */ }
+  };
+
   if (!prof || !prof.hasVolume) {
-    // Draw bounding box with clear limitation notice (never fake volume)
-    const yTop = d.p1 ? yOf(d.p1.price) : 40;
-    const yBot = d.p2 ? yOf(d.p2.price) : size.height - 40;
-    if (yTop != null && yBot != null) {
-      ctx.strokeStyle = rgba(cfg.histBox ? cfg.histBoxColor : (d.color || '#4FA3F7'), 0.6);
+    // Draw draggable bounding box even when range sits in future blank space beyond the last candle.
+    const yA = d.p1 ? yOf(d.p1.price) : null;
+    const yB = d.p2 ? yOf(d.p2.price) : null;
+    const yTopRaw = yA ?? 40;
+    const yBotRaw = yB ?? (yA != null ? yA + 120 : size.height - 40);
+    const boxTop = Math.min(yTopRaw, yBotRaw);
+    const boxH = Math.max(60, Math.abs(yBotRaw - yTopRaw));
+    if (d.showBorder !== false || cfg.histBox) {
+      ctx.strokeStyle = rgba(cfg.histBox ? cfg.histBoxColor : (d.color || '#4FA3F7'), 0.65);
       ctx.setLineDash([4, 4]);
-      ctx.strokeRect(leftX, Math.min(yTop, yBot), rawSpan, Math.abs(yBot - yTop) || 60);
+      ctx.strokeRect(leftX, boxTop, rawSpan, boxH);
       ctx.setLineDash([]);
-      ctx.fillStyle = d.color || '#4FA3F7';
-      ctx.font = '11px system-ui, sans-serif';
-      ctx.fillText('No volume data in feed', leftX + 6, Math.min(yTop, yBot) + 16);
     }
+    ctx.fillStyle = d.color || '#4FA3F7';
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(bars?.length ? 'No candles in range' : 'No volume data in feed', leftX + 6, boxTop + 8);
+    setBounds({ left: leftX, right: rightX, top: boxTop, bottom: boxTop + boxH, lineEnd: rightX, levelPrices: [] });
     ctx.restore();
     return;
   }
@@ -192,15 +300,17 @@ export function drawVolumeProfile(ctx, size, d, bars, xOf, yOf, rgba) {
   const vaUpColor = cfg.vaUp || upColor;
   const vaDownColor = cfg.vaDown || downColor;
   const extendLines = d.extendRight !== false;
+  const showBoxBorder = d.showBorder !== false && cfg.histBox;
 
-  if (cfg.histBox) {
-    const yHiBox = yOf(prof.maxHigh);
-    const yLoBox = yOf(prof.minLow);
-    if (yHiBox != null && yLoBox != null) {
-      ctx.strokeStyle = rgba(cfg.histBoxColor || cfg.box, 0.7);
-      ctx.lineWidth = 1;
-      ctx.strokeRect(leftX, Math.min(yHiBox, yLoBox), rawSpan, Math.abs(yLoBox - yHiBox));
-    }
+  const yHiBox = yOf(prof.maxHigh);
+  const yLoBox = yOf(prof.minLow);
+  const boxTop = yHiBox != null && yLoBox != null ? Math.min(yHiBox, yLoBox) : 0;
+  const boxBot = yHiBox != null && yLoBox != null ? Math.max(yHiBox, yLoBox) : size.height;
+
+  if (showBoxBorder && yHiBox != null && yLoBox != null) {
+    ctx.strokeStyle = rgba(cfg.histBoxColor || cfg.box, 0.72);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(leftX, boxTop, rawSpan, Math.max(1, boxBot - boxTop));
   }
 
   // Draw histogram bars
@@ -242,30 +352,46 @@ export function drawVolumeProfile(ctx, size, d, bars, xOf, yOf, rgba) {
     }
   }
 
-  // Draw POC, VAH, VAL lines
+  // Draw POC, VAH, VAL, HVN, LVN lines
   const lineEnd = extendLines ? size.width : rightX;
-  const drawLevel = (price, color, label, dash = []) => {
+  const levelPrices = [];
+  const drawLevel = (price, color, label, dash = [], lw = 1.5, tagRight = false) => {
     const y = yOf(price);
     if (y == null) return;
+    levelPrices.push(price);
     ctx.strokeStyle = color;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = lw;
     ctx.setLineDash(dash);
     ctx.beginPath();
     ctx.moveTo(leftX, y);
     ctx.lineTo(lineEnd, y);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = color;
-    ctx.font = '10px system-ui, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText(`${label} ${price.toFixed(2)}`, leftX + 4, y - 3);
+    if (cfg.priceLabels !== false) {
+      ctx.fillStyle = color;
+      ctx.font = '600 10px system-ui, sans-serif';
+      ctx.textAlign = tagRight ? 'right' : 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(`${label} ${price.toFixed(2)}`, tagRight ? Math.min(rightX - 4, lineEnd - 4) : leftX + 4, y - 3);
+    }
   };
 
-  if (cfg.poc) drawLevel(prof.poc, cfg.pocColor || '#E5E7EB', 'POC');
-  if (cfg.vah) drawLevel(prof.vah, cfg.vahColor || '#9CA3AF', 'VAH', [4, 3]);
-  if (cfg.val) drawLevel(prof.val, cfg.valColor || '#9CA3AF', 'VAL', [4, 3]);
+  if (cfg.poc) drawLevel(prof.poc, cfg.pocColor || '#E5E7EB', prof.timeAtPrice ? 'POC (time)' : 'POC', [], 1.8);
+  if (cfg.vah) drawLevel(prof.vah, cfg.vahColor || '#9CA3AF', 'VAH', [4, 3], 1.4);
+  if (cfg.val) drawLevel(prof.val, cfg.valColor || '#9CA3AF', 'VAL', [4, 3], 1.4);
+  if (cfg.hvn && Array.isArray(prof.hvn)) {
+    for (const node of prof.hvn) {
+      if (Math.abs(node.price - prof.poc) <= (prof.maxHigh - prof.minLow) / Math.max(8, prof.bins.length) * 0.6) continue;
+      drawLevel(node.price, cfg.hvnColor || '#F59E0B', 'HVN', [6, 3], 1.2, true);
+    }
+  }
+  if (cfg.lvn && Array.isArray(prof.lvn)) {
+    for (const node of prof.lvn) {
+      drawLevel(node.price, cfg.lvnColor || '#A855F7', 'LVN', [2, 4], 1.2, true);
+    }
+  }
 
+  setBounds({ left: leftX, right: Math.max(rightX, leftX + rawSpan), top: boxTop, bottom: boxBot, lineEnd, levelPrices });
   ctx.restore();
 }
 
@@ -292,7 +418,9 @@ export const VP_DEFAULTS = {
   rowMode: 'rows', rows: 24, ticks: 1, volume: 'updown', vaPercent: 70, distribution: 'uniform',
   showProfile: true, showValues: false, valuesColor: '#9CA3AF',
   vah: true, val: true, poc: true,
+  hvn: true, lvn: true,
   vahColor: '#9CA3AF', valColor: '#9CA3AF', pocColor: '#E5E7EB',
+  hvnColor: '#F59E0B', lvnColor: '#A855F7',
   devPoc: false, devPocColor: '#9CA3AF',
   devVa: false, devVaColor: '#26C6DA',
   histBox: false, histBoxColor: '#26C6DA',
@@ -315,11 +443,11 @@ export function vpOf(d) {
   cfg.rowMode = saved.rowMode === 'rows' || saved.rowMode === 'ticks' ? saved.rowMode : VP_DEFAULTS.rowMode;
   cfg.volume = saved.volume === 'total' ? 'total' : 'updown';
   cfg.distribution = saved.distribution === 'normal' ? 'normal' : 'uniform';
-  for (const key of ['showProfile', 'showValues', 'vah', 'val', 'poc', 'devPoc', 'devVa', 'histBox', 'showBg', 'priceLabels']) {
+  for (const key of ['showProfile', 'showValues', 'vah', 'val', 'poc', 'hvn', 'lvn', 'devPoc', 'devVa', 'histBox', 'showBg', 'priceLabels']) {
     cfg[key] = typeof saved[key] === 'boolean' ? saved[key] : VP_DEFAULTS[key];
   }
   cfg.placement = saved.placement === 'left' || saved.placement === 'right' ? saved.placement : VP_DEFAULTS.placement;
-  for (const key of ['up', 'down', 'vaUp', 'vaDown', 'box', 'valuesColor', 'pocColor', 'vahColor', 'valColor', 'devPocColor', 'devVaColor', 'histBoxColor', 'bgColor']) {
+  for (const key of ['up', 'down', 'vaUp', 'vaDown', 'box', 'valuesColor', 'pocColor', 'vahColor', 'valColor', 'hvnColor', 'lvnColor', 'devPocColor', 'devVaColor', 'histBoxColor', 'bgColor']) {
     cfg[key] = isColor(saved[key]) ? saved[key] : VP_DEFAULTS[key];
   }
   return cfg;
@@ -419,9 +547,11 @@ export function volumeProfile(bars, from, to, options = {}) {
   }
 
   for (let i = 0; i < bins; i++) points[i].va = i >= left && i <= right;
+  const { hvn, lvn } = detectVolumeNodes(points, 'vol', 'price');
 
   return {
     points, poc: points[poc].price, val: buckets[left].low, vah: buckets[right].high,
+    hvn, lvn,
     total, min, max, width, from: first, to: last, valueArea: area,
     timeAtPrice: !anyVolume, // no bar had volume: rows count bars, not volume
   };

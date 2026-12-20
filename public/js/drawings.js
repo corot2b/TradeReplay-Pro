@@ -1181,32 +1181,118 @@ export class DrawingLayer {
   }
 
   _distance(d, x, y, boxMargin = 0) {
+    const pad = Math.max(HIT_PX, boxMargin);
     if (d.type === 'vprofile') {
       const cfg = vpOf(d), profile = this._vp(d, cfg);
       const a = this._x(d.p1.time), b = this._x(d.p2.time);
-      if (!profile || a == null || b == null) return null;
-      const left = Math.min(a, b), right = Math.max(a, b);
-      const span = Math.max(0, right - left) * (cfg.width / 100);
-      const growRight = cfg.placement === 'left';
-      const stripLo = growRight ? left : right - span, stripHi = growRight ? left + span : right;
-      const top = this._y(profile.max), bottom = this._y(profile.min);
-      if (top == null || bottom == null) return null;
-      if (x >= stripLo - HIT_PX && x <= stripHi + HIT_PX && y >= top - HIT_PX && y <= bottom + HIT_PX) return 0;
-      // The level lines are drawn content too; the shaded box is not a drag target.
-      let best = HIT_PX + 1;
-      for (const [on, price] of [[cfg.poc, profile.poc], [cfg.vah, profile.vah], [cfg.val, profile.val]]) {
-        if (!on) continue;
-        const ly = this._y(price);
-        if (ly == null) continue;
-        const dist = Math.abs(y - ly);
-        if (x >= left - HIT_PX && x <= right + HIT_PX && dist <= HIT_PX && dist < best) best = dist;
+      if (a == null && b == null) return null;
+      const wChart = this.chart?.timeScale?.()?.width?.() || 1200;
+      const left = Math.min(a ?? 0, b ?? wChart), right = Math.max(a ?? 0, b ?? wChart);
+      const topRaw = profile ? this._y(profile.max) : this._y(d.p1?.price);
+      const botRaw = profile ? this._y(profile.min) : this._y(d.p2?.price);
+      if (topRaw == null || botRaw == null) return null;
+      const top = Math.min(topRaw, botRaw), bottom = Math.max(topRaw, botRaw);
+      // Full rendered range box (not just the narrow histogram strip) is selectable & draggable.
+      if (x >= left - pad && x <= right + pad && y >= top - pad && y <= bottom + pad) return 0;
+      if (profile) {
+        const extra = [
+          [cfg.poc, profile.poc], [cfg.vah, profile.vah], [cfg.val, profile.val],
+          ...(cfg.hvn && profile.hvn ? profile.hvn.map((n) => [true, n.price]) : []),
+          ...(cfg.lvn && profile.lvn ? profile.lvn.map((n) => [true, n.price]) : []),
+        ];
+        for (const [on, price] of extra) {
+          if (!on) continue;
+          const ly = this._y(price);
+          if (ly != null && x >= left - pad && x <= right + pad && Math.abs(y - ly) <= HIT_PX) return Math.abs(y - ly);
+        }
       }
-      return best <= HIT_PX ? best : null;
+      return null;
+    }
+    if (TOOLS[d.type]?.vp) {
+      const b = d._vpBounds;
+      if (b) {
+        if (x >= b.left - pad && x <= b.right + pad && y >= b.top - pad && y <= b.bottom + pad) return 0;
+        if (Array.isArray(b.levelPrices)) {
+          for (const price of b.levelPrices) {
+            const ly = this._y(price);
+            if (ly != null && x >= b.left - pad && x <= (b.lineEnd ?? b.right) + pad && Math.abs(y - ly) <= HIT_PX) {
+              return Math.abs(y - ly);
+            }
+          }
+        }
+      }
+      const ax = this._x(d.p1?.time), ay = this._y(d.p1?.price);
+      const bx = this._x(d.p2?.time), by = this._y(d.p2?.price);
+      if (ax != null && bx != null && ay != null && by != null) {
+        const loY = Math.min(ay, by), hiY = Math.max(ay, by);
+        const minH = Math.max(hiY - loY, 24);
+        const cy = (loY + hiY) / 2;
+        if (x >= Math.min(ax, bx) - pad && x <= Math.max(ax, bx) + pad && y >= cy - minH / 2 - pad && y <= cy + minH / 2 + pad) return 0;
+      }
+      return null;
     }
     const x1 = this._x(d.p1.time), y1 = this._y(d.p1.price);
     const x2 = this._x(d.p2.time), y2 = this._y(d.p2.price);
+    const chartW = this.chart?.timeScale?.()?.width?.() || 1200;
+    const inBox = (ax, ay, bx, by, p = boxMargin) => x >= Math.min(ax, bx) - p && x <= Math.max(ax, bx) + p && y >= Math.min(ay, by) - p && y <= Math.max(ay, by) + p;
+    const inQuad = (q) => {
+      let inside = false;
+      for (let i = 0, j = q.length - 1; i < q.length; j = i++) {
+        const [xi, yi] = q[i], [xj, yj] = q[j];
+        if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / ((yj - yi) || 1e-9) + xi) inside = !inside;
+      }
+      return inside;
+    };
+    if (d.type === 'vline') return x1 == null ? null : Math.abs(x - x1);
+    if (d.type === 'dateRange') {
+      if (x1 == null || x2 == null) return null;
+      const left = Math.min(x1, x2), w = Math.abs(x2 - x1) || 20;
+      const top = Math.min(y1 ?? 40, y2 ?? 120), h = Math.max(40, Math.abs((y2 ?? 120) - (y1 ?? 40)));
+      return inBox(left, top, left + w, top + h, pad) ? 0 : null;
+    }
+    if (d.type === 'fibTimeZone') {
+      if (x1 == null || x2 == null) return null;
+      const dx = Math.abs(x2 - x1) || 20, dir = x2 >= x1 ? 1 : -1;
+      let best = Infinity;
+      for (const f of [0, 1, 2, 3, 5, 8, 13, 21, 34]) {
+        const lx = x1 + dir * dx * f;
+        if (lx < 0 || lx > chartW) continue;
+        best = Math.min(best, Math.abs(x - lx));
+      }
+      return best <= HIT_PX ? best : null;
+    }
+    if (d.type === 'cyclicLines') {
+      if (x1 == null || x2 == null) return null;
+      const step = Math.max(10, Math.abs(x2 - x1));
+      let best = Infinity;
+      for (let lx = x1; lx <= chartW; lx += step) best = Math.min(best, Math.abs(x - lx));
+      return best <= HIT_PX ? best : null;
+    }
+    if (d.type === 'sessionHL' || d.type === 'prevDayHL' || d.type === 'prevWeekHL' || d.type === 'prevMonthHL' || d.type === 'ohlcLevels') {
+      const lookback = d.type === 'prevMonthHL' ? 30 : d.type === 'prevWeekHL' ? 7 : 1;
+      const slice = this.bars.slice(-Math.min(this.bars.length, lookback * 24));
+      if (!slice.length) return null;
+      let hi = -Infinity, lo = Infinity;
+      for (const b of slice) { if (b.high > hi) hi = b.high; if (b.low < lo) lo = b.low; }
+      const yHi = this._y(hi), yLo = this._y(lo);
+      const dHi = yHi != null ? Math.abs(y - yHi) : Infinity;
+      const dLo = yLo != null ? Math.abs(y - yLo) : Infinity;
+      const m = Math.min(dHi, dLo);
+      return m <= HIT_PX ? m : null;
+    }
+    if (d.type === 'vwap') {
+      if (!this.bars.length) return null;
+      const i = Math.round(this.chart.timeScale().coordinateToLogical(x) ?? -1);
+      if (i < 0 || i >= this.bars.length) return null;
+      let pv = 0, v = 0;
+      for (let k = 0; k <= i; k++) {
+        const b = this.bars[k], w = b.volume > 0 ? b.volume : 1;
+        pv += ((b.high + b.low + b.close) / 3) * w; v += w;
+      }
+      const vy = this._y(pv / v);
+      return vy == null ? null : Math.abs(y - vy);
+    }
     if (y1 == null) return null;
-    const inBox = (ax, ay, bx, by, pad = boxMargin) => x >= Math.min(ax, bx) - pad && x <= Math.max(ax, bx) + pad && y >= Math.min(ay, by) - pad && y <= Math.max(ay, by) + pad;
     switch (d.type) {
       case 'hline': return Math.abs(y - y1);
       case 'hray': return x1 != null && x >= x1 - HIT_PX ? Math.abs(y - y1) : null;
@@ -1217,7 +1303,6 @@ export class DrawingLayer {
         const vy = this._y(values[i]);
         return vy == null ? null : Math.abs(y - vy);
       }
-      case 'vline': return x1 == null ? null : Math.abs(x - x1);
       case 'priceNote': {
         if (x1 == null || x2 == null || y2 == null) return null;
         const price = String(this.formatPrice(d.p1.price));
@@ -1234,6 +1319,11 @@ export class DrawingLayer {
         const s = clampSize(d.size ?? 14);
         return x >= x1 - HIT_PX && x <= x1 + (d._w || 40) + HIT_PX && y >= y1 - s * 1.25 - 4 && y <= y1 + HIT_PX ? 0 : null;
       }
+      case 'crossMark': {
+        if (x1 == null) return null;
+        const s = Math.max(9, Math.min(18, Number(d.size) || 11));
+        return Math.hypot(x - x1, y - y1) <= s + 5 + pad ? 0 : null;
+      }
       case 'arrowUp': case 'arrowDown': {
         if (x1 == null) return null;
         if (Math.hypot(x - x1, y - y1) <= HIT_PX) return 0;
@@ -1249,13 +1339,13 @@ export class DrawingLayer {
       }
       case 'circle': {
         if (x1 == null || x2 == null || y2 == null) return null;
-        const r = Math.hypot(x2 - x1, y2 - y1);
-        return Math.hypot(x - x1, y - y1) <= r + HIT_PX + boxMargin ? 0 : null;
+        const r = Math.max(12, Math.hypot(x2 - x1, y2 - y1));
+        return Math.hypot(x - x1, y - y1) <= r + pad ? 0 : null;
       }
       case 'ellipse': {
         if (x1 == null || x2 == null || y2 == null) return null;
-        const rx = (Math.abs(x2 - x1) || 10) + HIT_PX + boxMargin;
-        const ry = (Math.abs(y2 - y1) || 10) + HIT_PX + boxMargin;
+        const rx = (Math.abs(x2 - x1) || 10) + pad;
+        const ry = (Math.abs(y2 - y1) || 10) + pad;
         return (((x - x1) / rx) ** 2 + ((y - y1) / ry) ** 2) <= 1 ? 0 : null;
       }
       case 'triangle': {
@@ -1269,8 +1359,90 @@ export class DrawingLayer {
         const s3 = (x - x1) * (ty - y1) - (tx - x1) * (y - y1);
         return !((s1 < 0 || s2 < 0 || s3 < 0) && (s1 > 0 || s2 > 0 || s3 > 0)) ? 0 : edge;
       }
-      case 'rect': case 'measure':
-        return x1 == null || x2 == null || y2 == null ? null : inBox(x1, y1, x2, y2, Math.max(HIT_PX, boxMargin)) ? 0 : null;
+      case 'rect': {
+        if (x1 == null || x2 == null || y2 == null) return null;
+        const left = d.extendLeft ? 0 : Math.min(x1, x2);
+        const right = d.extendRight ? chartW : Math.max(x1, x2);
+        return inBox(left, y1, right, y2, pad) ? 0 : null;
+      }
+      case 'measure':
+        return x1 == null || x2 == null || y2 == null ? null : inBox(x1, y1, x2, y2, pad) ? 0 : null;
+      case 'priceRange': {
+        if (x1 == null || x2 == null || y2 == null) return null;
+        const left = Math.min(x1, x2), w = Math.abs(x2 - x1) || 60;
+        return inBox(left, y1, left + w, y2, pad) ? 0 : null;
+      }
+      case 'rotatedRect':
+      case 'disjointChannel': {
+        if (x1 == null || x2 == null || y2 == null) return null;
+        const y3 = d.p3 ? this._y(d.p3.price) : null;
+        const h = y3 != null ? y3 - y1 : 40;
+        const quad = [[x1, y1], [x2, y2], [x2, y2 + h], [x1, y1 + h]];
+        if (inQuad(quad)) return 0;
+        return Math.min(
+          distToSegment(x, y, x1, y1, x2, y2),
+          distToSegment(x, y, x1, y1 + h, x2, y2 + h),
+          distToSegment(x, y, x1, y1, x1, y1 + h),
+          distToSegment(x, y, x2, y2, x2, y2 + h),
+        );
+      }
+      case 'flatChannel': {
+        if (x1 == null || x2 == null || y2 == null) return null;
+        const yFlat = d.p3 ? (this._y(d.p3.price) ?? y1) : y1;
+        const quad = [[x1, y1], [x2, y2], [x2, yFlat], [x1, yFlat]];
+        if (inQuad(quad)) return 0;
+        return Math.min(distToSegment(x, y, x1, y1, x2, y2), distToSegment(x, y, x1, yFlat, x2, yFlat));
+      }
+      case 'pitchfork':
+      case 'schiffPitchfork':
+      case 'modSchiffPitchfork':
+      case 'insidePitchfork': {
+        if (x1 == null || x2 == null || y2 == null || !d.p3) return null;
+        const x3 = this._x(d.p3.time), y3 = this._y(d.p3.price);
+        if (x3 == null || y3 == null) return null;
+        let ax = x1, ay = y1;
+        const mx = (x2 + x3) / 2, my = (y2 + y3) / 2;
+        if (d.type === 'schiffPitchfork') ay = (y1 + y2) / 2;
+        else if (d.type === 'modSchiffPitchfork') { ax = (x1 + x2) / 2; ay = (y1 + y2) / 2; }
+        else if (d.type === 'insidePitchfork') { ax = (x1 + mx) / 2; ay = (y1 + my) / 2; }
+        const dx = (mx - ax) * 3, dy = (my - ay) * 3;
+        return Math.min(
+          distToSegment(x, y, ax, ay, ax + dx, ay + dy),
+          distToSegment(x, y, x2, y2, x2 + dx, y2 + dy),
+          distToSegment(x, y, x3, y3, x3 + dx, y3 + dy),
+          distToSegment(x, y, x2, y2, x3, y3),
+        );
+      }
+      case 'fibExtension':
+      case 'fibTrendExt':
+      case 'fibProjection':
+      case 'fibExpansion': {
+        if (x1 == null || x2 == null || y2 == null) return null;
+        const x3 = d.p3 ? this._x(d.p3.time) : null;
+        const y3 = d.p3 ? this._y(d.p3.price) : null;
+        const baseY = y3 != null ? y3 : y2, span = y2 - y1;
+        const left = Math.min(x1, x2, x3 ?? x2);
+        const right = Math.max(x1, x2, x3 ?? x2, left + 120);
+        if (x < left - pad || x > right + pad) return null;
+        let m = Infinity;
+        for (const lvl of [0, 0.382, 0.5, 0.618, 1, 1.272, 1.618, 2.618]) m = Math.min(m, Math.abs(y - (baseY + span * lvl)));
+        return m;
+      }
+      case 'fibChannel': {
+        if (x1 == null || x2 == null || y2 == null) return null;
+        const y3 = d.p3 ? this._y(d.p3.price) : null;
+        const dy = y3 != null ? y3 - y1 : 50;
+        let m = Infinity;
+        for (const lvl of [0, 0.236, 0.382, 0.5, 0.618, 1, 1.618]) m = Math.min(m, distToSegment(x, y, x1, y1 + dy * lvl, x2, y2 + dy * lvl));
+        return m;
+      }
+      case 'fibArc': case 'fibCircle': {
+        if (x1 == null || x2 == null || y2 == null) return null;
+        const r = Math.hypot(x2 - x1, y2 - y1);
+        const dist = Math.hypot(x - x1, y - y1);
+        if (dist <= r + pad) return 0;
+        return dist - r;
+      }
       case 'long': case 'short': {
         // A few pixels of margin, so even a very thin position can be picked up.
         const y3 = this._y(d.p3.price);
@@ -1290,7 +1462,7 @@ export class DrawingLayer {
         return y >= Math.min(yl1, yl2) - HIT_PX && y <= Math.max(yl1, yl2) + HIT_PX ? 0 : null;
       }
       case 'fib': {
-        const g = this._fibGeometry(d, this.chart.timeScale().width());
+        const g = this._fibGeometry(d, chartW);
         if (!g || x < g.left - HIT_PX || x > g.right + HIT_PX) return null;
         let m = Infinity;
         for (const lv of g.levels) m = Math.min(m, Math.abs(y - lv.y));
@@ -1298,20 +1470,31 @@ export class DrawingLayer {
       }
       default: {
         if (x1 == null) return null;
+        if (Array.isArray(d.points) && d.points.length >= 2) {
+          let best = Infinity;
+          for (let i = 1; i < d.points.length; i++) {
+            const ax = this._x(d.points[i - 1].time), ay = this._y(d.points[i - 1].price);
+            const bx = this._x(d.points[i].time), by = this._y(d.points[i].price);
+            if (ax != null && ay != null && bx != null && by != null) best = Math.min(best, distToSegment(x, y, ax, ay, bx, by));
+          }
+          return best;
+        }
         if (EXTRA_TEXT_TOOLS.has(d.type)) {
           const w = d._w || 70, h = d._h || (clampSize(d.size ?? 13) + 10);
           return x >= x1 - HIT_PX && x <= x1 + w + HIT_PX && y >= y1 - h - HIT_PX && y <= y1 + HIT_PX ? 0 : null;
         }
         if (ZONE_TOOLS.has(d.type)) {
           if (x2 == null || y2 == null) return null;
-          return x >= Math.min(x1, x2) - HIT_PX - boxMargin && y >= Math.min(y1, y2) - HIT_PX - boxMargin && y <= Math.max(y1, y2) + HIT_PX + boxMargin ? 0 : null;
+          const left = d.extendLeft ? 0 : Math.min(x1, x2);
+          const right = d.extendRight === false ? Math.max(x1, x2) : chartW;
+          return x >= left - pad && x <= right + pad && y >= Math.min(y1, y2) - pad && y <= Math.max(y1, y2) + pad ? 0 : null;
         }
         if (BOX_TOOLS.has(d.type) && x2 != null && y2 != null) {
-          return inBox(x1, y1, x2, y2, Math.max(HIT_PX, boxMargin)) ? 0 : null;
+          return inBox(x1, y1, x2, y2, pad) ? 0 : null;
         }
         if (x2 == null || y2 == null) return Math.hypot(x - x1, y - y1);
         const seg = distToSegment(x, y, x1, y1, x2, y2);
-        return inBox(x1, y1, x2, y2, Math.max(HIT_PX, boxMargin)) ? Math.min(seg, 4) : seg;
+        return inBox(x1, y1, x2, y2, pad) ? Math.min(seg, 4) : seg;
       }
     }
   }
@@ -1366,13 +1549,14 @@ export class DrawingLayer {
   _drawVProfile(ctx, d, scope) {
     const profile = this._vp(d), cfg = vpOf(d);
     if (!profile || !cfg.showProfile) return;
+    const rx = scope.horizontalPixelRatio || 1, ry = scope.verticalPixelRatio || 1;
+    const paneW = (scope.bitmapSize?.width || (this.chart?.timeScale?.()?.width?.() || 800) * rx) / rx;
     const x1 = this._x(d.p1.time), x2 = this._x(d.p2.time);
-    if (x1 == null || x2 == null) return;
-    const left = Math.min(x1, x2), right = Math.max(x1, x2);
+    if (x1 == null && x2 == null) return;
+    const left = Math.min(x1 ?? 0, x2 ?? paneW), right = Math.max(x1 ?? 0, x2 ?? paneW);
     const span = Math.max(0, right - left) * (cfg.width / 100);
     const dir = cfg.placement === 'left' ? 1 : -1;
     const anchor = dir > 0 ? left : right;
-    const rx = scope.horizontalPixelRatio || 1, ry = scope.verticalPixelRatio || 1;
     const paneH = this.chart.panes?.()[0]?.getHeight?.();
     const height = (scope.bitmapSize?.height || (Number.isFinite(paneH) ? paneH * ry : 400 * ry)) / ry;
     const box = (ax, ay, bx, by) => {
@@ -1392,7 +1576,7 @@ export class DrawingLayer {
       ctx.fillStyle = rgba(cfg.bgColor || cfg.box, 0.12);
       ctx.fillRect(...box(left, 0, right, height));
     }
-    if (cfg.histBox && profile.points.length) {
+    if (d.showBorder !== false && cfg.histBox && profile.points.length) {
       const yTop = this._y(profile.points[profile.points.length - 1].high);
       const yBot = this._y(profile.points[0].low);
       if (yTop != null && yBot != null) {
@@ -1427,24 +1611,36 @@ export class DrawingLayer {
       }
     }
 
+    const rowGap = profile.points?.length ? (profile.max - profile.min) / profile.points.length : 0;
     const levels = [
-      [cfg.poc, profile.poc, cfg.pocColor, t('draw.vp.poc') + (profile.timeAtPrice ? ` · ${t('draw.vp.noVolume')}` : '')],
-      [cfg.vah, profile.vah, cfg.vahColor, t('draw.vp.vah')],
-      [cfg.val, profile.val, cfg.valColor, t('draw.vp.val')],
+      [cfg.poc, profile.poc, cfg.pocColor, t('draw.vp.poc') + (profile.timeAtPrice ? ` · ${t('draw.vp.noVolume')}` : ''), [4 * rx, 3 * rx], 1.5],
+      [cfg.vah, profile.vah, cfg.vahColor, t('draw.vp.vah'), [4 * rx, 3 * rx], 1],
+      [cfg.val, profile.val, cfg.valColor, t('draw.vp.val'), [4 * rx, 3 * rx], 1],
     ];
-    ctx.lineWidth = 1;
-    for (const [on, price, color, label] of levels) {
+    if (cfg.hvn && Array.isArray(profile.hvn)) {
+      for (const n of profile.hvn) {
+        if (Math.abs(n.price - profile.poc) <= rowGap * 0.6) continue;
+        levels.push([true, n.price, cfg.hvnColor || '#F59E0B', 'HVN', [6 * rx, 3 * rx], 1]);
+      }
+    }
+    if (cfg.lvn && Array.isArray(profile.lvn)) {
+      for (const n of profile.lvn) {
+        levels.push([true, n.price, cfg.lvnColor || '#A855F7', 'LVN', [2 * rx, 4 * rx], 1]);
+      }
+    }
+    for (const [on, price, color, label, dash, lw] of levels) {
       if (!on) continue;
       const y = this._y(price);
       if (y == null) continue;
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
-      ctx.setLineDash([4 * rx, 3 * rx]);
+      ctx.lineWidth = lw;
+      ctx.setLineDash(dash);
       line(left, y, right, y);
       ctx.setLineDash([]);
-      // Labels go on the open side, opposite the bars. Convert to bitmap space (× pixel ratio) so
-      // they stay next to their lines at HiDPI scaling — the line() helper already scales by rx.
-      ctx.fillText(`${label} ${this.formatPrice(price)}`, dir > 0 ? (right + 5) * rx : (left - 5) * rx, y * ry);
+      if (cfg.priceLabels !== false) {
+        ctx.fillText(`${label} ${this.formatPrice(price)}`, dir > 0 ? (right + 5) * rx : (left - 5) * rx, y * ry);
+      }
     }
   }
 
@@ -1541,7 +1737,11 @@ export class DrawingLayer {
     }
     const x1 = this._x(d.p1.time), y1 = this._y(d.p1.price);
     const x2 = this._x(d.p2.time), y2 = this._y(d.p2.price);
-    if (y1 == null) return;
+    const yIndependent = !!TOOLS[d.type]?.vp || d.type === 'vline' || d.type === 'dateRange'
+      || d.type === 'fibTimeZone' || d.type === 'cyclicLines' || d.type === 'vwap'
+      || d.type === 'sessionHL' || d.type === 'prevDayHL' || d.type === 'prevWeekHL'
+      || d.type === 'prevMonthHL' || d.type === 'ohlcLevels';
+    if (y1 == null && !yIndependent) return;
     ctx.lineWidth = 2;
     ctx.strokeStyle = d.color;
     ctx.fillStyle = d.color;
@@ -1647,7 +1847,7 @@ export class DrawingLayer {
         if (ctx.roundRect) ctx.roundRect(box.left, box.top, width, height, 4);
         else ctx.rect(box.left, box.top, width, height);
         ctx.fill();
-        ctx.stroke();
+        if (d.showBorder !== false) ctx.stroke();
 
         ctx.fillStyle = this.theme.strong || this.theme.text || '#FFFFFF';
         ctx.textAlign = 'left';
@@ -1677,8 +1877,14 @@ export class DrawingLayer {
       default: {
         if (TOOLS[d.type]?.vp) {
           drawVolumeProfile(ctx, size, d, this.bars, (t) => this._x(t), (p) => this._y(p), rgba);
-        } else {
+          if (active) for (const [, hx, hy] of this._handles(d)) this._handle(ctx, hx, hy, d.color);
+          return;
+        }
+        const coreTwoPoint = ['trend', 'ray', 'extended', 'arrow', 'rect', 'channel', 'fib', 'measure', 'long', 'short'].includes(d.type);
+        if (!coreTwoPoint) {
           drawExtraTool(ctx, size, d, this.bars, (t) => this._x(t), (p) => this._y(p), rgba, this.theme, fixed);
+          if (active) for (const [, hx, hy] of this._handles(d)) this._handle(ctx, hx, hy, d.color);
+          return;
         }
         break;
       }
@@ -1712,8 +1918,10 @@ export class DrawingLayer {
         const w = Math.max(0, right - left);
         ctx.fillStyle = d.fillColor ? rgba(d.fillColor, 0.22) : rgba(d.color, 0.15);
         ctx.fillRect(left, top, w, h);
-        ctx.lineWidth = Number.isFinite(d.lineWidth) ? d.lineWidth : ctx.lineWidth;
-        ctx.strokeRect(left, top, w, h);
+        if (d.showBorder !== false) {
+          ctx.lineWidth = Number.isFinite(d.lineWidth) ? d.lineWidth : ctx.lineWidth;
+          ctx.strokeRect(left, top, w, h);
+        }
         if (d.midline) {
           ctx.save();
           ctx.setLineDash([5, 4]);
@@ -1750,13 +1958,19 @@ export class DrawingLayer {
         const off = d.p3.price - this._linePriceAt(d.p1, d.p2, d.p3.time);
         const ya = this._y(d.p1.price + off), yb = this._y(d.p2.price + off);
         if (ya == null || yb == null) break;
-        ctx.fillStyle = rgba(d.color, 0.12);
+        ctx.fillStyle = rgba(d.fillColor || d.color, 0.12);
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x2, yb); ctx.lineTo(x1, ya); ctx.closePath(); ctx.fill();
-        line(x1, y1, x2, y2);
-        line(x1, ya, x2, yb);
-        ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
-        line(x1, (y1 + ya) / 2, x2, (y2 + yb) / 2);
-        ctx.setLineDash([]);
+        if (d.showBorder !== false) {
+          line(x1, y1, x2, y2);
+          line(x1, ya, x2, yb);
+        }
+        if (d.midline !== false) {
+          ctx.save();
+          ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+          ctx.strokeStyle = d.midColor || d.color;
+          line(x1, (y1 + ya) / 2, x2, (y2 + yb) / 2);
+          ctx.restore();
+        }
         break;
       }
       case 'fib': {
@@ -1825,13 +2039,15 @@ export class DrawingLayer {
         ctx.fillRect(left, Math.min(y1, y2), w, Math.abs(y2 - y1));
         ctx.fillStyle = 'rgba(236, 82, 70, 0.10)';
         ctx.fillRect(left, Math.min(y1, y3), w, Math.abs(y3 - y1));
-        ctx.strokeStyle = '#8E8A82';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([2, 4]);
-        line(left, y1, left + w, y1);
-        ctx.strokeStyle = '#34B886'; line(left, y2, left + w, y2);
-        ctx.strokeStyle = '#EC5246'; line(left, y3, left + w, y3);
-        ctx.setLineDash([]);
+        if (d.showBorder !== false) {
+          ctx.strokeStyle = '#8E8A82';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 4]);
+          line(left, y1, left + w, y1);
+          ctx.strokeStyle = '#34B886'; line(left, y2, left + w, y2);
+          ctx.strokeStyle = '#EC5246'; line(left, y3, left + w, y3);
+          ctx.setLineDash([]);
+        }
         const entry = d.p1.price, target = d.p2.price, stop = stopPrice;
         const pct = (p) => `${p >= entry ? '+' : ''}${fixed(((p - entry) / entry) * 100, 2)}%`;
         const rr = Math.abs(stop - entry) ? Math.abs(target - entry) / Math.abs(stop - entry) : 0;
@@ -1845,14 +2061,7 @@ export class DrawingLayer {
         this._label(ctx, t(d.type === 'long' ? 'draw.longRR' : 'draw.shortRR', { rr: fixed(rr, 2) }), cx, y1, '#34373C');
         break;
       }
-      default: {
-        if (TOOLS[d.type]?.vp) {
-          drawVolumeProfile(ctx, size, d, this.bars, (t) => this._x(t), (p) => this._y(p), rgba);
-        } else {
-          drawExtraTool(ctx, size, d, this.bars, (t) => this._x(t), (p) => this._y(p), rgba, this.theme, fixed);
-        }
-        break;
-      }
+      default: break;
     }
     this._drawLineLabel(ctx, d, size);
     if (active) for (const [, hx, hy] of this._handles(d)) this._handle(ctx, hx, hy, d.color);

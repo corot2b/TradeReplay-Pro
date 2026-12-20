@@ -245,5 +245,32 @@ export class VolumeProfileLayer {
         ctx.fillText(`${label} ${fmt(price)}`, dir > 0 ? x + maxW + 5 : x - maxW - 5, y);
       }
     }
+    const drawNode = (price, color, label, dash) => {
+      const y = series.priceToCoordinate(price);
+      if (y == null) return;
+      ctx.strokeStyle = color;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      ctx.moveTo(xFrom, y);
+      ctx.lineTo(xTo, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (cfg.labels) {
+        ctx.fillStyle = color;
+        ctx.fillText(`${label} ${fmt(price)}`, dir > 0 ? x + maxW + 5 : x - maxW - 5, y);
+      }
+    };
+    const rowGap = prof.points?.length ? (prof.max - prof.min) / prof.points.length : 0;
+    if (cfg.hvn && Array.isArray(prof.hvn)) {
+      for (const n of prof.hvn) {
+        if (Math.abs(n.price - prof.poc) <= rowGap * 0.6) continue;
+        drawNode(n.price, cfg.hvnColor || '#F59E0B', 'HVN', [6, 3]);
+      }
+    }
+    if (cfg.lvn && Array.isArray(prof.lvn)) {
+      for (const n of prof.lvn) {
+        drawNode(n.price, cfg.lvnColor || '#A855F7', 'LVN', [2, 4]);
+      }
+    }
   }
 }

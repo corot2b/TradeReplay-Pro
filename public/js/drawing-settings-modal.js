@@ -45,12 +45,22 @@ function renderBody() {
         <input type="color" class="ds-swatch" data-ds="fillColor" value="${esc(bgColor)}" aria-label="Background color">
       </div>
       <div class="ds-row">
-        <span>Price labels</span>
-        <input type="checkbox" class="ds-check" data-ds="priceLabels"${d.priceLabels ? ' checked' : ''}>
+        <label class="ds-row-left">
+          <input type="checkbox" class="ds-check" data-ds="showBorder"${d.showBorder !== false ? ' checked' : ''}>
+          <span>Border / Boundary</span>
+        </label>
       </div>
       <div class="ds-row">
-        <span>Time labels</span>
-        <input type="checkbox" class="ds-check" data-ds="timeLabels"${d.timeLabels ? ' checked' : ''}>
+        <label class="ds-row-left">
+          <input type="checkbox" class="ds-check" data-ds="priceLabels"${d.priceLabels ? ' checked' : ''}>
+          <span>Price labels</span>
+        </label>
+      </div>
+      <div class="ds-row">
+        <label class="ds-row-left">
+          <input type="checkbox" class="ds-check" data-ds="timeLabels"${d.timeLabels ? ' checked' : ''}>
+          <span>Time labels</span>
+        </label>
       </div>
     `;
   }
@@ -138,6 +148,11 @@ function ensure() {
       state.drawing.extendLeft = v === 'left' || v === 'both';
       state.drawing.extendRight = v === 'right' || v === 'both';
       state.onChange?.(state.drawing);
+    } else if (k && state.drawing) {
+      if (e.target.type === 'checkbox') state.drawing[k] = e.target.checked;
+      else if (k === 'lineWidth' || k === 'size') state.drawing[k] = Number(e.target.value);
+      else state.drawing[k] = e.target.value;
+      state.onChange?.(state.drawing);
     } else if (e.target.dataset.dsCoord && state.drawing) {
       const [pt, f] = e.target.dataset.dsCoord.split('.');
       const num = Number(e.target.value);
@@ -158,6 +173,7 @@ function ensure() {
       state.onChange?.(state.drawing);
       closeDrawingSettingsModal();
     } else if (act === 'reset' && state.drawing) {
+      state.drawing.showBorder = true;
       state.drawing.extendLeft = false;
       state.drawing.extendRight = false;
       state.drawing.midline = false;

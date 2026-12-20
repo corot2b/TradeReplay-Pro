@@ -72,9 +72,11 @@ function renderStyle(c) {
     ${checkRow('vah', 'VAH', c.vah, 'vahColor', c.vahColor)}
     ${checkRow('val', 'VAL', c.val, 'valColor', c.valColor)}
     ${checkRow('poc', 'POC', c.poc, 'pocColor', c.pocColor)}
+    ${checkRow('hvn', 'HVN (High Volume Node)', c.hvn, 'hvnColor', c.hvnColor)}
+    ${checkRow('lvn', 'LVN (Low Volume Node)', c.lvn, 'lvnColor', c.lvnColor)}
     ${checkRow('devPoc', 'Developing Poc', c.devPoc, 'devPocColor', c.devPocColor)}
     ${checkRow('devVa', 'Developing VA', c.devVa, 'devVaColor', c.devVaColor)}
-    ${checkRow('histBox', 'Histogram Box', c.histBox, 'histBoxColor', c.histBoxColor)}
+    ${checkRow('histBox', 'Histogram Box / Border', c.histBox, 'histBoxColor', c.histBoxColor)}
     ${checkRow('showBg', 'Background', c.showBg, 'bgColor', c.bgColor)}
     ${checkRow('priceLabels', 'Labels on price scale', c.priceLabels)}
   `;
@@ -124,7 +126,7 @@ function render() {
 
 function commit(patch) {
   panel.cfg = vpOf({ vp: { ...panel.cfg, ...patch } });
-  panel.onChange?.(panel.cfg);
+  panel.onChange?.({ ...panel.cfg });
 }
 
 function ensurePanel() {
@@ -162,7 +164,11 @@ function ensurePanel() {
       }
       return;
     }
-    if (!key || e.target.type === 'color') return;
+    if (!key) return;
+    if (e.target.type === 'color') {
+      commit({ [key]: e.target.value });
+      return;
+    }
     if (key === 'width' || key === 'rows' || key === 'ticks' || key === 'vaPercent') {
       const input = e.target;
       const num = Number(input.value);

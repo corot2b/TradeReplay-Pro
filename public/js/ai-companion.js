@@ -5,7 +5,7 @@
 import { apiUrl, dataMode, isRemoteServer } from './env.js';
 import { getAuthHeaders } from './backend-sync.js';
 import { aiVaultFetch } from './ai-vault-client.js';
-import { probeWebTtsAssets, synthesizeLocalWeb } from './kitten-tts-web.js';
+import { prewarmWebTts, probeWebTtsAssets, synthesizeLocalWeb } from './kitten-tts-web.js';
 
 const PRESET_MODELS = [
   ['openrouter/free', 'OpenRouter Free (Default)'],
@@ -250,7 +250,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     listening: false,
     greetSpoken: false,
     confirmReset: false,
-    vault: { exists: false, unlocked: false, hasKey: false, keySource: 'none', keyMask: null, model: 'openrouter/free', traderName: '', language: 'auto', messageCount: 0, notesCount: 0 },
+    vault: { exists: false, unlocked: false, hasKey: false, keySource: 'none', keyMask: null, model: 'openrouter/free', traderName: '', language: 'en', messageCount: 0, notesCount: 0 },
     messages: [],
     notes: [],
     greeting: '',
@@ -281,6 +281,9 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   let lastNoSlAlertAt = 0;
   let lastChartSig = '';
   let lastDrawCount = null;
+  let lastViewName = '';
+  let lastPosCount = null;
+  let lastReplayPlaying = null;
   let checkInBusy = false;
 
   const loadVoices = () => {
@@ -1256,9 +1259,9 @@ export function initAiCompanion({ getContext, runAction } = {}) {
             <div class="bf-ai-field">
               <label for="bf-v-lang">Language Style</label>
               <select id="bf-v-lang" name="language">
+                <option value="en" ${(v.language || 'en') === 'en' ? 'selected' : ''}>English (Default)</option>
                 <option value="auto" ${v.language === 'auto' ? 'selected' : ''}>Auto (match my message)</option>
-                <option value="hinglish" ${v.language === 'hinglish' ? 'selected' : ''}>Hinglish (Hindi + English)</option>
-                <option value="en" ${v.language === 'en' ? 'selected' : ''}>English</option>
+                <option value="hinglish" ${v.language === 'hinglish' ? 'selected' : ''}>Hinglish</option>
               </select>
             </div>
             <button type="submit" class="bf-ai-btn-primary">Create Encrypted Vault</button>
@@ -1326,9 +1329,9 @@ export function initAiCompanion({ getContext, runAction } = {}) {
           <div class="bf-ai-field">
             <label for="bf-v-upd-lang">Language Style</label>
             <select id="bf-v-upd-lang" name="language">
+              <option value="en" ${(v.language || 'en') === 'en' ? 'selected' : ''}>English (Default)</option>
               <option value="auto" ${v.language === 'auto' ? 'selected' : ''}>Auto (match my message)</option>
-              <option value="hinglish" ${v.language === 'hinglish' ? 'selected' : ''}>Hinglish (Hindi + English)</option>
-              <option value="en" ${v.language === 'en' ? 'selected' : ''}>English</option>
+              <option value="hinglish" ${v.language === 'hinglish' ? 'selected' : ''}>Hinglish</option>
             </select>
           </div>
           <button type="submit" class="bf-ai-btn-primary">Save Encrypted Settings</button>
@@ -1586,7 +1589,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
             passcode: String(fd.get('passcode') || ''),
             apiKey: String(fd.get('apiKey') || ''),
             model: String(fd.get('model') || 'openrouter/free'),
-            language: String(fd.get('language') || 'auto'),
+            language: String(fd.get('language') || 'en'),
           },
         });
         state.vault = res.status;
@@ -1634,7 +1637,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
             apiKey: String(fd.get('apiKey') || '').trim() || undefined,
             model,
             traderName: String(fd.get('traderName') || ''),
-            language: String(fd.get('language') || 'auto'),
+            language: String(fd.get('language') || 'en'),
           },
         });
         state.vault = res.status;
@@ -1785,7 +1788,6 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   }
 
   async function refreshMemory(showStatus = false) {
-    if (!state.serverOk) return;
     state.memoryLoading = true;
     try {
       const res = await apiFetch('memory');
@@ -1858,10 +1860,21 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         ts: Date.now(),
         actions: actionResults,
       });
-      if (state.voiceOn && res.text) speakText(res.text);
       if (res.vaultStatus) state.vault = res.vaultStatus;
       if (Array.isArray(res.notes)) state.notes = res.notes;
       if (res.memory) state.memory = res.memory;
+      // Render message immediately first so UI updates in 0 ms, then kick off background voice synthesis.
+      clearInterval(thinkTimer);
+      thinkTimer = null;
+      state.thinkStartedAt = 0;
+      state.busy = false;
+      updateDot();
+      renderPanel();
+      if (state.voiceOn && res.text) {
+        const replyText = res.text;
+        setTimeout(() => { void speakText(replyText); }, 0);
+      }
+      return;
     } catch (err) {
       state.messages.push({ role: 'error', content: err.message || 'Could not reach Atlas.', ts: Date.now() });
       if (err.code === 'missing_api_key') state.tab = 'vault';
@@ -1885,16 +1898,25 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   }
 
   async function triggerProactiveCheckIn(eventType, eventDetail = '') {
-    if (!state.proactiveOn || !state.serverOk || !state.vault.hasKey || state.busy || checkInBusy || state.speaking) return;
+    if (!state.proactiveOn || state.busy || checkInBusy || state.speaking) return;
     const now = Date.now();
-    const minGap = eventType === 'open_no_sl' ? 45000 : 80000;
+    const minGap = eventType === 'open_no_sl'
+      ? 45000
+      : eventType === 'idle'
+        ? 180000
+        : 12000;
     if (now - lastCheckInAt < minGap) return;
     lastCheckInAt = now;
     checkInBusy = true;
     try {
       const res = await apiFetch('companion/checkin', {
         method: 'POST',
-        body: { eventType, eventDetail, appContext: safeContext() },
+        body: {
+          eventType,
+          eventDetail,
+          language: state.vault?.language || 'en',
+          appContext: safeContext(),
+        },
       });
       if (!res?.text) return;
       state.messages.push({ role: 'assistant', content: res.text, model: 'Atlas · Check-in', ts: Date.now() });
@@ -1904,8 +1926,9 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       } else {
         showGreetingBubble(res.text, { force: true });
       }
-      if (state.voiceOn && (eventType === 'open_no_sl' || state.open)) {
-        speakText(res.text);
+      if (state.voiceOn && state.proactiveOn) {
+        const line = res.text;
+        setTimeout(() => { void speakText(line); }, 0);
       }
     } catch { /* silent */ }
     finally { checkInBusy = false; }
@@ -1966,20 +1989,20 @@ export function initAiCompanion({ getContext, runAction } = {}) {
           method: 'POST',
           body: { appContext: safeContext() },
         });
-        state.greeting = greet.text || 'Hey! I\'m Atlas — ready to check your chart levels?';
+        state.greeting = greet.text || 'Hey! I\'m Atlas — want me to mark chart levels or review a setup?';
         if (greet.vaultStatus) state.vault = greet.vaultStatus;
         showGreetingBubble(state.greeting);
       }
       updateDot();
       if (state.open) renderPanel();
     } catch {
-      state.greeting = 'Hey! Click here to open Atlas or set up your encrypted OpenRouter vault.';
+      state.greeting = 'Hey! Open Atlas — I can inspect the chart and draw levels for you.';
       if (showBubble) showGreetingBubble(state.greeting);
       updateDot();
     }
   }
 
-  // Keep live context pill fresh & run proactive watcher every 8s.
+  // Keep live context pill fresh & react in voice whenever the trader does anything (2.5s lightweight poll).
   setInterval(() => {
     if (state.open) {
       const pill = panelEl.querySelector('#bf-ai-ctx-pill');
@@ -1987,21 +2010,36 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     }
     const ctx = safeContext();
     if (!ctx) return;
+    const viewName = ctx.view || '';
     const sym = ctx.chart?.symbol || '';
     const tf = ctx.chart?.tf || '';
     const sig = sym && tf ? `${sym}|${tf}` : '';
     const drawings = Array.isArray(ctx.chart?.drawings) ? ctx.chart.drawings : [];
     const userDrawings = drawings.filter((d) => !d.aiAdded);
     const openPos = Array.isArray(ctx.openPositions) ? ctx.openPositions : [];
+    const replayPlaying = Boolean(ctx.chart?.replayActive && ctx.chart?.replayPlaying);
 
-    // Urgent check: open position with no Stop Loss
+    // 1. Urgent check: open position with no Stop Loss
     const noSl = openPos.find((p) => p.sl == null || Number(p.sl) <= 0);
     if (noSl && Date.now() - lastNoSlAlertAt > 90000) {
       lastNoSlAlertAt = Date.now();
+      lastPosCount = openPos.length;
       void triggerProactiveCheckIn('open_no_sl', `${noSl.side} ${noSl.symbol}`);
       return;
     }
-    // New user drawing added on chart
+
+    // 2. Trade opened or closed
+    if (lastPosCount !== null && openPos.length !== lastPosCount) {
+      const opened = openPos.length > lastPosCount;
+      const latest = openPos[openPos.length - 1];
+      lastPosCount = openPos.length;
+      const detail = opened && latest ? `${latest.side} ${latest.symbol}` : '';
+      void triggerProactiveCheckIn(opened ? 'position_opened' : 'position_closed', detail);
+      return;
+    }
+    lastPosCount = openPos.length;
+
+    // 3. New user drawing added on chart
     if (lastDrawCount !== null && userDrawings.length > lastDrawCount) {
       const newest = userDrawings[userDrawings.length - 1];
       const detail = newest ? `${newest.type}${newest.price != null ? ` @ ${newest.price}` : ''}` : '';
@@ -2010,21 +2048,44 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       return;
     }
     lastDrawCount = userDrawings.length;
-    // Chart symbol/timeframe changed
+
+    // 4. Chart symbol/timeframe changed
     if (lastChartSig && sig && sig !== lastChartSig) {
       lastChartSig = sig;
       void triggerProactiveCheckIn('chart_changed', `${sym} ${tf}`);
       return;
     }
     if (sig) lastChartSig = sig;
-    // Gentle idle check-in after 3 minutes of quiet time on chart
+
+    // 5. Replay started or paused
+    if (lastReplayPlaying !== null && ctx.chart?.replayActive && replayPlaying !== lastReplayPlaying) {
+      lastReplayPlaying = replayPlaying;
+      void triggerProactiveCheckIn('replay_toggled', replayPlaying ? 'play' : 'pause');
+      return;
+    }
+    lastReplayPlaying = replayPlaying;
+
+    // 6. Switched workspace view (Desk / Sessions / Analytics / Journal / Chart...)
+    if (lastViewName && viewName && viewName !== lastViewName) {
+      lastViewName = viewName;
+      void triggerProactiveCheckIn('view_changed', viewName);
+      return;
+    }
+    if (viewName) lastViewName = viewName;
+
+    // 7. Gentle idle check-in after 3 minutes of quiet time on chart
     if (Date.now() - lastCheckInAt > 180000 && ctx.view === 'chart') {
       void triggerProactiveCheckIn('idle');
     }
-  }, 8000);
+  }, 2500);
 
-  // Load Atlas greeting & vault status silently without covering dashboard cards on open.
-  setTimeout(() => { void refreshGreeting(false); void refreshTtsVoices(); void refreshMemory(); }, 1300);
+  // Load Atlas greeting & vault status silently, then pre-warm the background TTS worker so first voice reply never lags.
+  setTimeout(() => { void refreshGreeting(false); void refreshTtsVoices(); void refreshMemory(); }, 1200);
+  setTimeout(() => {
+    if (state.voiceOn && state.ttsEngine === 'local' && state.ttsBackend === 'wasm') {
+      void prewarmWebTts();
+    }
+  }, 3500);
   if (state.wakeOn) setTimeout(() => startWakeWord(), 1800);
 
   // Expose live hooks for Settings sync, Dashboard pulse, Analytics, voice audition, and keyboard navigation.

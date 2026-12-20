@@ -17,7 +17,6 @@ test('AIVault encrypts API key, chat history, and notes on disk with no plaintex
       apiKey: 'sk-or-v1-testsecret9876543210',
       model: 'openrouter/free',
       traderName: 'Sabir',
-      language: 'hinglish',
     });
     assert.equal(st.unlocked, true);
     assert.equal(st.hasKey, true);
@@ -49,7 +48,7 @@ test('AIVault encrypts API key, chat history, and notes on disk with no plaintex
     assert.throws(() => v2.unlock('wrong-pass'), /Incorrect vault passcode/);
     const unlocked = v2.unlock('super-secret-99');
     assert.equal(unlocked.status.traderName, 'Sabir');
-    assert.equal(unlocked.status.language, 'hinglish');
+    assert.equal(unlocked.status.language, 'en');
     assert.equal(unlocked.messages.length, 2);
     assert.equal(unlocked.notes.length, 1);
     assert.equal(unlocked.notes[0].text, 'Always wait for candle close at H4 support');
@@ -121,9 +120,12 @@ test('formatAppContext and buildLocalGreeting summarize live chart state cleanly
   assert.match(formatted, /BINANCE:BTCUSDT/);
   assert.match(formatted, /46200/);
   assert.match(formatted, /nearby wick touches: 3/);
-  const greet = buildLocalGreeting({ traderName: 'Sabir', language: 'hinglish', appContext: ctx });
+  const greet = buildLocalGreeting({ traderName: 'Sabir', appContext: ctx });
   assert.match(greet, /Sabir/);
   assert.match(greet, /BTCUSDT/);
+  assert.match(greet, /I'm Atlas/);
+  const hiGreet = buildLocalGreeting({ traderName: 'Sabir', language: 'hinglish', appContext: ctx });
+  assert.match(hiGreet, /Main Atlas hoon/);
 });
 
 test('parseCompanionActions supports full-app session, replay, trading, strategy, and journal actions', () => {
@@ -206,12 +208,35 @@ test('AIService.status accepts unlocked vault key override for Analytics Ask AI'
   assert.equal(withVaultKey.model, 'google/gemini-2.5-flash');
 });
 
-test('buildLocalCheckIn generates sharp coaching nudges for open_no_sl, draw_added, chart_changed, and idle', () => {
+test('buildLocalCheckIn defaults to English and supports Hinglish and all activity events', async () => {
   const ctx = { view: 'chart', chart: { symbol: 'BINANCE:BTCUSDT', tf: '1h', lastBar: { close: 92450 } } };
   assert.match(buildLocalCheckIn({ eventType: 'open_no_sl', appContext: ctx }), /no Stop Loss/i);
+  assert.match(buildLocalCheckIn({ eventType: 'open_no_sl', language: 'hinglish', appContext: ctx }), /bina Stop Loss/i);
+  assert.match(buildLocalCheckIn({ eventType: 'open_no_sl', language: 'auto', appContext: ctx }), /no Stop Loss/i);
   assert.match(buildLocalCheckIn({ eventType: 'draw_added', eventDetail: 'hline @ 91800', language: 'hinglish', appContext: ctx }), /wick touches/i);
   assert.match(buildLocalCheckIn({ eventType: 'chart_changed', appContext: ctx }), /92450/);
+  assert.match(buildLocalCheckIn({ eventType: 'position_opened', eventDetail: 'long BTCUSDT', appContext: ctx }), /Trade entered/i);
+  assert.match(buildLocalCheckIn({ eventType: 'replay_toggled', eventDetail: 'play', appContext: ctx }), /Replay running/i);
   assert.match(buildLocalCheckIn({ eventType: 'idle', traderName: 'Alex', appContext: ctx }), /Hey Atlas/);
+
+  const shared = await import('../public/js/ai-companion-shared.js');
+  assert.equal(shared.DEFAULT_AI_LANGUAGE, 'en');
+  assert.match(shared.buildLocalGreeting({ appContext: ctx }), /I'm Atlas/);
+  assert.match(shared.buildLocalGreeting({ language: 'auto', appContext: ctx }), /I'm Atlas/);
+  assert.match(shared.buildLocalGreeting({ language: 'hinglish', appContext: ctx }), /Main Atlas hoon/);
+  const parsed = shared.parseCompanionActions('Marked support.\n[[ACTION:{"type":"draw_hline","price":91800,"label":"Support"}]]');
+  assert.equal(parsed.text, 'Marked support.');
+  assert.equal(parsed.actions.length, 1);
+  assert.equal(parsed.actions[0].type, 'draw_hline');
+  assert.equal(parsed.actions[0].price, 91800);
+  const ctxText = shared.formatAppContext({ view: 'chart', chart: { symbol: 'BINANCE:BTCUSDT', tf: '1h', lastBar: { open: 92000, high: 92600, low: 91900, close: 92450 } } });
+  assert.match(ctxText, /92450/);
+  const prompt = shared.buildClientCompanionPrompt({ ctxText });
+  assert.match(prompt, /crisp, concise English/i);
+  assert.match(prompt, /draw_circle/);
+  assert.match(prompt, /92450/);
+  const hiPrompt = shared.buildClientCompanionPrompt({ language: 'hinglish', ctxText });
+  assert.match(hiPrompt, /Hinglish/i);
 });
 
 test('extractWakeWordCommand matches Atlas wake phrases and separates command cleanly', () => {

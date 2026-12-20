@@ -6,6 +6,8 @@ import { strokeOf } from './stroke.js';
 
 export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) {
   const c = d.color || '#4FA3F7';
+  const fillCol = d.fillColor || c;
+  const showBorder = d.showBorder !== false;
   const stroke = strokeOf(d);
   const x1 = d.p1 ? xOf(d.p1.time) : null;
   const y1 = d.p1 ? yOf(d.p1.price) : null;
@@ -84,13 +86,15 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       const ry1d = yOf(intercept - std);
       const ry2d = yOf(intercept + slope * (n - 1) - std);
       if (rx1 == null || rx2 == null) break;
-      ctx.fillStyle = rgba(c, 0.1);
+      ctx.fillStyle = rgba(fillCol, 0.1);
       ctx.beginPath();
       ctx.moveTo(rx1, ry1u); ctx.lineTo(rx2, ry2u);
       ctx.lineTo(rx2, ry2d); ctx.lineTo(rx1, ry1d);
       ctx.closePath(); ctx.fill();
-      line(rx1, ry1u, rx2, ry2u);
-      line(rx1, ry1d, rx2, ry2d);
+      if (showBorder) {
+        line(rx1, ry1u, rx2, ry2u);
+        line(rx1, ry1d, rx2, ry2d);
+      }
       ctx.setLineDash([4, 4]);
       line(rx1, ry1, rx2, ry2);
       ctx.setLineDash(stroke.dash);
@@ -99,25 +103,37 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
     case 'flatChannel': {
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
       const yFlat = y3 != null ? y3 : y1;
-      ctx.fillStyle = rgba(c, 0.12);
+      ctx.fillStyle = rgba(fillCol, 0.12);
       ctx.beginPath();
       ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
       ctx.lineTo(x2, yFlat); ctx.lineTo(x1, yFlat);
       ctx.closePath(); ctx.fill();
-      line(x1, y1, x2, y2);
-      line(x1, yFlat, x2, yFlat);
+      if (showBorder) {
+        line(x1, y1, x2, y2);
+        line(x1, yFlat, x2, yFlat);
+      }
+      if (d.midline) {
+        ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = d.midColor || c; ctx.lineWidth = 1;
+        line(x1, (y1 + yFlat) / 2, x2, (y2 + yFlat) / 2); ctx.restore();
+      }
       break;
     }
     case 'disjointChannel': {
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
       const dy = y3 != null ? y3 - y1 : 40;
-      ctx.fillStyle = rgba(c, 0.1);
+      ctx.fillStyle = rgba(fillCol, 0.1);
       ctx.beginPath();
       ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
       ctx.lineTo(x2, y2 + dy); ctx.lineTo(x1, y1 + dy);
       ctx.closePath(); ctx.fill();
-      line(x1, y1, x2, y2);
-      line(x1, y1 + dy, x2, y2 + dy);
+      if (showBorder) {
+        line(x1, y1, x2, y2);
+        line(x1, y1 + dy, x2, y2 + dy);
+      }
+      if (d.midline) {
+        ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = d.midColor || c; ctx.lineWidth = 1;
+        line(x1, y1 + dy / 2, x2, y2 + dy / 2); ctx.restore();
+      }
       break;
     }
     case 'pitchfork':
@@ -222,22 +238,22 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
     case 'rotatedRect': {
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
       const h = y3 != null ? y3 - y1 : 40;
-      ctx.fillStyle = rgba(c, 0.14);
+      ctx.fillStyle = rgba(fillCol, 0.14);
       ctx.beginPath();
       ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
       ctx.lineTo(x2, y2 + h); ctx.lineTo(x1, y1 + h);
-      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.closePath(); ctx.fill(); if (showBorder) ctx.stroke();
       break;
     }
     case 'circle': {
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
       const r = Math.max(12, Math.hypot(x2 - x1, y2 - y1));
-      ctx.fillStyle = rgba(c, d.aiAdded ? 0.10 : 0.14);
+      ctx.fillStyle = rgba(fillCol, d.aiAdded ? 0.10 : 0.14);
       ctx.lineWidth = d.aiAdded ? Math.max(2, stroke.width) : stroke.width;
       ctx.beginPath();
       ctx.arc(x1, y1, r, 0, Math.PI * 2);
-      ctx.fill(); ctx.stroke();
-      if (d.aiAdded) {
+      ctx.fill(); if (showBorder) ctx.stroke();
+      if (showBorder && d.aiAdded) {
         ctx.save();
         ctx.setLineDash([4, 3]);
         ctx.strokeStyle = rgba(c, 0.55);
@@ -258,8 +274,8 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.roundRect ? ctx.roundRect(lx, ly, tw + 12, 18, 4) : ctx.rect(lx, ly, tw + 12, 18);
-        ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#F8FAFC';
+        ctx.fill(); if (showBorder) ctx.stroke();
+        ctx.fillStyle = d.textColor || '#F8FAFC';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(d.text, x1, ly + 9);
@@ -278,7 +294,7 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(x1, y1, s + 5, 0, Math.PI * 2);
-      ctx.fill(); ctx.stroke();
+      ctx.fill(); if (showBorder) ctx.stroke();
       // Bold crisp X mark
       ctx.strokeStyle = c;
       ctx.lineWidth = 2.6;
@@ -311,20 +327,20 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
       const rx = Math.abs(x2 - x1) || 10;
       const ry = Math.abs(y2 - y1) || 10;
-      ctx.fillStyle = rgba(c, 0.14);
+      ctx.fillStyle = rgba(fillCol, 0.14);
       ctx.beginPath();
       ctx.ellipse(x1, y1, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill(); ctx.stroke();
+      ctx.fill(); if (showBorder) ctx.stroke();
       break;
     }
     case 'triangle': {
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
       const tx = x3 ?? (x1 + x2) / 2;
       const ty = y3 ?? Math.min(y1, y2) - 40;
-      ctx.fillStyle = rgba(c, 0.14);
+      ctx.fillStyle = rgba(fillCol, 0.14);
       ctx.beginPath();
       ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(tx, ty);
-      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.closePath(); ctx.fill(); if (showBorder) ctx.stroke();
       break;
     }
     case 'polyline':
@@ -350,10 +366,12 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       });
       if (d.type === 'polygon') {
         ctx.closePath();
-        ctx.fillStyle = rgba(c, 0.14);
+        ctx.fillStyle = rgba(fillCol, 0.14);
         ctx.fill();
+        if (showBorder) ctx.stroke();
+      } else {
+        ctx.stroke();
       }
-      ctx.stroke();
       break;
     }
     case 'arrowMarker': {
@@ -371,12 +389,12 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
       const top = Math.min(y1, y2), bot = Math.max(y1, y2);
       const left = Math.min(x1, x2), w = Math.abs(x2 - x1) || 60;
-      ctx.fillStyle = rgba(c, 0.14);
+      ctx.fillStyle = rgba(fillCol, 0.14);
       ctx.fillRect(left, top, w, bot - top);
-      ctx.strokeRect(left, top, w, bot - top);
+      if (showBorder) ctx.strokeRect(left, top, w, bot - top);
       const dp = d.p2.price - d.p1.price;
       const pct = d.p1.price ? ((dp / d.p1.price) * 100).toFixed(2) : '0.00';
-      ctx.fillStyle = c;
+      ctx.fillStyle = d.textColor || c;
       ctx.font = '11px system-ui, sans-serif';
       ctx.fillText(`${dp >= 0 ? '+' : ''}${fixed(dp)} (${pct}%)`, left + 6, top + 16);
       break;
@@ -385,11 +403,11 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       if (x1 == null || x2 == null) break;
       const left = Math.min(x1, x2), w = Math.abs(x2 - x1) || 20;
       const top = Math.min(y1 ?? 40, y2 ?? 120), h = Math.max(40, Math.abs((y2 ?? 120) - (y1 ?? 40)));
-      ctx.fillStyle = rgba(c, 0.14);
+      ctx.fillStyle = rgba(fillCol, 0.14);
       ctx.fillRect(left, top, w, h);
-      ctx.strokeRect(left, top, w, h);
+      if (showBorder) ctx.strokeRect(left, top, w, h);
       const dt = Math.round(Math.abs(d.p2.time - d.p1.time) / 3600);
-      ctx.fillStyle = c;
+      ctx.fillStyle = d.textColor || c;
       ctx.font = '11px system-ui, sans-serif';
       ctx.fillText(`${dt}h`, left + 6, top + 16);
       break;
@@ -398,11 +416,11 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
       const left = Math.min(x1, x2), top = Math.min(y1, y2);
       const w = Math.abs(x2 - x1), h = Math.abs(y2 - y1);
-      ctx.fillStyle = rgba(c, 0.14);
+      ctx.fillStyle = rgba(fillCol, 0.14);
       ctx.fillRect(left, top, w, h);
-      ctx.strokeRect(left, top, w, h);
+      if (showBorder) ctx.strokeRect(left, top, w, h);
       const dp = d.p2.price - d.p1.price;
-      ctx.fillStyle = c;
+      ctx.fillStyle = d.textColor || c;
       ctx.font = '11px system-ui, sans-serif';
       ctx.fillText(`${dp >= 0 ? '+' : ''}${fixed(dp)}`, left + 6, top + 16);
       break;
@@ -429,11 +447,11 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       if (d.type !== 'anchoredText' && d.type !== 'emojiMarker') {
         ctx.setLineDash([]);
         ctx.lineWidth = 1;
-        ctx.fillStyle = rgba(d.type === 'stickyNote' ? '#FFEB3B' : (theme.bg || '#1e222d'), 0.9);
+        ctx.fillStyle = rgba(d.fillColor || (d.type === 'stickyNote' ? '#FFEB3B' : (theme.bg || '#1e222d')), 0.9);
         ctx.fillRect(x1, y1 - th, tw, th);
-        ctx.strokeRect(x1, y1 - th, tw, th);
+        if (showBorder) ctx.strokeRect(x1, y1 - th, tw, th);
       }
-      ctx.fillStyle = d.type === 'stickyNote' ? '#111' : c;
+      ctx.fillStyle = d.textColor || (d.type === 'stickyNote' ? '#111' : c);
       ctx.fillText(txt, x1 + 7, y1 - 6);
       break;
     }
@@ -447,7 +465,8 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
       const left = Math.min(x1, x2), top = Math.min(y1, y2);
       const w = Math.abs(x2 - x1), h = Math.abs(y2 - y1);
-      ctx.strokeRect(left, top, w, h);
+      if (d.fillColor) { ctx.fillStyle = rgba(d.fillColor, 0.1); ctx.fillRect(left, top, w, h); }
+      if (showBorder) ctx.strokeRect(left, top, w, h);
       for (const r of [0.25, 0.5, 0.75]) {
         line(left + w * r, top, left + w * r, top + h);
         line(left, top + h * r, left + w, top + h * r);
@@ -544,13 +563,19 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
     case 'liquidityZone': {
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
       const top = Math.min(y1, y2), bot = Math.max(y1, y2);
-      const left = Math.min(x1, x2);
-      ctx.fillStyle = rgba(c, 0.16);
-      ctx.fillRect(left, top, size.width - left, bot - top);
-      ctx.strokeRect(left, top, size.width - left, bot - top);
-      ctx.fillStyle = c;
+      const left = d.extendLeft ? 0 : Math.min(x1, x2);
+      const right = d.extendRight === false ? Math.max(x1, x2) : size.width;
+      const w = Math.max(0, right - left);
+      ctx.fillStyle = rgba(fillCol, 0.16);
+      ctx.fillRect(left, top, w, bot - top);
+      if (showBorder) ctx.strokeRect(left, top, w, bot - top);
+      if (d.midline) {
+        ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = d.midColor || c; ctx.lineWidth = 1;
+        line(left, (top + bot) / 2, right, (top + bot) / 2); ctx.restore();
+      }
+      ctx.fillStyle = d.textColor || c;
       ctx.font = '600 10.5px "IBM Plex Sans", system-ui, sans-serif';
-      ctx.fillText(d.text || d.type.toUpperCase(), left + 7, top + 13);
+      ctx.fillText(d.text || d.label || d.type.toUpperCase(), left + 7, top + 13);
       break;
     }
     case 'forecast':
@@ -561,9 +586,9 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
       const left = Math.min(x1, x2), top = Math.min(y1, y2);
       const w = Math.abs(x2 - x1) || 60, h = Math.abs(y2 - y1) || 40;
-      ctx.fillStyle = rgba(c, 0.12);
+      ctx.fillStyle = rgba(fillCol, 0.12);
       ctx.fillRect(left, top, w, h);
-      ctx.strokeRect(left, top, w, h);
+      if (showBorder) ctx.strokeRect(left, top, w, h);
       line(x1, y1, x2, y2);
       break;
     }

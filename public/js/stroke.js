@@ -42,6 +42,7 @@ export function dashFor(style, width) {
 export function strokeOf(d) {
   const style = STROKE_STYLES.includes(d?.style) ? d.style : 'solid';
   const fallback = DEFAULT_WIDTH[d?.type] ?? STROKE_WIDTH.default;
-  const width = Number.isFinite(d?.width) ? Math.max(STROKE_WIDTH.min, Math.min(STROKE_WIDTH.max, d.width)) : fallback;
+  const rawW = Number.isFinite(d?.width) ? d.width : (Number.isFinite(d?.lineWidth) ? d.lineWidth : fallback);
+  const width = Math.max(STROKE_WIDTH.min, Math.min(STROKE_WIDTH.max, rawW));
   return { style, width, dash: dashFor(style, width) };
 }

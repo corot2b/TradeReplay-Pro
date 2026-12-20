@@ -29,7 +29,7 @@ const sameName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'accent'
 // --- Drawing styles ----------------------------------------------------------------------------
 
 /** The fields that make a drawing's look. Its points, text, lock and id are not part of it. */
-export const STYLE_KEYS = ['color', 'style', 'width', 'size', 'labels', 'labelPos', 'fib', 'avwap', 'vp'];
+export const STYLE_KEYS = ['color', 'fillColor', 'style', 'width', 'lineWidth', 'showBorder', 'midline', 'midColor', 'size', 'labels', 'labelPos', 'fib', 'avwap', 'vp'];
 
 /**
  * A drawing's look, checked: it may come from storage, so anything odd is dropped and the tool's
@@ -39,8 +39,13 @@ export function cleanStyle(s) {
   const out = {};
   if (!s || typeof s !== 'object') return out;
   if (typeof s.color === 'string' && safeColor(s.color, null)) out.color = safeColor(s.color);
+  if (typeof s.fillColor === 'string' && safeColor(s.fillColor, null)) out.fillColor = safeColor(s.fillColor);
+  if (typeof s.midColor === 'string' && safeColor(s.midColor, null)) out.midColor = safeColor(s.midColor);
   if (STROKE_STYLES.includes(s.style)) out.style = s.style;
   if (Number.isFinite(s.width)) out.width = clampWidth(s.width);
+  if (Number.isFinite(s.lineWidth)) out.lineWidth = clampWidth(s.lineWidth);
+  if (typeof s.showBorder === 'boolean') out.showBorder = s.showBorder;
+  if (typeof s.midline === 'boolean') out.midline = s.midline;
   if (Number.isFinite(s.size)) out.size = Math.round(s.size);
   if (s.labels === false) out.labels = false;
   if (typeof s.labelPos === 'string' && s.labelPos.length <= 20) out.labelPos = s.labelPos;

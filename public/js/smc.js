@@ -57,7 +57,16 @@ const intParam = (v, def, lo, hi) => {
 export function smcCompute(bars, params = {}) {
   const n = bars.length;
   const lastIndex = Math.max(0, n - 1);
-  const out = { structure: [], obs: [], fvgs: [], liq: [], sweeps: [], swings: [], range: null, lastIndex };
+  const lastTime = n ? bars[lastIndex]?.time : null;
+  const activeDay = isNum(lastTime) ? Math.floor(lastTime / 86400) : null;
+  let dayStartIdx = 0;
+  if (activeDay != null) {
+    dayStartIdx = lastIndex;
+    while (dayStartIdx > 0 && isNum(bars[dayStartIdx - 1]?.time) && Math.floor(bars[dayStartIdx - 1].time / 86400) === activeDay) {
+      dayStartIdx--;
+    }
+  }
+  const out = { structure: [], obs: [], fvgs: [], liq: [], sweeps: [], swings: [], range: null, dayRange: null, lastIndex, activeDay, dayStartIdx };
   if (n < 5) return out;
 
   const len = intParam(params.swingLength, 10, 2, 100);
@@ -242,6 +251,26 @@ export function smcCompute(bars, params = {}) {
     };
   }
 
+  // Current active session day's dealing range (for currentDayOnly mode).
+  if (activeDay != null && dayStartIdx <= lastIndex) {
+    let dHigh = -Infinity, dLow = Infinity, dHighIdx = dayStartIdx, dLowIdx = dayStartIdx;
+    for (let i = dayStartIdx; i <= lastIndex; i++) {
+      const b = bars[i];
+      if (!b) continue;
+      if (isNum(b.high) && b.high > dHigh) { dHigh = b.high; dHighIdx = i; }
+      if (isNum(b.low) && b.low < dLow) { dLow = b.low; dLowIdx = i; }
+    }
+    if (isNum(dHigh) && isNum(dLow) && dHigh > dLow) {
+      out.dayRange = {
+        high: dHigh,
+        low: dLow,
+        eq: (dHigh + dLow) * 0.5,
+        highIdx: dHighIdx,
+        lowIdx: dLowIdx,
+      };
+    }
+  }
+
   return out;
 }
 
@@ -387,14 +416,17 @@ export class SMCOverlay {
     if (!frame) return;
     const { data, from, to, dark } = frame;
     const p = this.getParams?.() || {};
+    const currentDayOnly = p.currentDayOnly !== false;
+    const dayStart = currentDayOnly && isNum(data.dayStartIdx) ? data.dayStartIdx : 0;
     const ts = this.chart.timeScale();
     const barSpacing = ts.options()?.barSpacing || 6;
     const pad = barSpacing * 0.42;
 
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       // Active dealing-range Equilibrium (50%) + subtle Premium/Discount shading.
-      if (p.showEquilibrium !== false && data.range) {
-        const r = data.range;
+      const eqRange = currentDayOnly ? data.dayRange : data.range;
+      if (p.showEquilibrium !== false && eqRange) {
+        const r = eqRange;
         const startIdx = Math.min(r.highIdx, r.lowIdx);
         const x1 = Math.max(0, ts.logicalToCoordinate(startIdx) ?? 0);
         const yHigh = this.series.priceToCoordinate(r.high);
@@ -426,6 +458,7 @@ export class SMCOverlay {
 
       if (p.showFVG !== false) {
         for (const z of data.fvgs) {
+          if (currentDayOnly && z.start < dayStart) continue;
           if (z.filled && !p.showMitigated) continue;
           if (z.end < from || z.start > to) continue;
           const x1 = ts.logicalToCoordinate(z.start);
@@ -470,6 +503,8 @@ export class SMCOverlay {
     if (!frame) return;
     const { data, from, to, bg, dark } = frame;
     const p = this.getParams?.() || {};
+    const currentDayOnly = p.currentDayOnly !== false;
+    const dayStart = currentDayOnly && isNum(data.dayStartIdx) ? data.dayStartIdx : 0;
     const ts = this.chart.timeScale();
     const barSpacing = ts.options()?.barSpacing || 6;
 
@@ -504,6 +539,7 @@ export class SMCOverlay {
         let drawn = 0;
         for (let k = data.structure.length - 1; k >= 0 && drawn < MAX_VISIBLE_STRUCTURE; k--) {
           const e = data.structure[k];
+          if (currentDayOnly && e.to < dayStart) continue;
           if (e.to < from || e.from > to) continue;
           const x1 = ts.logicalToCoordinate(e.from);
           const x2 = ts.logicalToCoordinate(e.to);
@@ -547,6 +583,7 @@ export class SMCOverlay {
         ctx.lineWidth = 1;
         for (let k = data.liq.length - 1; k >= 0; k--) {
           const q = data.liq[k];
+          if (currentDayOnly && q.i2 < dayStart) continue;
           if (q.i2 < from || q.i1 > to) continue;
           const x1 = ts.logicalToCoordinate(q.i1);
           const x2 = ts.logicalToCoordinate(q.i2);
@@ -568,6 +605,7 @@ export class SMCOverlay {
         if (Array.isArray(data.sweeps)) {
           for (let k = data.sweeps.length - 1; k >= 0; k--) {
             const sw = data.sweeps[k];
+            if (currentDayOnly && sw.i < dayStart) continue;
             if (sw.i < from || sw.i > to) continue;
             const x = ts.logicalToCoordinate(sw.i);
             const y = this.series.priceToCoordinate(sw.price);
@@ -591,6 +629,7 @@ export class SMCOverlay {
         let count = 0;
         for (let k = data.swings.length - 1; k >= 0 && count < MAX_VISIBLE_SWINGS; k--) {
           const s = data.swings[k];
+          if (currentDayOnly && s.i < dayStart) continue;
           if (s.i < from || s.i > to) continue;
           const x = ts.logicalToCoordinate(s.i);
           const y = this.series.priceToCoordinate(s.price);

@@ -1283,6 +1283,8 @@ export class ChartView {
           color: updated.color,
           fillColor: updated.fillColor,
           lineWidth: updated.lineWidth,
+          width: updated.lineWidth,
+          showBorder: updated.showBorder,
           extendLeft: updated.extendLeft,
           extendRight: updated.extendRight,
           midline: updated.midline,

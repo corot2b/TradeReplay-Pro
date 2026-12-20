@@ -15,16 +15,27 @@ import {
   verifyKeyCheck,
 } from './vault-crypto.js';
 
+import {
+  CASUAL_CHAT_RE,
+  DEFAULT_AI_LANGUAGE,
+  ALLOWED_AI_LANGUAGES,
+  buildClientCompanionPrompt,
+  buildLocalCheckIn,
+  buildLocalGreeting,
+  formatAppContext,
+  parseCompanionActions,
+} from './ai-companion-shared.js';
+
 export const LOCAL_AI_VAULT_KEY = 'backframe.aiVault.v1';
 export const LOCAL_AI_VAULT_FORMAT = 'backframe-ai-vault-browser';
 const LOCAL_AI_VAULT_SESSION_KEY = 'backframe.aiVaultSession.v1';
 const LOCAL_AI_MEMORY_KEY = 'backframe.aiMemory.v1';
 const DEFAULT_MODEL = 'openrouter/free';
-const DEFAULT_LANGUAGE = 'auto';
+const DEFAULT_LANGUAGE = DEFAULT_AI_LANGUAGE;
 const MIN_PASSCODE_LEN = 6;
 const MAX_MESSAGES = 120;
 const MAX_NOTES = 60;
-const ALLOWED_LANGUAGES = new Set(['auto', 'hinglish', 'en']);
+const ALLOWED_LANGUAGES = ALLOWED_AI_LANGUAGES;
 const FALLBACK_HTTP_STATUSES = new Set([404, 405, 501]);
 
 function maskApiKey(key) {
@@ -243,7 +254,7 @@ export function createLocalAiVaultController({ storage } = {}) {
     return env;
   }
 
-  async function callOpenRouter({ messages, systemPrompt }) {
+  async function callOpenRouter({ messages, systemPrompt, preserveActions = false }) {
     if (!isUnlocked() || !data.openrouterApiKey) {
       throw makeError('Unlock your encrypted vault and add an OpenRouter API key first.', 400, 'missing_api_key');
     }
@@ -254,8 +265,9 @@ export function createLocalAiVaultController({ storage } = {}) {
         ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
         ...messages.slice(-14).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') })),
       ],
+      provider: { sort: 'latency' },
       temperature: 0.4,
-      max_tokens: 1400,
+      max_tokens: preserveActions ? 900 : 1400,
     };
     const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
@@ -277,12 +289,12 @@ export function createLocalAiVaultController({ storage } = {}) {
       : Array.isArray(rawContent)
         ? rawContent.map((p) => (typeof p === 'string' ? p : String(p?.text || ''))).join('')
         : '';
-    const text = rawText
-      .replace(/\[\[ACTION:[\s\S]*?\]\]/g, '')
-      .replace(/(?:^|\n|\s)ACTION:\{[^\n]*\}/g, '')
-      .replace(/(?:\[\[)?ACTION:\s*\{[\s\S]*$/g, '')
-      .replace(/<think>[\s\S]*?<\/think>/gi, '')
-      .trim();
+    if (preserveActions) {
+      const cleanedRaw = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      if (!cleanedRaw) throw makeError('OpenRouter returned an empty response. Try switching to another chat model.', 502);
+      return { text: cleanedRaw, model: out?.model || model };
+    }
+    const text = parseCompanionActions(rawText).text;
     if (!text) throw makeError('OpenRouter returned an empty response. Try switching to another chat model.', 502);
     return { text, model: out?.model || model };
   }
@@ -491,53 +503,104 @@ export function createLocalAiVaultController({ storage } = {}) {
     }
 
     if (cleanSub === 'companion/greet' && method === 'POST') {
-      const name = data?.traderName ? ` ${data.traderName}` : '';
+      const lang = body?.language || data?.language || DEFAULT_LANGUAGE;
       const hasKey = Boolean(isUnlocked() && data?.openrouterApiKey);
       return {
         text: hasKey
-          ? `Welcome back${name}. Your browser vault is unlocked and ready to review your chart or trades.`
-          : 'Open Atlas to add your OpenRouter API key in the encrypted browser vault.',
+          ? buildLocalGreeting({ traderName: data?.traderName || '', language: lang, appContext: body?.appContext || null })
+          : (lang === 'hinglish'
+            ? 'Atlas khol ke encrypted vault mein apni OpenRouter API key add karo — phir main chart dekh kar draw bhi karunga!'
+            : 'Open Atlas to add your OpenRouter API key in the encrypted vault.'),
         vaultStatus: getStatus(),
       };
     }
 
     if (cleanSub === 'companion/checkin' && method === 'POST') {
-      return { text: '', vaultStatus: getStatus() };
+      const lang = body?.language || data?.language || DEFAULT_LANGUAGE;
+      const text = buildLocalCheckIn({
+        eventType: body?.eventType || 'idle',
+        eventDetail: body?.eventDetail || '',
+        traderName: data?.traderName || '',
+        language: lang,
+        appContext: body?.appContext || null,
+      });
+      return { text, vaultStatus: getStatus() };
     }
 
     if (cleanSub === 'companion/chat' && method === 'POST') {
       const userText = String(body?.message || '').trim();
       const mem = readLocalMemory(getStore());
-      const ctx = body?.appContext || {};
-      const langHint = data?.language === 'hinglish'
-        ? 'Reply naturally in Hinglish (Hindi + English mix).'
-        : data?.language === 'en'
-          ? 'Reply concisely in plain English.'
-          : 'Match the language of the user message.';
-      const systemPrompt = [
-        'You are Atlas, a concise, grounded trading coach inside Backframe.',
-        'Use only numbers present in the supplied chart or trade context. Do not invent prices or returns.',
-        langHint,
-        mem.rules.length ? `Trader rules:\n- ${mem.rules.join('\n- ')}` : '',
-        ctx.chart?.symbol ? `Current chart: ${ctx.chart.symbol} (${ctx.chart.tf || 'unknown tf'}).` : '',
-      ].filter(Boolean).join('\n\n');
+      const ctx = body?.appContext || null;
+      const lang = body?.language || data?.language || DEFAULT_LANGUAGE;
+      const isCasual = CASUAL_CHAT_RE.test(userText);
+      const ctxText = isCasual ? '' : formatAppContext(ctx);
+      const systemPrompt = buildClientCompanionPrompt({
+        traderName: data?.traderName || '',
+        language: lang,
+        notes: isUnlocked() ? data.notes : [],
+        rules: mem.rules,
+        includeActions: !isCasual,
+        ctxText,
+      });
 
       const out = await callOpenRouter({
         messages: Array.isArray(body?.messages) ? body.messages : [{ role: 'user', content: userText }],
         systemPrompt,
+        preserveActions: !isCasual,
       });
+      const parsed = parseCompanionActions(out.text);
+      const finalActions = parsed.actions || [];
+      let finalText = parsed.text;
+      if (!finalText) {
+        finalText = finalActions.length
+          ? (lang === 'en' ? 'Done — updated on your chart.' : 'Ho gaya bhai — chart par update kar diya!')
+          : buildLocalGreeting({ traderName: data?.traderName || '', language: lang, appContext: ctx });
+      }
+
+      // Persist remember_note rules & AI chart markers into local memory for phone app continuity.
+      let memDirty = false;
+      const sym = ctx?.chart?.symbol ? String(ctx.chart.symbol).slice(0, 32) : '';
+      for (const act of finalActions) {
+        if (act.type === 'remember_note' && act.note) {
+          mem.rules = [...mem.rules, act.note.slice(0, 240)].slice(-40);
+          memDirty = true;
+        }
+        if (sym && (act.type === 'draw_hline' || act.type === 'draw_circle' || act.type === 'draw_cross' || act.type === 'draw_arrow' || act.type === 'draw_zone')) {
+          const list = Array.isArray(mem.levels[sym]) ? mem.levels[sym] : [];
+          list.push({
+            kind: act.type,
+            price: act.price ?? act.top ?? null,
+            label: act.label || '',
+            ts: Date.now(),
+          });
+          mem.levels[sym] = list.slice(-24);
+          memDirty = true;
+        }
+      }
+
       if (isUnlocked()) {
         data.messages = [
           ...data.messages,
           { id: makeId('m'), role: 'user', content: userText, ts: Date.now() },
-          { id: makeId('m'), role: 'assistant', content: out.text, model: out.model, ts: Date.now() },
+          { id: makeId('m'), role: 'assistant', content: finalText, model: out.model, actions: finalActions, ts: Date.now() },
         ].slice(-MAX_MESSAGES);
         await persist();
       }
-      mem.recentConversations = [...mem.recentConversations, { q: userText.slice(0, 140), a: out.text.slice(0, 220), ts: Date.now() }].slice(-20);
-      mem.counts.conversations = mem.recentConversations.length;
-      writeLocalMemory(mem, getStore());
-      return { text: out.text, model: out.model, actions: [], vaultStatus: getStatus(), notes: isUnlocked() ? [...data.notes] : [], memory: mem };
+      mem.recentConversations = [...mem.recentConversations, { q: userText.slice(0, 140), a: finalText.slice(0, 220), ts: Date.now() }].slice(-20);
+      mem.counts = {
+        rules: mem.rules.length,
+        levels: Object.values(mem.levels).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0),
+        conversations: mem.recentConversations.length,
+      };
+      if (memDirty || mem.recentConversations.length) writeLocalMemory(mem, getStore());
+      return {
+        text: finalText,
+        model: out.model,
+        actions: finalActions,
+        vaultStatus: getStatus(),
+        notes: isUnlocked() ? [...data.notes] : [],
+        memory: mem,
+      };
     }
 
     if (cleanSub === 'chat' && method === 'POST') {
