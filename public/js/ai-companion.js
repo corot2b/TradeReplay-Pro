@@ -6,15 +6,15 @@ import { apiUrl, dataMode, isRemoteServer } from './env.js';
 import { getAuthHeaders } from './backend-sync.js';
 import { aiVaultFetch } from './ai-vault-client.js';
 import { prewarmWebTts, probeWebTtsAssets, synthesizeLocalWeb } from './kitten-tts-web.js';
-
-const PRESET_MODELS = [
-  ['openrouter/free', 'OpenRouter Free (Default)'],
-  ['google/gemini-2.5-flash', 'Gemini 2.5 Flash (Fast)'],
-  ['openai/gpt-4o-mini', 'GPT-4o mini (Fast)'],
-  ['anthropic/claude-3.5-haiku', 'Claude 3.5 Haiku (Fast)'],
-  ['meta-llama/llama-3.3-70b-instruct:free', 'Llama 3.3 70B (Free)'],
-  ['google/gemini-2.5-pro', 'Gemini 2.5 Pro (Deep)'],
-];
+import {
+  AI_PROVIDERS,
+  DEFAULT_AI_PROVIDER,
+  defaultModelFor,
+  normalizeModelForProvider,
+  normalizeProvider,
+  providerHint,
+  providerModels,
+} from './ai-models.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -250,7 +250,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     listening: false,
     greetSpoken: false,
     confirmReset: false,
-    vault: { exists: false, unlocked: false, hasKey: false, keySource: 'none', keyMask: null, model: 'openrouter/free', traderName: '', language: 'en', messageCount: 0, notesCount: 0 },
+    vault: { exists: false, unlocked: false, provider: 'openrouter', keyless: false, hasKey: false, keySource: 'none', keyMask: null, model: 'openrouter/free', traderName: '', language: 'en', messageCount: 0, notesCount: 0 },
     messages: [],
     notes: [],
     greeting: '',
@@ -338,8 +338,10 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   }
 
   function updateDot() {
+    const v = state.vault;
+    const ready = Boolean(v.unlocked && (normalizeProvider(v.provider) === 'opencode' || v.hasKey));
     fabDot.classList.toggle('is-unread', !state.open && state.unread);
-    fabDot.classList.toggle('is-ready', !state.open && state.vault.hasKey && !state.unread);
+    fabDot.classList.toggle('is-ready', !state.open && ready && !state.unread);
     fabEl.classList.toggle('is-wake', state.wakeOn && !state.open);
   }
 
@@ -952,13 +954,17 @@ export function initAiCompanion({ getContext, runAction } = {}) {
 
   function renderChatTab() {
     const v = state.vault;
-    const needsSetup = !v.hasKey;
-    const lockedWithVault = v.exists && !v.unlocked && !v.hasKey;
+    const provider = normalizeProvider(v.provider);
+    const isOpenCode = provider === 'opencode';
+    const keyless = isOpenCode;
+    const isReady = Boolean(v.unlocked) && (keyless || Boolean(v.hasKey));
+    const lockedWithVault = Boolean(v.exists) && !v.unlocked;
+    const needsSetup = !isReady && !lockedWithVault;
 
     const noticeHtml = lockedWithVault
-      ? `<div class="bf-ai-notice"><span>Encrypted vault is locked. Unlock to load your key &amp; chats.</span><button type="button" data-jump-vault>Unlock</button></div>`
+      ? `<div class="bf-ai-notice"><span>Encrypted vault is locked. Unlock to load your chats${isOpenCode ? '' : ' &amp; key'}.</span><button type="button" data-jump-vault>Unlock</button></div>`
       : needsSetup
-        ? `<div class="bf-ai-notice"><span>Add your OpenRouter API key inside the encrypted vault to chat.</span><button type="button" data-jump-vault>Set up</button></div>`
+        ? `<div class="bf-ai-notice"><span>${isOpenCode ? 'Create or unlock your vault to use OpenCode free models — no API key needed.' : 'Use OpenCode free models (no key) or add an OpenRouter API key inside the encrypted vault to chat.'}</span><button type="button" data-jump-vault>Set up</button></div>`
         : '';
 
     const list = state.messages.length
@@ -1005,14 +1011,54 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     `;
   }
 
-  function modelOptionsHtml(selected = 'openrouter/free') {
-    const active = selected || 'openrouter/free';
-    const known = new Set(PRESET_MODELS.map((m) => m[0]));
-    const rows = PRESET_MODELS.map(([id, label]) => `<option value="${esc(id)}" ${active === id ? 'selected' : ''}>${esc(label)}</option>`);
-    if (active && !known.has(active)) {
+  function modelOptionsHtml(provider, selected = '') {
+    const prov = normalizeProvider(provider);
+    const list = providerModels(prov);
+    const active = normalizeModelForProvider(prov, selected || defaultModelFor(prov));
+    const known = new Set(list.map((m) => m[0]));
+    const rows = list.map(([id, label]) => `<option value="${esc(id)}" ${active === id ? 'selected' : ''}>${esc(label)}</option>`);
+    if (!known.has(active) && prov === 'openrouter') {
       rows.unshift(`<option value="${esc(active)}" selected>${esc(active)} (custom)</option>`);
     }
     return rows.join('');
+  }
+
+  function providerOptionsHtml(selected = 'opencode') {
+    const active = normalizeProvider(selected);
+    return AI_PROVIDERS.map(([id, label]) => `<option value="${esc(id)}" ${active === id ? 'selected' : ''}>${esc(label)}</option>`).join('');
+  }
+
+  /** Updates provider-dependent vault fields without calling the AI or starting a chat. */
+  function syncCompanionProviderUi(form, { resetModel = true } = {}) {
+    if (!form) return;
+    const provider = normalizeProvider(form.querySelector('select[name="provider"]')?.value);
+    const keyField = form.querySelector('[data-bf-key-field]');
+    if (keyField) keyField.hidden = provider === 'opencode';
+    const customField = form.querySelector('[data-bf-custom-field]');
+    if (customField) {
+      customField.hidden = provider === 'opencode';
+      const inp = customField.querySelector('input');
+      if (inp && provider === 'opencode') inp.value = '';
+    }
+    const modelSel = form.querySelector('select[name="model"]');
+    if (modelSel) {
+      const ids = providerModels(provider).map((m) => m[0]);
+      const configured = normalizeModelForProvider(provider, modelSel.value);
+      const current = !resetModel && configured ? configured : defaultModelFor(provider);
+      const effective = ids.includes(current) || (provider === 'openrouter' && current) ? current : defaultModelFor(provider);
+      modelSel.innerHTML = modelOptionsHtml(provider, effective);
+      modelSel.value = effective;
+    }
+    const label = form.querySelector('[data-bf-model-label]');
+    if (label) label.textContent = provider === 'opencode' ? 'OpenCode Free Model' : 'OpenRouter Model';
+    const hint = form.querySelector('[data-bf-provider-hint]');
+    if (hint) hint.textContent = providerHint(provider);
+    const saveBtn = form.querySelector('[data-bf-save-btn]');
+    if (saveBtn) {
+      saveBtn.textContent = form.id === 'bf-ai-setup-form'
+        ? (provider === 'opencode' ? 'Create Encrypted Vault' : 'Create Encrypted Vault & Save Key')
+        : 'Save Encrypted Settings';
+    }
   }
 
   function pwInputHtml({ id, name, placeholder, required = false, minlength = '' }) {
@@ -1192,6 +1238,8 @@ export function initAiCompanion({ getContext, runAction } = {}) {
 
   function renderVaultTab() {
     const v = state.vault;
+    const provider = normalizeProvider(v.provider);
+    const isOpenCode = provider === 'opencode';
     const msgHtml = `<div class="bf-ai-status-msg ${esc(state.vaultMsgKind)}" id="bf-ai-vmsg">${esc(state.vaultMsg)}</div>`;
 
     if (state.confirmReset) {
@@ -1233,6 +1281,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     }
 
     if (!v.exists) {
+      const setupProvider = DEFAULT_AI_PROVIDER;
       return `
         <div class="bf-ai-body">
           <div class="bf-ai-vault-box">
@@ -1249,12 +1298,17 @@ export function initAiCompanion({ getContext, runAction } = {}) {
               ${pwInputHtml({ id: 'bf-v-pass', name: 'passcode', placeholder: 'Creates your encrypted file key', required: true, minlength: '6' })}
             </div>
             <div class="bf-ai-field">
+              <label for="bf-v-provider">AI Provider</label>
+              <select id="bf-v-provider" name="provider">${providerOptionsHtml(setupProvider)}</select>
+              <small class="bf-ai-provider-hint" data-bf-provider-hint>${esc(providerHint(setupProvider))}</small>
+            </div>
+            <div class="bf-ai-field" data-bf-key-field hidden>
               <label for="bf-v-key">OpenRouter API Key</label>
               ${pwInputHtml({ id: 'bf-v-key', name: 'apiKey', placeholder: 'sk-or-v1-...' })}
             </div>
             <div class="bf-ai-field">
-              <label for="bf-v-model">OpenRouter Model</label>
-              <select id="bf-v-model" name="model">${modelOptionsHtml(v.model || 'openrouter/free')}</select>
+              <label for="bf-v-model" data-bf-model-label>${setupProvider === 'opencode' ? 'OpenCode Free Model' : 'OpenRouter Model'}</label>
+              <select id="bf-v-model" name="model">${modelOptionsHtml(setupProvider, defaultModelFor(setupProvider))}</select>
             </div>
             <div class="bf-ai-field">
               <label for="bf-v-lang">Language Style</label>
@@ -1264,7 +1318,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
                 <option value="hinglish" ${v.language === 'hinglish' ? 'selected' : ''}>Hinglish</option>
               </select>
             </div>
-            <button type="submit" class="bf-ai-btn-primary">Create Encrypted Vault</button>
+            <button type="submit" class="bf-ai-btn-primary" data-bf-save-btn>Create Encrypted Vault</button>
           </form>
           ${msgHtml}
           <label class="bf-ai-btn-ghost" style="cursor:pointer;">
@@ -1306,19 +1360,24 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       <div class="bf-ai-body">
         <div class="bf-ai-vault-box">
           <strong>${ICON_LOCK} Vault Unlocked</strong>
-          <small>Key: ${esc(v.keyMask || 'Not set')} · ${v.messageCount} msgs · ${v.notesCount} notes</small>
+          <small>${isOpenCode ? 'OpenCode · No API key needed · free local models' : `Key: ${esc(v.keyMask || 'Not set')}`} · ${v.messageCount} msgs · ${v.notesCount} notes</small>
           <small>Encrypted in ai-vault.enc · stays unlocked on this IP</small>
         </div>
         <form class="bf-ai-vform" id="bf-ai-update-form">
           <div class="bf-ai-field">
+            <label for="bf-v-upd-provider">AI Provider</label>
+            <select id="bf-v-upd-provider" name="provider">${providerOptionsHtml(provider)}</select>
+            <small class="bf-ai-provider-hint" data-bf-provider-hint>${esc(providerHint(provider))}</small>
+          </div>
+          <div class="bf-ai-field" data-bf-key-field ${isOpenCode ? 'hidden' : ''}>
             <label for="bf-v-upd-key">${v.hasKey ? 'Replace OpenRouter API Key' : 'Add OpenRouter API Key'}</label>
             ${pwInputHtml({ id: 'bf-v-upd-key', name: 'apiKey', placeholder: v.hasKey ? `Leave blank to keep ${v.keyMask}` : 'sk-or-v1-...' })}
           </div>
           <div class="bf-ai-field">
-            <label for="bf-v-upd-model">Model</label>
-            <select id="bf-v-upd-model" name="model">${modelOptionsHtml(v.model)}</select>
+            <label for="bf-v-upd-model" data-bf-model-label>${isOpenCode ? 'OpenCode Free Model' : 'OpenRouter Model'}</label>
+            <select id="bf-v-upd-model" name="model">${modelOptionsHtml(provider, v.model)}</select>
           </div>
-          <div class="bf-ai-field">
+          <div class="bf-ai-field" data-bf-custom-field ${isOpenCode ? 'hidden' : ''}>
             <label for="bf-v-upd-custom">Or Custom Model ID (optional)</label>
             <input id="bf-v-upd-custom" name="customModel" placeholder="e.g. deepseek/deepseek-chat">
           </div>
@@ -1578,32 +1637,47 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     });
 
     // Vault events
-    panelEl.querySelector('#bf-ai-setup-form')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.currentTarget);
-      try {
-        const res = await apiFetch('vault/setup', {
-          method: 'POST',
-          body: {
-            traderName: String(fd.get('traderName') || ''),
-            passcode: String(fd.get('passcode') || ''),
-            apiKey: String(fd.get('apiKey') || ''),
-            model: String(fd.get('model') || 'openrouter/free'),
-            language: String(fd.get('language') || 'en'),
-          },
-        });
-        state.vault = res.status;
-        state.messages = res.messages || [];
-        state.notes = res.notes || [];
-        state.vaultMsg = res.status?.storageMode === 'browser' ? 'Encrypted browser vault created!' : 'Encrypted ai-vault.enc created!';
-        state.vaultMsgKind = 'ok';
-        updateDot();
-        renderPanel();
-        void refreshGreeting(false);
-      } catch (err) {
-        setVaultMsg(err.message, 'err');
-      }
-    });
+    const setupForm = panelEl.querySelector('#bf-ai-setup-form');
+    if (setupForm) {
+      setupForm.querySelector('select[name="provider"]')?.addEventListener('change', () => syncCompanionProviderUi(setupForm, { resetModel: true }));
+      syncCompanionProviderUi(setupForm, { resetModel: false });
+      setupForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        const provider = normalizeProvider(fd.get('provider'));
+        const apiKey = String(fd.get('apiKey') || '').trim();
+        if (provider === 'openrouter' && !apiKey) {
+          setVaultMsg('Enter your OpenRouter API key, or choose OpenCode for keyless free models.', 'err');
+          return;
+        }
+        try {
+          const res = await apiFetch('vault/setup', {
+            method: 'POST',
+            body: {
+              traderName: String(fd.get('traderName') || ''),
+              passcode: String(fd.get('passcode') || ''),
+              provider,
+              apiKey: provider === 'openrouter' ? apiKey : '',
+              model: normalizeModelForProvider(provider, fd.get('model')),
+              language: String(fd.get('language') || 'en'),
+            },
+          });
+          state.vault = res.status;
+          state.messages = res.messages || [];
+          state.notes = res.notes || [];
+          state.vaultMsg = res.status?.storageMode === 'browser'
+            ? (normalizeProvider(res.status?.provider) === 'opencode'
+              ? 'Browser vault created, but OpenCode free models need the local server (node server.mjs).'
+              : 'Encrypted browser vault created!')
+            : 'Encrypted ai-vault.enc created!';
+          state.vaultMsgKind = normalizeProvider(res.status?.provider) === 'opencode' && res.status?.storageMode === 'browser' ? 'err' : 'ok';
+          updateDot();
+          renderPanel();
+        } catch (err) {
+          setVaultMsg(err.message, 'err');
+        }
+      });
+    }
 
     panelEl.querySelector('#bf-ai-unlock-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1625,31 +1699,39 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       }
     });
 
-    panelEl.querySelector('#bf-ai-update-form')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.currentTarget);
-      const custom = String(fd.get('customModel') || '').trim();
-      const model = custom || String(fd.get('model') || 'openrouter/free');
-      try {
-        const res = await apiFetch('vault/update', {
-          method: 'POST',
-          body: {
-            apiKey: String(fd.get('apiKey') || '').trim() || undefined,
-            model,
-            traderName: String(fd.get('traderName') || ''),
-            language: String(fd.get('language') || 'en'),
-          },
-        });
-        state.vault = res.status;
-        state.notes = res.notes || state.notes;
-        state.vaultMsg = 'Saved & re-encrypted into ai-vault.enc.';
-        state.vaultMsgKind = 'ok';
-        updateDot();
-        renderPanel();
-      } catch (err) {
-        setVaultMsg(err.message, 'err');
-      }
-    });
+    const updateForm = panelEl.querySelector('#bf-ai-update-form');
+    if (updateForm) {
+      updateForm.querySelector('select[name="provider"]')?.addEventListener('change', () => syncCompanionProviderUi(updateForm, { resetModel: true }));
+      syncCompanionProviderUi(updateForm, { resetModel: false });
+      updateForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        const provider = normalizeProvider(fd.get('provider'));
+        const custom = provider === 'openrouter' ? String(fd.get('customModel') || '').trim() : '';
+        const model = normalizeModelForProvider(provider, custom || String(fd.get('model') || ''));
+        const apiKey = provider === 'openrouter' ? String(fd.get('apiKey') || '').trim() : '';
+        try {
+          const res = await apiFetch('vault/update', {
+            method: 'POST',
+            body: {
+              provider,
+              ...(apiKey ? { apiKey } : {}),
+              model,
+              traderName: String(fd.get('traderName') || ''),
+              language: String(fd.get('language') || 'en'),
+            },
+          });
+          state.vault = res.status;
+          state.notes = res.notes || state.notes;
+          state.vaultMsg = 'Saved & re-encrypted into ai-vault.enc.';
+          state.vaultMsgKind = 'ok';
+          updateDot();
+          renderPanel();
+        } catch (err) {
+          setVaultMsg(err.message, 'err');
+        }
+      });
+    }
 
     panelEl.querySelector('#bf-ai-remove-key')?.addEventListener('click', async () => {
       try {
@@ -2104,7 +2186,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       const levelsCount = mem?.levels && typeof mem.levels === 'object'
         ? Object.values(mem.levels).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0) : 0;
       const exchangesCount = mem?.counts?.conversations ?? (Array.isArray(mem?.recentConversations) ? mem.recentConversations.length : 0);
-      return { rulesCount, levelsCount, exchangesCount, hasKey: state.vault.hasKey, unlocked: state.vault.unlocked, model: state.vault.model };
+      return { rulesCount, levelsCount, exchangesCount, hasKey: state.vault.hasKey, unlocked: state.vault.unlocked, model: state.vault.model, provider: normalizeProvider(state.vault.provider), keyless: normalizeProvider(state.vault.provider) === 'opencode' };
     },
     setVoice: (on) => {
       state.voiceOn = Boolean(on);

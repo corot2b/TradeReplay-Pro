@@ -83,6 +83,46 @@ test('browser AI vault controller sets up, locks, rejects wrong passcode, unlock
   assert.equal(storage.getItem(LOCAL_AI_VAULT_KEY), null);
 });
 
+test('browser vault stores OpenCode as keyless but requires the local server to chat', async () => {
+  const storage = makeMemoryStorage();
+  const vault = createLocalAiVaultController({ storage });
+
+  const setup = await vault.request('vault/setup', {
+    method: 'POST',
+    body: {
+      passcode: 'secret123',
+      provider: 'opencode',
+      model: 'opencode/deepseek-v4.1-flash-free',
+      traderName: 'Alex',
+    },
+  });
+  assert.equal(setup.status.provider, 'opencode');
+  assert.equal(setup.status.keyless, true);
+  assert.equal(setup.status.hasKey, false);
+  assert.equal(setup.status.model, 'opencode/deepseek-v4.1-flash-free');
+
+  const st = await vault.request('status');
+  assert.equal(st.ok, false);
+  assert.equal(st.provider, 'opencode');
+  assert.equal(st.code, 'opencode_requires_server');
+
+  const greet = await vault.request('companion/greet', {
+    method: 'POST',
+    body: { language: 'en' },
+  });
+  assert.equal(greet.provider, 'opencode');
+  assert.match(greet.text, /Alex/);
+
+  await assert.rejects(
+    () => vault.request('companion/chat', { method: 'POST', body: { message: 'hi' } }),
+    (err) => err?.status === 503 && err?.code === 'opencode_requires_server',
+  );
+  await assert.rejects(
+    () => vault.request('chat', { method: 'POST', body: { messages: [{ role: 'user', content: 'hi' }] } }),
+    (err) => err?.status === 503 && err?.code === 'opencode_requires_server',
+  );
+});
+
 test('aiVaultFetch transparently falls back to encrypted browser vault when server returns 405', async () => {
   const prevStorage = globalThis.localStorage;
   const prevFetch = globalThis.fetch;

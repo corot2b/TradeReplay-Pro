@@ -602,6 +602,11 @@
   text-transform: uppercase;
   color: var(--ai-muted);
 }
+.bf-ai-provider-hint {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--ai-muted);
+}
 .bf-ai-field input,
 .bf-ai-field select {
   height: 34px;

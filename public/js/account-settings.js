@@ -9,6 +9,15 @@
 
 import { aiVaultFetch } from './ai-vault-client.js';
 import {
+  AI_PROVIDERS,
+  DEFAULT_AI_PROVIDER,
+  defaultModelFor,
+  normalizeModelForProvider,
+  normalizeProvider,
+  providerHint,
+  providerModels,
+} from './ai-models.js';
+import {
   cancelAccountDeletion,
   changeAccountPassword,
   getAuthHeaders,
@@ -21,15 +30,6 @@ import {
   scheduleAccountDeletion,
   updateAccountProfile,
 } from './backend-sync.js';
-
-const AI_MODELS = [
-  ['openrouter/free', 'OpenRouter Free (auto)'],
-  ['google/gemini-2.5-flash', 'Gemini 2.5 Flash (OpenRouter)'],
-  ['google/gemini-2.5-pro', 'Gemini 2.5 Pro (OpenRouter)'],
-  ['openai/gpt-4o-mini', 'GPT-4o mini'],
-  ['anthropic/claude-3.5-haiku', 'Claude 3.5 Haiku'],
-  ['meta-llama/llama-3.3-70b-instruct:free', 'Llama 3.3 70B (free)'],
-];
 
 const aiVaultReq = (sub, opts) => aiVaultFetch(sub, opts);
 
@@ -546,11 +546,49 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
     prefWake?.addEventListener('change', () => window.__bfAiCompanion?.setWakeWord?.(prefWake.checked));
     prefProactive?.addEventListener('change', () => window.__bfAiCompanion?.setProactive?.(prefProactive.checked));
 
-    const modelOpts = (selected) => {
-      const known = new Set(AI_MODELS.map((m) => m[0]));
-      const rows = AI_MODELS.map(([id, label]) => `<option value="${esc(id)}" ${selected === id ? 'selected' : ''}>${esc(label)}</option>`);
-      if (selected && !known.has(selected)) rows.unshift(`<option value="${esc(selected)}" selected>${esc(selected)} (custom)</option>`);
+    const modelOptsFor = (provider, selected) => {
+      const list = providerModels(provider);
+      const known = new Set(list.map((m) => m[0]));
+      const active = normalizeModelForProvider(provider, selected || '') || defaultModelFor(provider);
+      const rows = list.map(([id, label]) => `<option value="${esc(id)}" ${active === id ? 'selected' : ''}>${esc(label)}</option>`);
+      // OpenCode only allows free models from the shared catalog, never a custom paid id.
+      if (normalizeProvider(provider) === 'openrouter' && active && !known.has(active)) {
+        rows.unshift(`<option value="${esc(active)}" selected>${esc(active)} (custom)</option>`);
+      }
       return rows.join('');
+    };
+
+    const providerOpts = (selected) => {
+      const active = normalizeProvider(selected);
+      return AI_PROVIDERS.map(([id, label]) => `<option value="${esc(id)}" ${active === id ? 'selected' : ''}>${esc(label)}</option>`).join('');
+    };
+
+    const syncProviderUi = (form, { resetModel = false } = {}) => {
+      if (!form) return;
+      const providerSel = form.querySelector('select[name="provider"]');
+      const provider = normalizeProvider(providerSel?.value);
+      const keyField = form.querySelector('[data-ai-key-field]');
+      if (keyField) keyField.hidden = provider === 'opencode';
+      const hintEl = form.querySelector('[data-ai-provider-hint]');
+      if (hintEl) hintEl.textContent = providerHint(provider);
+      const labelEl = form.querySelector('[data-ai-model-label]');
+      if (labelEl) labelEl.textContent = provider === 'opencode' ? 'OpenCode Free Model' : 'OpenRouter Model';
+      const modelSel = form.querySelector('select[name="model"]');
+      if (modelSel) {
+        const ids = providerModels(provider).map((m) => m[0]);
+        const configured = normalizeModelForProvider(provider, modelSel.value);
+        const current = resetModel
+          ? defaultModelFor(provider)
+          : (provider === 'openrouter' ? configured : (ids.includes(configured) ? configured : defaultModelFor(provider)));
+        modelSel.innerHTML = modelOptsFor(provider, current);
+        modelSel.value = ids.includes(current) || (provider === 'openrouter' && current) ? current : defaultModelFor(provider);
+      }
+      const saveBtn = form.querySelector('[data-ai-save-btn]');
+      if (saveBtn) {
+        saveBtn.textContent = form.id === 'fxr-ai-st-setup'
+          ? (provider === 'opencode' ? 'Create Encrypted Vault' : 'Create Encrypted Vault & Save Key')
+          : (provider === 'opencode' ? 'Save Settings' : 'Save Key & Settings');
+      }
     };
 
     const bindPwToggles = (scope) => {
@@ -573,12 +611,14 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
       if (pillEl) {
         if (!st.exists) { pillEl.textContent = 'Not set up'; pillEl.className = 'fxr-ai-badge-pill'; }
         else if (!st.unlocked) { pillEl.textContent = `Locked · ${vaultLabel}`; pillEl.className = 'fxr-ai-badge-pill warn'; }
+        else if (st.provider === 'opencode' || st.keyless) { pillEl.textContent = 'Unlocked · OpenCode (Free)'; pillEl.className = 'fxr-ai-badge-pill ok'; }
         else if (st.hasKey) { pillEl.textContent = `Unlocked · ${st.keyMask || 'Ready'}`; pillEl.className = 'fxr-ai-badge-pill ok'; }
         else { pillEl.textContent = 'Unlocked · No API key'; pillEl.className = 'fxr-ai-badge-pill warn'; }
       }
       if (!bodyEl) return;
 
       if (!st.exists) {
+        const setupProvider = DEFAULT_AI_PROVIDER;
         bodyEl.innerHTML = `
           <form id="fxr-ai-st-setup" style="display:flex;flex-direction:column;gap:12px;">
             <div class="fxr-settings-grid">
@@ -590,44 +630,61 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
                 </div>
               </label>
               <label class="dash-field">
+                <span>AI Provider</span>
+                <select name="provider">${providerOpts(setupProvider)}</select>
+              </label>
+            </div>
+            <div class="fxr-settings-grid">
+              <label class="dash-field" data-ai-key-field hidden>
                 <span>OpenRouter API Key</span>
                 <div class="fxr-pw-row">
                   <input name="apiKey" type="password" placeholder="sk-or-v1-..." autocomplete="off">
                   <button type="button" class="auth-pw-toggle" data-ai-pw-toggle>Show</button>
                 </div>
               </label>
+              <label class="dash-field">
+                <span data-ai-model-label>OpenCode Free Model</span>
+                <select name="model">${modelOptsFor(setupProvider, defaultModelFor(setupProvider))}</select>
+              </label>
             </div>
             <div class="fxr-settings-grid">
-              <label class="dash-field">
-                <span>Model</span>
-                <select name="model">${modelOpts(st.model || 'openrouter/free')}</select>
-              </label>
               <label class="dash-field">
                 <span>Your Name (for Atlas greetings)</span>
                 <input name="traderName" maxlength="48" value="${esc(st.traderName || '')}" placeholder="e.g. Alex">
               </label>
+              <p class="fxr-muted" data-ai-provider-hint style="margin:0;font-size:12px;align-self:end;padding-bottom:8px;">${esc(providerHint(setupProvider))}</p>
             </div>
             <div class="fxr-btn-row-end">
-              <button type="submit" class="fxr-pill-blue">Create Encrypted Vault &amp; Save Key</button>
+              <button type="submit" class="fxr-pill-blue" data-ai-save-btn>${setupProvider === 'opencode' ? 'Create Encrypted Vault' : 'Create Encrypted Vault &amp; Save Key'}</button>
             </div>
           </form>
         `;
         bindPwToggles(bodyEl);
-        bodyEl.querySelector('#fxr-ai-st-setup')?.addEventListener('submit', async (e) => {
+        const setupForm = bodyEl.querySelector('#fxr-ai-st-setup');
+        syncProviderUi(setupForm);
+        setupForm?.querySelector('select[name="provider"]')?.addEventListener('change', () => syncProviderUi(setupForm, { resetModel: true }));
+        setupForm?.addEventListener('submit', async (e) => {
           e.preventDefault();
           const fd = new FormData(e.currentTarget);
+          const provider = normalizeProvider(fd.get('provider'));
+          const apiKey = String(fd.get('apiKey') || '').trim();
+          if (provider === 'openrouter' && !apiKey) {
+            setMsg(msgEl, 'Enter your OpenRouter API key, or choose OpenCode for keyless free models.', 'err');
+            return;
+          }
           try {
             const res = await aiVaultReq('vault/setup', {
               method: 'POST',
               body: {
                 passcode: String(fd.get('passcode') || ''),
-                apiKey: String(fd.get('apiKey') || ''),
-                model: String(fd.get('model') || 'openrouter/free'),
+                provider,
+                apiKey,
+                model: String(fd.get('model') || defaultModelFor(provider)),
                 traderName: String(fd.get('traderName') || ''),
               },
             });
             const modeLabel = res.status?.storageMode === 'browser' ? 'browser vault' : 'ai-vault.enc';
-            setMsg(msgEl, `Encrypted ${modeLabel} created and unlocked.`, 'ok');
+            setMsg(msgEl, `Encrypted ${modeLabel} created and unlocked (${normalizeProvider(res.status?.provider) === 'opencode' ? 'OpenCode free models' : 'OpenRouter'}).`, 'ok');
             renderVaultState(res.status);
             notifyCompanion();
           } catch (err) {
@@ -654,7 +711,7 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
               </div>
             </div>
           </form>
-          <p class="fxr-muted" style="margin:0;font-size:12px;">Forgot your passcode? Click <strong>Reset Vault</strong> to wipe the old unreadable file and create a new one with your OpenRouter key.</p>
+          <p class="fxr-muted" style="margin:0;font-size:12px;">Forgot your passcode? Click <strong>Reset Vault</strong> to wipe the old unreadable file and create a new one with OpenCode (free) or your OpenRouter key.</p>
         `;
         bindPwToggles(bodyEl);
         bodyEl.querySelector('#fxr-ai-st-unlock')?.addEventListener('submit', async (e) => {
@@ -665,7 +722,7 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
               method: 'POST',
               body: { passcode: String(fd.get('passcode') || '') },
             });
-            setMsg(msgEl, 'Vault unlocked — API key active for Atlas & Analytics Ask AI.', 'ok');
+            setMsg(msgEl, `Vault unlocked${normalizeProvider(res.status?.provider) === 'opencode' ? ' — OpenCode free models ready.' : ' — OpenRouter key active for Atlas & Analytics Ask AI.'}`, 'ok');
             renderVaultState(res.status);
             notifyCompanion();
           } catch (err) {
@@ -679,7 +736,7 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
             confirmLabel: 'Delete & Reset Vault',
             onConfirm: async () => {
               const res = await aiVaultReq('vault/reset', { method: 'POST', body: { confirm: true } });
-              setMsg(msgEl, 'Old vault cleared. Create a new passcode and add your key below.', 'ok');
+              setMsg(msgEl, 'Old vault cleared. Create a new passcode and choose OpenCode (free) or OpenRouter below.', 'ok');
               renderVaultState(res.status);
               notifyCompanion();
             },
@@ -688,43 +745,58 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
         return;
       }
 
+      const curProvider = normalizeProvider(st.provider || 'openrouter');
+      const curIsOpenCode = curProvider === 'opencode';
       bodyEl.innerHTML = `
         <form id="fxr-ai-st-update" style="display:flex;flex-direction:column;gap:12px;">
           <div class="fxr-settings-grid">
             <label class="dash-field">
+              <span>AI Provider</span>
+              <select name="provider">${providerOpts(curProvider)}</select>
+            </label>
+            <label class="dash-field">
+              <span data-ai-model-label>${curIsOpenCode ? 'OpenCode Free Model' : 'OpenRouter Model'}</span>
+              <select name="model">${modelOptsFor(curProvider, st.model)}</select>
+            </label>
+          </div>
+          <div class="fxr-settings-grid">
+            <label class="dash-field" data-ai-key-field ${curIsOpenCode ? 'hidden' : ''}>
               <span>${st.hasKey ? `Replace OpenRouter API Key (${esc(st.keyMask || 'saved')})` : 'Add OpenRouter API Key'}</span>
               <div class="fxr-pw-row">
                 <input name="apiKey" type="password" placeholder="${st.hasKey ? 'Paste new sk-or-... key to replace' : 'sk-or-v1-...'}" autocomplete="off">
                 <button type="button" class="auth-pw-toggle" data-ai-pw-toggle>Show</button>
               </div>
             </label>
-            <label class="dash-field">
-              <span>Model (OpenRouter)</span>
-              <select name="model">${modelOpts(st.model)}</select>
-            </label>
+            <p class="fxr-muted" data-ai-provider-hint style="margin:0;font-size:12px;align-self:end;padding-bottom:8px;">${esc(providerHint(curProvider))}</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;align-items:center;">
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              ${st.hasKey ? `<button type="button" class="fxr-pill-red" id="fxr-ai-st-remove-key">Remove API Key</button>` : ''}
+              ${st.hasKey && !curIsOpenCode ? `<button type="button" class="fxr-pill-red" id="fxr-ai-st-remove-key">Remove API Key</button>` : ''}
               <button type="button" class="fxr-pill-dark" id="fxr-ai-st-lock">Lock Vault</button>
               <button type="button" class="fxr-pill-dark" id="fxr-ai-st-open-atlas">Open Atlas</button>
               <button type="button" class="fxr-pill-red" id="fxr-ai-st-reset">Reset Vault</button>
             </div>
-            <button type="submit" class="fxr-pill-blue">Save Key &amp; Settings</button>
+            <button type="submit" class="fxr-pill-blue" data-ai-save-btn>${curIsOpenCode ? 'Save Settings' : 'Save Key & Settings'}</button>
           </div>
         </form>
       `;
       bindPwToggles(bodyEl);
-      bodyEl.querySelector('#fxr-ai-st-update')?.addEventListener('submit', async (e) => {
+      const updateForm = bodyEl.querySelector('#fxr-ai-st-update');
+      syncProviderUi(updateForm, { resetModel: false });
+      updateForm?.querySelector('select[name="provider"]')?.addEventListener('change', () => syncProviderUi(updateForm, { resetModel: true }));
+      updateForm?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const fd = new FormData(e.currentTarget);
-        const keyVal = String(fd.get('apiKey') || '').trim();
+        const provider = normalizeProvider(fd.get('provider'));
+        const keyVal = provider === 'openrouter' ? String(fd.get('apiKey') || '').trim() : '';
+        const model = normalizeModelForProvider(provider, fd.get('model'));
         try {
           const res = await aiVaultReq('vault/update', {
             method: 'POST',
             body: {
+              provider,
               ...(keyVal ? { apiKey: keyVal } : {}),
-              model: String(fd.get('model') || 'openrouter/free'),
+              model,
             },
           });
           const modeLabel = res.status?.storageMode === 'browser' ? 'your browser vault' : 'ai-vault.enc';

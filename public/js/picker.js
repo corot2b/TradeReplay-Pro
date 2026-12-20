@@ -162,6 +162,7 @@ export function closePicker(focus = true) {
   pop.hidden = true;
   pop.innerHTML = '';
   pop.style.maxHeight = '';
+  pop.style.zIndex = '';
   if (anchor) anchor.setAttribute('aria-expanded', 'false');
   current = null;
   if (focus && !wasTouch && anchor?.isConnected) {
@@ -177,6 +178,9 @@ function present(anchor, html, className, focusSelector, state) {
   current = { anchor, ...state };
   pop.className = `pk-pop ${className}`;
   pop.innerHTML = html;
+  // The floating Atlas panel stacks above the default picker layer; lift pickers
+  // opened inside it so model/style/style selects never render underneath.
+  pop.style.zIndex = anchor?.closest?.('.bf-ai-root') ? '600' : '';
   pop.hidden = false;
   pop.tabIndex = -1;
   if (state.label) pop.setAttribute('aria-label', state.label);
