@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Sense, Stroke};
 use serde_json::Value;
 
 use crate::model::JournalEntry;

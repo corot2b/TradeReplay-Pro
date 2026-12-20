@@ -860,10 +860,12 @@ impl App {
             ui.columns(2, |uis| {
                 let buy_bg = if self.order_form.side == "buy" { UP } else { pal.panel_hi };
                 let sell_bg = if self.order_form.side == "sell" { DOWN } else { pal.panel_hi };
-                if theme::solid_button(&mut uis[0], "BUY / LONG", buy_bg, vec2(uis[0].available_width(), 34.0)) {
+                let w0 = uis[0].available_width();
+                let w1 = uis[1].available_width();
+                if theme::solid_button(&mut uis[0], "BUY / LONG", buy_bg, vec2(w0, 34.0)) {
                     self.order_form.side = "buy";
                 }
-                if theme::solid_button(&mut uis[1], "SELL / SHORT", sell_bg, vec2(uis[1].available_width(), 34.0)) {
+                if theme::solid_button(&mut uis[1], "SELL / SHORT", sell_bg, vec2(w1, 34.0)) {
                     self.order_form.side = "sell";
                 }
             });
