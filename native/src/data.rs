@@ -1,13 +1,18 @@
-//! Candle feed: Binance REST with a deterministic synthetic fallback, plus
-//! session persistence in the app-private data directory.
+//! Multi-provider live & historical candle feed (pure Rust HTTP via reqwest/rustls):
+//! - Crypto: Binance REST (`tradereplay_engine::history_sources::binance_rest`)
+//! - Forex / Metals / Futures / Stocks / ETFs: Yahoo Finance v8 chart REST
+//! - Local disk bar caching for instant offline replay
+//! - Deterministic synthetic fallback when offline
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use eframe::egui;
-use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tradereplay_engine::types::Bar;
+
+use crate::model::{load_cached_bars, provider_for, save_cached_bars, Provider};
 
 pub struct TfDef {
     pub label: &'static str,
@@ -28,73 +33,14 @@ pub fn secs_for(label: &str) -> i64 {
         .iter()
         .find(|t| t.label == label)
         .map(|t| t.sec)
-        .unwrap_or(900)
+        .unwrap_or(3600)
 }
 
-pub const SYMBOLS: [&str; 6] = [
-    "BTCUSDT",
-    "ETHUSDT",
-    "SOLUSDT",
-    "BNBUSDT",
-    "XRPUSDT",
-    "DOGEUSDT",
-];
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Session {
-    pub symbol: String,
-    pub interval: String,
-}
-
-impl Default for Session {
-    fn default() -> Self {
-        Self {
-            symbol: "BTCUSDT".to_string(),
-            interval: "15m".to_string(),
-        }
-    }
-}
-
-pub fn data_root(explicit: Option<PathBuf>) -> Option<PathBuf> {
-    if let Some(p) = explicit {
-        return Some(p);
-    }
-    if let Ok(v) = std::env::var("BACKFRAME_DATA") {
-        if !v.is_empty() {
-            return Some(PathBuf::from(v));
-        }
-    }
-    if let Ok(v) = std::env::var("XDG_DATA_HOME") {
-        if !v.is_empty() {
-            return Some(PathBuf::from(v).join("backframe"));
-        }
-    }
-    std::env::var("HOME")
-        .ok()
-        .map(|h| PathBuf::from(h).join(".local/share/backframe"))
-}
-
-pub fn load_session(root: Option<&Path>) -> Session {
-    let Some(root) = root else {
-        return Session::default();
-    };
-    std::fs::read(root.join("storage").join("session.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
-}
-
-pub fn save_session(root: Option<&Path>, session: &Session) {
-    let Some(root) = root else {
-        return;
-    };
-    let dir = root.join("storage");
-    if std::fs::create_dir_all(&dir).is_err() {
-        return;
-    }
-    if let Ok(bytes) = serde_json::to_vec_pretty(session) {
-        let _ = std::fs::write(dir.join("session.json"), bytes);
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataSource {
+    Live,
+    Cached,
+    Demo,
 }
 
 pub struct Msg {
@@ -102,7 +48,8 @@ pub struct Msg {
     pub symbol: String,
     pub interval: String,
     pub bars: Vec<Bar>,
-    pub live: bool,
+    pub source: DataSource,
+    pub prepend: bool,
     pub error: Option<String>,
 }
 
@@ -126,7 +73,7 @@ impl Feed {
         }
     }
 
-    pub fn request(&mut self, symbol: &str, interval: &str) {
+    pub fn request(&mut self, root: Option<PathBuf>, symbol: &str, interval: &str) {
         self.gen += 1;
         self.loading = true;
         let gen = self.gen;
@@ -137,13 +84,35 @@ impl Feed {
         let _ = std::thread::Builder::new()
             .name("backframe-feed".into())
             .spawn(move || {
-                let msg = fetch(gen, symbol, interval);
+                let msg = fetch(gen, root, symbol, interval, None);
                 let _ = tx.send(msg);
                 ctx.request_repaint();
             });
     }
 
-    /// Returns the newest message for the current request generation.
+    /// Fetch an older historical page strictly ending before `before_sec`.
+    pub fn request_older(
+        &mut self,
+        root: Option<PathBuf>,
+        symbol: &str,
+        interval: &str,
+        before_sec: i64,
+    ) {
+        let gen = self.gen;
+        self.loading = true;
+        let symbol = symbol.to_string();
+        let interval = interval.to_string();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        let _ = std::thread::Builder::new()
+            .name("backframe-feed-older".into())
+            .spawn(move || {
+                let msg = fetch(gen, root, symbol, interval, Some(before_sec));
+                let _ = tx.send(msg);
+                ctx.request_repaint();
+            });
+    }
+
     pub fn poll(&mut self) -> Option<Msg> {
         let mut out = None;
         while let Ok(msg) = self.rx.try_recv() {
@@ -156,8 +125,28 @@ impl Feed {
     }
 }
 
-fn fetch(gen: u64, symbol: String, interval: String) -> Msg {
+fn fetch(
+    gen: u64,
+    root: Option<PathBuf>,
+    symbol: String,
+    interval: String,
+    before_sec: Option<i64>,
+) -> Msg {
     let sec = secs_for(&interval);
+    let provider = provider_for(&symbol);
+    let now = chrono::Utc::now().timestamp();
+    let end = before_sec.map(|b| b - sec).unwrap_or(now);
+    let count = if provider == Provider::Yahoo {
+        match interval.as_str() {
+            "1m" => 900,
+            "5m" | "15m" => 1200,
+            _ => 1000,
+        }
+    } else {
+        1000
+    };
+    let start = end - sec * count;
+
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build();
@@ -165,52 +154,246 @@ fn fetch(gen: u64, symbol: String, interval: String) -> Msg {
     let result = match rt {
         Ok(rt) => rt.block_on(async {
             let client = reqwest::Client::builder()
-                .user_agent("Mozilla/5.0 (Linux; Android 14) Backframe/0.1")
-                .timeout(Duration::from_secs(25))
+                .user_agent("Mozilla/5.0 (Linux; Android 14) Backframe/0.2")
+                .timeout(Duration::from_secs(20))
                 .build()
                 .map_err(|e| e.to_string())?;
-            let now = chrono::Utc::now().timestamp();
-            let start = now - sec * 900;
-            tradereplay_engine::history_sources::binance_rest(
-                &client, "binance", &symbol, &interval, start, now,
-            )
-            .await
-            .map_err(|e| e.to_string())
+            match provider {
+                Provider::Binance => {
+                    tradereplay_engine::history_sources::binance_rest(
+                        &client, "binance", &symbol, &interval, start, end,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())
+                }
+                Provider::Yahoo => yahoo_rest(&client, &symbol, &interval, start, end).await,
+            }
         }),
         Err(e) => Err(format!("runtime: {e}")),
     };
 
     match result {
         Ok(mut bars) => {
+            bars.retain(|b| {
+                b.open.is_finite()
+                    && b.high.is_finite()
+                    && b.low.is_finite()
+                    && b.close.is_finite()
+                    && b.low > 0.0
+            });
             bars.sort_by_key(|b| b.time);
             bars.dedup_by_key(|b| b.time);
-            let live = !bars.is_empty();
-            let error = if bars.is_empty() {
-                Some("No candles returned".to_string())
-            } else {
-                None
-            };
-            if bars.is_empty() {
-                bars = synthetic(&symbol, sec, 900);
+            if !bars.is_empty() {
+                if before_sec.is_none() {
+                    save_cached_bars(root.as_deref(), provider, &symbol, &interval, &bars);
+                }
+                return Msg {
+                    gen,
+                    symbol,
+                    interval,
+                    bars,
+                    source: DataSource::Live,
+                    prepend: before_sec.is_some(),
+                    error: None,
+                };
             }
-            Msg {
-                gen,
-                symbol,
-                interval,
-                bars,
-                live,
-                error,
+            if before_sec.is_some() {
+                return Msg {
+                    gen,
+                    symbol,
+                    interval,
+                    bars: Vec::new(),
+                    source: DataSource::Live,
+                    prepend: true,
+                    error: Some("No older candles available".into()),
+                };
             }
+            fallback(gen, root, provider, symbol, interval, sec, "No candles returned".into())
         }
-        Err(error) => Msg {
+        Err(err) => {
+            if before_sec.is_some() {
+                return Msg {
+                    gen,
+                    symbol,
+                    interval,
+                    bars: Vec::new(),
+                    source: DataSource::Live,
+                    prepend: true,
+                    error: Some(err),
+                };
+            }
+            fallback(gen, root, provider, symbol, interval, sec, err)
+        }
+    }
+}
+
+fn fallback(
+    gen: u64,
+    root: Option<PathBuf>,
+    provider: Provider,
+    symbol: String,
+    interval: String,
+    sec: i64,
+    err: String,
+) -> Msg {
+    if let Some(cached) = load_cached_bars(root.as_deref(), provider, &symbol, &interval) {
+        return Msg {
             gen,
-            bars: synthetic(&symbol, sec, 900),
             symbol,
             interval,
-            live: false,
-            error: Some(error),
-        },
+            bars: cached,
+            source: DataSource::Cached,
+            prepend: false,
+            error: Some(err),
+        };
     }
+    Msg {
+        gen,
+        bars: synthetic(&symbol, sec, 900),
+        symbol,
+        interval,
+        source: DataSource::Demo,
+        prepend: false,
+        error: Some(err),
+    }
+}
+
+/// Fetch real OHLCV candles from Yahoo Finance v8 chart API (Forex, Metals, Futures, Stocks, ETFs).
+async fn yahoo_rest(
+    client: &reqwest::Client,
+    symbol: &str,
+    interval: &str,
+    start_sec: i64,
+    end_sec: i64,
+) -> Result<Vec<Bar>, String> {
+    let (y_interval, agg_sec, max_lookback) = match interval {
+        "1m" => ("1m", 60i64, 6 * 86_400),
+        "5m" => ("5m", 300, 58 * 86_400),
+        "15m" => ("15m", 900, 58 * 86_400),
+        "1h" => ("60m", 3600, 720 * 86_400),
+        "4h" => ("60m", 14_400, 720 * 86_400),
+        "1d" => ("1d", 86_400, 3650 * 86_400),
+        _ => ("60m", 3600, 720 * 86_400),
+    };
+    let clamped_start = start_sec.max(end_sec - max_lookback);
+    if clamped_start >= end_sec {
+        return Ok(Vec::new());
+    }
+    let encoded_sym = urlencoding::encode(symbol);
+    let mut last_err = String::from("Yahoo request failed");
+
+    for host in ["query1.finance.yahoo.com", "query2.finance.yahoo.com"] {
+        let url = format!(
+            "https://{host}/v8/finance/chart/{encoded_sym}?period1={clamped_start}&period2={end_sec}&interval={y_interval}&includePrePost=false"
+        );
+        let resp = match client.get(&url).header("Accept", "application/json").send().await {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = e.to_string();
+                continue;
+            }
+        };
+        if !resp.status().is_success() {
+            last_err = format!("Yahoo HTTP {}", resp.status().as_u16());
+            continue;
+        }
+        let json: Value = match resp.json().await {
+            Ok(j) => j,
+            Err(e) => {
+                last_err = e.to_string();
+                continue;
+            }
+        };
+        let mut bars = parse_yahoo_chart(&json);
+        if interval == "4h" {
+            bars = aggregate_bars(&bars, agg_sec);
+        }
+        return Ok(bars);
+    }
+    Err(last_err)
+}
+
+pub fn parse_yahoo_chart(json: &Value) -> Vec<Bar> {
+    let Some(res) = json
+        .get("chart")
+        .and_then(|c| c.get("result"))
+        .and_then(|r| r.as_array())
+        .and_then(|a| a.first())
+    else {
+        return Vec::new();
+    };
+    let Some(ts) = res.get("timestamp").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let Some(q) = res
+        .get("indicators")
+        .and_then(|i| i.get("quote"))
+        .and_then(|a| a.as_array())
+        .and_then(|a| a.first())
+    else {
+        return Vec::new();
+    };
+    let opens = q.get("open").and_then(|v| v.as_array());
+    let highs = q.get("high").and_then(|v| v.as_array());
+    let lows = q.get("low").and_then(|v| v.as_array());
+    let closes = q.get("close").and_then(|v| v.as_array());
+    let vols = q.get("volume").and_then(|v| v.as_array());
+
+    let mut out = Vec::with_capacity(ts.len());
+    for (i, t_val) in ts.iter().enumerate() {
+        let Some(t) = t_val.as_i64() else { continue };
+        let (Some(o), Some(h), Some(l), Some(c)) = (
+            opens.and_then(|a| a.get(i)).and_then(|v| v.as_f64()),
+            highs.and_then(|a| a.get(i)).and_then(|v| v.as_f64()),
+            lows.and_then(|a| a.get(i)).and_then(|v| v.as_f64()),
+            closes.and_then(|a| a.get(i)).and_then(|v| v.as_f64()),
+        ) else {
+            continue;
+        };
+        if !o.is_finite() || !h.is_finite() || !l.is_finite() || !c.is_finite() || l <= 0.0 {
+            continue;
+        }
+        let v = vols
+            .and_then(|a| a.get(i))
+            .and_then(|v| v.as_f64())
+            .filter(|x| x.is_finite() && *x >= 0.0)
+            .unwrap_or(0.0);
+        out.push(Bar {
+            time: t,
+            utc_time: Some(t),
+            open: o,
+            high: h.max(o.max(c)),
+            low: l.min(o.min(c)),
+            close: c,
+            volume: v,
+        });
+    }
+    out
+}
+
+pub fn aggregate_bars(bars: &[Bar], bucket_sec: i64) -> Vec<Bar> {
+    let step = bucket_sec.max(60);
+    let mut out: Vec<Bar> = Vec::new();
+    for b in bars {
+        let key = b.time.div_euclid(step) * step;
+        if let Some(last) = out.last_mut().filter(|l| l.time == key) {
+            last.high = last.high.max(b.high);
+            last.low = last.low.min(b.low);
+            last.close = b.close;
+            last.volume += b.volume;
+        } else {
+            out.push(Bar {
+                time: key,
+                utc_time: Some(key),
+                open: b.open,
+                high: b.high,
+                low: b.low,
+                close: b.close,
+                volume: b.volume,
+            });
+        }
+    }
+    out
 }
 
 fn synth_hash(mut x: u64) -> f64 {
@@ -235,13 +418,34 @@ fn synth_price(base: f64, sym_seed: u64, t: i64) -> f64 {
     (base * (1.0 + trend + noise)).max(base * 0.25)
 }
 
-fn synthetic(symbol: &str, sec: i64, count: i64) -> Vec<Bar> {
+pub fn synthetic(symbol: &str, sec: i64, count: i64) -> Vec<Bar> {
     let base = match symbol {
         "ETHUSDT" => 3_050.0,
         "SOLUSDT" => 190.0,
         "BNBUSDT" => 640.0,
         "XRPUSDT" => 2.1,
         "DOGEUSDT" => 0.32,
+        "ADAUSDT" => 0.85,
+        "AVAXUSDT" => 38.0,
+        "LINKUSDT" => 19.5,
+        "EURUSD=X" => 1.085,
+        "GBPUSD=X" => 1.265,
+        "USDJPY=X" => 152.5,
+        "AUDUSD=X" => 0.655,
+        "USDCAD=X" => 1.385,
+        "USDCHF=X" => 0.885,
+        "NZDUSD=X" => 0.595,
+        "GC=F" => 2_650.0,
+        "SI=F" => 31.2,
+        "CL=F" => 71.5,
+        "NQ=F" => 20_800.0,
+        "ES=F" => 5_950.0,
+        "AAPL" => 235.0,
+        "NVDA" => 140.0,
+        "MSFT" => 420.0,
+        "TSLA" => 340.0,
+        "SPY" => 595.0,
+        "QQQ" => 510.0,
         _ => 92_000.0,
     };
     let vol_base = if base > 100.0 { 12.0 } else { 900_000.0 };
@@ -261,9 +465,8 @@ fn synthetic(symbol: &str, sec: i64, count: i64) -> Vec<Bar> {
         let close = synth_price(base, sym_seed, t + step);
         let mut high = open.max(close);
         let mut low = open.min(close);
-        let samples = 16i64;
-        for s in 1..samples {
-            let p = synth_price(base, sym_seed, t + (step * s) / samples);
+        for s in 1..16i64 {
+            let p = synth_price(base, sym_seed, t + (step * s) / 16);
             high = high.max(p);
             low = low.min(p);
         }
@@ -280,4 +483,55 @@ fn synthetic(symbol: &str, sec: i64, count: i64) -> Vec<Bar> {
         });
     }
     bars
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_yahoo_chart_payload() {
+        let payload = serde_json::json!({
+            "chart": {
+                "result": [{
+                    "timestamp": [1700000000, 1700003600],
+                    "indicators": {
+                        "quote": [{
+                            "open": [100.0, null],
+                            "high": [105.0, null],
+                            "low": [98.0, null],
+                            "close": [103.0, null],
+                            "volume": [1234, null]
+                        }]
+                    }
+                }]
+            }
+        });
+        let bars = parse_yahoo_chart(&payload);
+        assert_eq!(bars.len(), 1);
+        assert_eq!(bars[0].close, 103.0);
+        assert_eq!(bars[0].volume, 1234.0);
+    }
+
+    #[test]
+    fn aggregates_hourly_to_4h() {
+        let bars: Vec<Bar> = (0..4)
+            .map(|i| Bar {
+                time: i * 3600,
+                utc_time: None,
+                open: 100.0 + i as f64,
+                high: 105.0 + i as f64,
+                low: 95.0 - i as f64,
+                close: 101.0 + i as f64,
+                volume: 10.0,
+            })
+            .collect();
+        let agg = aggregate_bars(&bars, 14_400);
+        assert_eq!(agg.len(), 1);
+        assert_eq!(agg[0].open, 100.0);
+        assert_eq!(agg[0].high, 108.0);
+        assert_eq!(agg[0].low, 92.0);
+        assert_eq!(agg[0].close, 104.0);
+        assert_eq!(agg[0].volume, 40.0);
+    }
 }

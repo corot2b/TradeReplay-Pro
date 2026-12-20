@@ -67,22 +67,25 @@ jobs:
       - name: Install cargo-apk
         run: cargo install cargo-apk --version 0.10.0 --locked
 
-      - name: Build signed release APK
+      - name: Build APK (release-signed if secrets present, otherwise debug-signed)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
-          : "${ANDROID_KEYSTORE_BASE64:?Missing persistent Android signing key}"
-          : "${ANDROID_KEYSTORE_PASSWORD:?Missing Android signing password}"
-          KEYSTORE="$RUNNER_TEMP/backframe-release.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
-          chmod 600 "$KEYSTORE"
-          trap 'rm -f "$KEYSTORE"' EXIT
-          rm -rf target/release/apk
-          CARGO_APK_RELEASE_KEYSTORE="$KEYSTORE" \
-          CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" \
-          cargo apk build -p backframe-native --release --lib
+          rm -rf target/release/apk target/debug/apk
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+            KEYSTORE="$RUNNER_TEMP/backframe-release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+            chmod 600 "$KEYSTORE"
+            trap 'rm -f "$KEYSTORE"' EXIT
+            CARGO_APK_RELEASE_KEYSTORE="$KEYSTORE" \
+            CARGO_APK_RELEASE_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" \
+            cargo apk build -p backframe-native --release --lib
+          else
+            echo "::notice::No release keystore secrets set; building installable debug-signed APK"
+            cargo apk build -p backframe-native --lib
+          fi
           APK=$(find target -type f -path '*/apk/*.apk' -name '*.apk' ! -name '*-unaligned.apk' | head -n 1)
           test -n "$APK"
           echo "Using APK: $APK"
