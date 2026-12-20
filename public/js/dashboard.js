@@ -304,14 +304,16 @@ export class BacktestDashboard {
       </header>
       <aside class="fxr-rail" aria-label="Workspace navigation">
         <div class="fxr-rail-group">
-          ${railBtn('testing', 'analytics', 'Testing', true)}
-          ${railBtn('live', 'live', 'Live')}
+          <div class="bf-rail-section">Workspace</div>
+          ${railBtn('testing', 'dashboard', 'Desk', true)}
+          ${railBtn('live', 'live', 'Live Trade')}
           ${railBtn('strategies', 'strategies', 'Strategies')}
           ${railBtn('journal', 'journal', 'Journal')}
           ${railBtn('prop', 'trophy', 'Prop Firm')}
         </div>
         <div class="fxr-rail-group fxr-rail-bottom">
-          ${railBtn('education', 'book', 'Education')}
+          <div class="bf-rail-section">System</div>
+          ${railBtn('education', 'book', 'Guides')}
           ${railBtn('settings', 'settings', 'Settings')}
         </div>
       </aside>
@@ -1520,22 +1522,27 @@ export class BacktestDashboard {
     return m;
   }
 
-  _subnavHtml(headerRight = '') {
+  _subnavHtml(headerRight = '', actionsRight = '') {
     const live = this.mode === 'live';
     const items = [
-      ['dashboard', live ? 'live' : 'dashboard', live ? 'Overview' : 'Dashboard'],
+      ['dashboard', live ? 'live' : 'dashboard', 'Overview'],
       ['sessions', 'sessions', 'Sessions'],
       ['trades', 'trades', 'Trades'],
       ['analytics', 'analytics', 'Analytics'],
     ];
     return `
-      <div class="fxr-page-head">
-        <h1 class="fxr-page-title">${live ? 'Live Trade' : 'Testing'}</h1>
-        ${live ? '<span class="fxr-mode-pill">Read-only analysis</span>' : headerRight}
-      </div>
-      <nav class="fxr-subnav" role="tablist" aria-label="${live ? 'Live trade sections' : 'Testing sections'}">
-        ${items.map(([id, ico, lbl]) => `<button type="button" role="tab" aria-selected="${this.subtab === id}" class="fxr-subnav-btn ${this.subtab === id ? 'on' : ''}" data-subtab="${id}">${svgIcon(ico, 14)}<span>${lbl}</span></button>`).join('')}
-      </nav>
+      <header class="bf-desk-head">
+        <div class="bf-desk-head-left">
+          <div class="bf-desk-title-row">
+            <h1 class="fxr-page-title">${live ? 'Live Trade Desk' : 'Command Desk'}</h1>
+            ${live ? '<span class="bf-meta-inline">Read-only MT5</span>' : headerRight}
+          </div>
+          <nav class="fxr-subnav bf-desk-tabs" role="tablist" aria-label="${live ? 'Live trade sections' : 'Command Desk sections'}">
+            ${items.map(([id, ico, lbl]) => `<button type="button" role="tab" aria-selected="${this.subtab === id}" class="fxr-subnav-btn ${this.subtab === id ? 'on' : ''}" data-subtab="${id}">${svgIcon(ico, 14)}<span>${lbl}</span></button>`).join('')}
+          </nav>
+        </div>
+        ${actionsRight ? `<div class="bf-desk-head-actions">${actionsRight}</div>` : ''}
+      </header>
     `;
   }
 
@@ -1723,7 +1730,11 @@ export class BacktestDashboard {
           timezone: this.filters.timezone || 'UTC',
         });
         const streak = computeActivityStreak(this.sessions, this.journal);
-        const streakHtml = `<span class="fxr-streak-pill" title="Consecutive days with backtesting or journal activity"><b>${streak}</b> <span>day streak</span> ${svgIcon('flame', 15)}</span>`;
+        const streakHtml = `<span class="bf-streak-inline" title="Consecutive days with backtesting or journal activity">${svgIcon('flame', 13)}<b>${streak}</b><span>day streak</span></span>`;
+        const deskActions = `
+          <button type="button" class="fxr-pill-dark bf-desk-action" data-fxr-act="new-prop">${svgIcon('trophy', 13)}<span>Prop Challenge</span></button>
+          <button type="button" class="fxr-pill-blue bf-desk-action" data-fxr-act="new-backtest">${svgIcon('plus', 14)}<span>New Backtest</span></button>
+        `;
         main.innerHTML = renderOverviewHtml({
           d: ovData,
           m: ovMetrics,
@@ -1736,7 +1747,7 @@ export class BacktestDashboard {
           sessionSort: this.sessionSort,
           expandedSessions: this.expandedSessions,
           streak,
-          subnavHtml: this._subnavHtml(streakHtml),
+          subnavHtml: this._subnavHtml(streakHtml, deskActions),
           svgIcon,
           esc,
           money,
@@ -1747,24 +1758,29 @@ export class BacktestDashboard {
         return;
       }
       main.innerHTML = `
-        ${this._subnavHtml()}
-        <section class="fxr-hero" aria-label="Welcome to Testing">
-          <div class="fxr-hero-banner">
-            <img class="fxr-hero-media" src="assets/images/desk_hero_backtest_1797615303110.jpg" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer">
-            <div class="fxr-hero-scrim" aria-hidden="true"></div>
-            <div class="fxr-hero-copy">
-              <h2>Welcome to Testing</h2>
-              <p>Build statistically valid trade data or put your edge through prop firm drawdown rules.</p>
-            </div>
+        ${this._subnavHtml('', `<button type="button" class="fxr-pill-blue bf-desk-action" data-fxr-act="new-backtest">${svgIcon('plus', 14)}<span>New Backtest</span></button>`)}
+        <section class="bf-empty-desk" aria-label="Create your first Backframe session">
+          <div class="bf-empty-desk-copy">
+            <span class="bf-eyebrow">GETTING STARTED</span>
+            <h2>Start your first replay ledger</h2>
+            <p>Track discretionary execution candle by candle or benchmark rules against strict prop firm drawdown limits.</p>
           </div>
-          <div class="fxr-hero-cards">
-            <button type="button" class="fxr-hero-opt" data-fxr-act="new-backtest">
-              <div class="fxr-hero-ico">${svgIcon('plus', 17)}</div>
-              <div><strong>Backtesting session</strong><span>Build data to refine your strategy</span></div>
+          <div class="bf-empty-desk-grid">
+            <button type="button" class="bf-empty-option" data-fxr-act="new-backtest">
+              <div class="bf-empty-ico">${svgIcon('plus', 17)}</div>
+              <div class="bf-empty-text">
+                <strong>Backtesting Session</strong>
+                <span>Replay historical price action with full order execution and analytics.</span>
+              </div>
+              <span class="bf-empty-arrow" aria-hidden="true">→</span>
             </button>
-            <button type="button" class="fxr-hero-opt" data-fxr-act="new-prop">
-              <div class="fxr-hero-ico">${svgIcon('trophy', 17)}</div>
-              <div><strong>Prop firm session</strong><span>Test your strategy against prop firm rules</span></div>
+            <button type="button" class="bf-empty-option" data-fxr-act="new-prop">
+              <div class="bf-empty-ico">${svgIcon('trophy', 17)}</div>
+              <div class="bf-empty-text">
+                <strong>Prop Firm Challenge</strong>
+                <span>Enforce profit targets and maximum trailing or static drawdown rules.</span>
+              </div>
+              <span class="bf-empty-arrow" aria-hidden="true">→</span>
             </button>
           </div>
         </section>

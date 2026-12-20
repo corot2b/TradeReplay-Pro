@@ -302,7 +302,7 @@ export function renderAccountSettingsHtml({ storage, synced, svgIcon }) {
       <section class="fxr-card fxr-settings-card">
         <div>
           <h3 class="fxr-card-title">Account timezone</h3>
-          <p class="fxr-settings-desc" style="margin-top:4px;">This timezone will be used across all functionalities in FXR.</p>
+          <p class="fxr-settings-desc" style="margin-top:4px;">This timezone will be used across all functionalities in Backframe.</p>
         </div>
         <div class="fxr-settings-grid" style="align-items:end;">
           <label class="dash-field">
