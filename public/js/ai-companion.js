@@ -4,12 +4,13 @@
 
 import { apiUrl, dataMode, isRemoteServer } from './env.js';
 import { getAuthHeaders } from './backend-sync.js';
+import { aiVaultFetch } from './ai-vault-client.js';
 
 const PRESET_MODELS = [
+  ['openrouter/free', 'OpenRouter Free (Default)'],
   ['google/gemini-2.5-flash', 'Gemini 2.5 Flash (Fast)'],
   ['openai/gpt-4o-mini', 'GPT-4o mini (Fast)'],
   ['anthropic/claude-3.5-haiku', 'Claude 3.5 Haiku (Fast)'],
-  ['openrouter/free', 'OpenRouter Free (Auto · slower)'],
   ['meta-llama/llama-3.3-70b-instruct:free', 'Llama 3.3 70B (Free)'],
   ['google/gemini-2.5-pro', 'Gemini 2.5 Pro (Deep)'],
 ];
@@ -22,8 +23,13 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
 function renderSafeMd(text) {
   let normalized = String(text ?? '')
     .replace(/\r\n/g, '\n')
+    .replace(/\[\[ACTION:[\s\S]*?\]\]/g, '')
+    .replace(/(?:^|\n|\s)ACTION:\{[^\n]*\}/g, '')
+    .replace(/(?:\[\[)?ACTION:\s*\{[\s\S]*$/g, '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/([:;.!?])\s*-\s+(?=[A-Z0-9])/g, '$1\n- ')
-    .replace(/([.!?])([A-Z][a-z]+(?:\s+))/g, '$1 $2');
+    .replace(/([.!?])([A-Z][a-z]+(?:\s+))/g, '$1 $2')
+    .trim();
 
   const lines = normalized.split('\n');
   const html = [];
@@ -158,27 +164,9 @@ const fmtTime = (ts) => {
   }
 };
 
-async function apiFetch(sub, { method = 'GET', body } = {}) {
-  const r = await fetch(apiUrl(`api/ai/${sub}`), {
-    method,
-    credentials: isRemoteServer() ? 'omit' : 'same-origin',
-    headers: {
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-      ...getAuthHeaders(),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) {
-    const err = new Error(data?.error || `Request failed (${r.status})`);
-    err.status = r.status;
-    err.code = data?.code;
-    throw err;
-  }
-  return data;
-}
+const apiFetch = (sub, opts) => aiVaultFetch(sub, opts);
 
-const ICON_SPARK = `<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.5l-1.9-5.4L5 10.2l5.1-1.9L12 3z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/></svg>`;
+const ICON_SPARK = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/></svg>`;
 const ICON_LOCK = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
 const ICON_CHAT = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
 const ICON_SEND = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>`;
@@ -198,7 +186,6 @@ const DEFAULT_KITTEN_VOICES = [
   { id: 'frank', name: 'Frank', gender: 'Male', description: 'Grizzled, gravelly veteran', sampleUrl: '/tts-samples/frank.wav' },
 ];
 const DEFAULT_VOICE_ID = 'otis';
-const DEFAULT_TTS_SAMPLE_TEXT = "Hey, I'm Atlas on Backframe. Bitcoin is testing support near $46,500. Want me to check your stop loss?";
 
 const VOICE_PREF_KEY = 'bf_ai_voice_on';
 const WAKE_PREF_KEY = 'bf_ai_wake_on';
@@ -250,7 +237,6 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     ttsSpeed: clampSpeed(readStrPref(TTS_SPEED_KEY, '1.0')),
     ttsAvailable: true,
     ttsVoices: DEFAULT_KITTEN_VOICES,
-    ttsTestText: DEFAULT_TTS_SAMPLE_TEXT,
     ttsTesting: false,
     ttsMsg: '',
     ttsMsgKind: '',
@@ -308,12 +294,12 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   root.className = 'bf-ai-root';
   root.innerHTML = `
     <div class="bf-ai-greet" id="bf-ai-greet" hidden role="button" tabindex="0" aria-label="Open Atlas">
-      <div class="bf-ai-greet-title"><i></i>Atlas · Backframe AI</div>
+      <div class="bf-ai-greet-title">Atlas</div>
       <div class="bf-ai-greet-text" id="bf-ai-greet-text"></div>
       <button type="button" class="bf-ai-greet-x" id="bf-ai-greet-x" aria-label="Dismiss message">×</button>
     </div>
-    <section class="bf-ai-panel" id="bf-ai-panel" hidden aria-label="Atlas AI Companion"></section>
-    <button type="button" class="bf-ai-fab" id="bf-ai-fab" aria-label="Open Atlas AI Assistant" title="Atlas · Backframe AI (Say Hey Atlas)">
+    <section class="bf-ai-panel" id="bf-ai-panel" hidden aria-label="Atlas Coach"></section>
+    <button type="button" class="bf-ai-fab" id="bf-ai-fab" aria-label="Open Atlas" title="Atlas">
       ${ICON_SPARK}
       <span class="bf-ai-fab-dot" id="bf-ai-fab-dot"></span>
     </button>
@@ -348,7 +334,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     fabEl.classList.toggle('is-wake', state.wakeOn && !state.open);
   }
 
-  const canSpeak = () => (state.ttsEngine === 'local' && state.ttsAvailable && state.serverOk) || hasTts();
+  const canSpeak = () => (state.ttsEngine === 'local' && state.ttsAvailable) || hasTts();
 
   function cleanupAudio() {
     if (activeAudio) {
@@ -502,7 +488,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     stopSpeaking();
     const token = speechToken;
 
-    if (engine !== 'local' || !state.ttsAvailable || !state.serverOk) {
+    if (engine !== 'local' || !state.ttsAvailable) {
       speakWithBrowser(raw, token);
       return true;
     }
@@ -735,7 +721,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         <div class="bf-ai-head-left">
           <div class="bf-ai-badge">${ICON_SPARK}</div>
           <div class="bf-ai-head-meta">
-            <strong>Atlas · Backframe AI</strong>
+            <strong>Atlas</strong>
             <span class="bf-ai-ctx-pill" id="bf-ai-ctx-pill">${esc(state.wakeAwake ? 'Listening for command…' : contextLabel())}</span>
           </div>
         </div>
@@ -766,13 +752,11 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     const needsSetup = !v.hasKey;
     const lockedWithVault = v.exists && !v.unlocked && !v.hasKey;
 
-    const noticeHtml = !state.serverOk
-      ? `<div class="bf-ai-notice"><span>Connect to the Backframe server to chat with Atlas.</span></div>`
-      : lockedWithVault
-        ? `<div class="bf-ai-notice"><span>Encrypted vault is locked. Unlock to load your key &amp; chats.</span><button type="button" data-jump-vault>Unlock</button></div>`
-        : needsSetup
-          ? `<div class="bf-ai-notice"><span>Add your OpenRouter API key inside the encrypted vault to chat.</span><button type="button" data-jump-vault>Set up</button></div>`
-          : '';
+    const noticeHtml = lockedWithVault
+      ? `<div class="bf-ai-notice"><span>Encrypted vault is locked. Unlock to load your key &amp; chats.</span><button type="button" data-jump-vault>Unlock</button></div>`
+      : needsSetup
+        ? `<div class="bf-ai-notice"><span>Add your OpenRouter API key inside the encrypted vault to chat.</span><button type="button" data-jump-vault>Set up</button></div>`
+        : '';
 
     const list = state.messages.length
       ? state.messages.map((m, idx) => `
@@ -818,11 +802,12 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     `;
   }
 
-  function modelOptionsHtml(selected) {
+  function modelOptionsHtml(selected = 'openrouter/free') {
+    const active = selected || 'openrouter/free';
     const known = new Set(PRESET_MODELS.map((m) => m[0]));
-    const rows = PRESET_MODELS.map(([id, label]) => `<option value="${esc(id)}" ${selected === id ? 'selected' : ''}>${esc(label)}</option>`);
-    if (selected && !known.has(selected)) {
-      rows.unshift(`<option value="${esc(selected)}" selected>${esc(selected)} (custom)</option>`);
+    const rows = PRESET_MODELS.map(([id, label]) => `<option value="${esc(id)}" ${active === id ? 'selected' : ''}>${esc(label)}</option>`);
+    if (active && !known.has(active)) {
+      rows.unshift(`<option value="${esc(active)}" selected>${esc(active)} (custom)</option>`);
     }
     return rows.join('');
   }
@@ -843,7 +828,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       <div class="bf-ai-body bf-tts-body">
         <div class="bf-ai-vault-box">
           <strong>${ICON_SPEAK} Kitten TTS 2 Pico · Local Voice</strong>
-          <small id="bf-tts-active-summary">${state.ttsAvailable && state.serverOk
+          <small id="bf-tts-active-summary">${state.ttsAvailable
             ? `On-device ONNX · 24 kHz · active: ${esc(activeVoice?.name || state.ttsVoice)} (${state.ttsSpeed.toFixed(2)}×)`
             : 'Local model unavailable — using browser speech fallback'}</small>
         </div>
@@ -893,15 +878,6 @@ export function initAiCompanion({ getContext, runAction } = {}) {
             </div>
           </div>
           <input type="range" id="bf-tts-speed" class="bf-tts-range" min="0.75" max="1.35" step="0.05" value="${state.ttsSpeed.toFixed(2)}">
-        </div>
-
-        <div class="bf-ai-field">
-          <label for="bf-tts-test-input">Live Test Phrase</label>
-          <textarea id="bf-tts-test-input" class="bf-tts-test-input" rows="2" maxlength="320" placeholder="Type anything for Atlas to speak…">${esc(state.ttsTestText)}</textarea>
-          <div class="bf-ai-btn-grid">
-            <button type="button" class="bf-ai-btn-primary" id="bf-tts-test-btn" ${state.ttsTesting ? 'disabled' : ''}>${state.ttsTesting ? 'Synthesizing…' : 'Speak Live'}</button>
-            <button type="button" class="bf-ai-btn-ghost" id="bf-tts-stop-btn">Stop Audio</button>
-          </div>
         </div>
         ${msgHtml}
       </div>
@@ -1050,8 +1026,8 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       return `
         <div class="bf-ai-body">
           <div class="bf-ai-vault-box">
-            <strong>${ICON_LOCK} Create Encrypted Vault File</strong>
-            <small>ai-vault.enc · AES-256-GCM + scrypt · shared with Ask AI</small>
+            <strong>${ICON_LOCK} Create Encrypted Vault</strong>
+            <small>${state.serverOk ? 'ai-vault.enc · AES-256-GCM + scrypt' : 'Browser vault · AES-256-GCM + PBKDF2'}</small>
           </div>
           <form class="bf-ai-vform" id="bf-ai-setup-form">
             <div class="bf-ai-field">
@@ -1068,7 +1044,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
             </div>
             <div class="bf-ai-field">
               <label for="bf-v-model">OpenRouter Model</label>
-              <select id="bf-v-model" name="model">${modelOptionsHtml(v.model)}</select>
+              <select id="bf-v-model" name="model">${modelOptionsHtml(v.model || 'openrouter/free')}</select>
             </div>
             <div class="bf-ai-field">
               <label for="bf-v-lang">Language Style</label>
@@ -1094,7 +1070,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         <div class="bf-ai-body">
           <div class="bf-ai-vault-box">
             <strong>${ICON_LOCK} Vault Locked</strong>
-            <small>ai-vault.enc · Enter passcode to unlock Atlas &amp; Ask AI</small>
+            <small>${v.ipChanged ? 'Your IP address changed · Enter passcode to unlock' : 'ai-vault.enc · Enter passcode to unlock Atlas &amp; Ask AI'}</small>
           </div>
           <form class="bf-ai-vform" id="bf-ai-unlock-form">
             <div class="bf-ai-field">
@@ -1121,7 +1097,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         <div class="bf-ai-vault-box">
           <strong>${ICON_LOCK} Vault Unlocked</strong>
           <small>Key: ${esc(v.keyMask || 'Not set')} · ${v.messageCount} msgs · ${v.notesCount} notes</small>
-          <small>Encrypted on disk in ai-vault.enc · active in Ask AI</small>
+          <small>Encrypted in ai-vault.enc · stays unlocked on this IP</small>
         </div>
         <form class="bf-ai-vform" id="bf-ai-update-form">
           <div class="bf-ai-field">
@@ -1293,7 +1269,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         const valEl = panelEl.querySelector('#bf-tts-speed-val');
         if (valEl) valEl.textContent = `${state.ttsSpeed.toFixed(2)}×`;
         const sumEl = panelEl.querySelector('#bf-tts-active-summary');
-        if (sumEl && state.ttsAvailable && state.serverOk) {
+        if (sumEl && state.ttsAvailable) {
           const av = state.ttsVoices.find((v) => v.id === state.ttsVoice);
           sumEl.textContent = `On-device ONNX · 24 kHz · active: ${av?.name || state.ttsVoice} (${state.ttsSpeed.toFixed(2)}×)`;
         }
@@ -1390,7 +1366,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         state.vault = res.status;
         state.messages = res.messages || [];
         state.notes = res.notes || [];
-        state.vaultMsg = 'Encrypted ai-vault.enc created!';
+        state.vaultMsg = res.status?.storageMode === 'browser' ? 'Encrypted browser vault created!' : 'Encrypted ai-vault.enc created!';
         state.vaultMsgKind = 'ok';
         updateDot();
         renderPanel();
@@ -1602,6 +1578,9 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   function cleanPlainGreeting(raw) {
     return String(raw || '')
       .replace(/\[\[ACTION:[\s\S]*?\]\]/g, '')
+      .replace(/(?:^|\n|\s)ACTION:\{[^\n]*\}/g, '')
+      .replace(/(?:\[\[)?ACTION:\s*\{[\s\S]*$/g, '')
+      .replace(/<think>[\s\S]*?<\/think>/gi, '')
       .replace(/\*\*([^*]+)\*\*/g, '$1')
       .replace(/`([^`]+)`/g, '$1')
       .replace(/[*_#]+/g, '')
@@ -1747,12 +1726,6 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     try {
       const mode = await dataMode();
       state.serverOk = mode === 'server';
-      if (!state.serverOk) {
-        state.greeting = 'Hey! I\'m Atlas — connect to the Backframe server to unlock AI chat & your encrypted vault.';
-        if (showBubble) showGreetingBubble(state.greeting);
-        updateDot();
-        return;
-      }
       const st = await apiFetch('vault/status');
       state.vault = st;
       if (st.unlocked) {
@@ -1824,8 +1797,8 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     }
   }, 8000);
 
-  // Trigger personal greeting & fetch local TTS voice catalog + memory folder shortly after app paints.
-  setTimeout(() => { void refreshGreeting(true); void refreshTtsVoices(); void refreshMemory(); }, 1300);
+  // Load Atlas greeting & vault status silently without covering dashboard cards on open.
+  setTimeout(() => { void refreshGreeting(false); void refreshTtsVoices(); void refreshMemory(); }, 1300);
   if (state.wakeOn) setTimeout(() => startWakeWord(), 1800);
 
   // Expose live hooks for Settings sync, Dashboard pulse, Analytics, voice audition, and keyboard navigation.

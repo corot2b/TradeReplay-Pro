@@ -115,7 +115,16 @@ test('pre-generated voice samples exist and are non-silent 24 kHz WAVs', () => {
   }
 });
 
-test('synthesizeWav produces valid non-silent audio locally', async () => {
+test('synthesizeWav produces valid non-silent audio locally', async (t) => {
+  try {
+    await import('onnxruntime-node');
+  } catch (err) {
+    if (err?.code === 'ERR_MODULE_NOT_FOUND') {
+      t.skip('onnxruntime-node is not installed in this environment');
+      return;
+    }
+    throw err;
+  }
   const res = await synthesizeWav({ text: 'Atlas online.', voice: 'eleanor', speed: 1.0 });
   assert.equal(res.voice, 'eleanor');
   assert.equal(res.sampleRate, SAMPLE_RATE);

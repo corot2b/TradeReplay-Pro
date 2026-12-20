@@ -51,7 +51,7 @@ export function createSalt() {
 }
 
 /** Derives a non-exportable AES-256-GCM CryptoKey from a password and base64 salt. */
-export async function deriveVaultKey(password, saltB64, iterations = VAULT_ITERATIONS) {
+export async function deriveVaultKey(password, saltB64, iterations = VAULT_ITERATIONS, extractable = false) {
   if (typeof password !== 'string' || password.length < 4) {
     throw new Error('Password must be at least 4 characters.');
   }
@@ -71,7 +71,7 @@ export async function deriveVaultKey(password, saltB64, iterations = VAULT_ITERA
     },
     baseKey,
     { name: 'AES-GCM', length: 256 },
-    false,
+    extractable,
     ['encrypt', 'decrypt'],
   );
 }

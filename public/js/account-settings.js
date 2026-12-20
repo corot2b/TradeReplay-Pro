@@ -7,7 +7,7 @@
 // - Delete my account (72-hour cancellation window)
 // - Reset my account (with optional keep-published-indicators toggle)
 
-import { apiUrl, isRemoteServer } from './env.js';
+import { aiVaultFetch } from './ai-vault-client.js';
 import {
   cancelAccountDeletion,
   changeAccountPassword,
@@ -31,20 +31,7 @@ const AI_MODELS = [
   ['meta-llama/llama-3.3-70b-instruct:free', 'Llama 3.3 70B (free)'],
 ];
 
-async function aiVaultReq(sub, { method = 'GET', body } = {}) {
-  const r = await fetch(apiUrl(`api/ai/${sub}`), {
-    method,
-    credentials: isRemoteServer() ? 'omit' : 'same-origin',
-    headers: {
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-      ...getAuthHeaders(),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data?.error || `Request failed (${r.status})`);
-  return data;
-}
+const aiVaultReq = (sub, opts) => aiVaultFetch(sub, opts);
 
 export const ACCOUNT_TIMEZONES = [
   ['UTC', 'UTC (Coordinated Universal Time)'],
@@ -234,7 +221,7 @@ export function renderAccountSettingsHtml({ storage, synced, svgIcon }) {
             ${avatarUrl ? `<img src="${esc(avatarUrl)}" alt="${esc(displayName)}">` : esc(initial)}
           </div>
           <div class="fxr-photo-actions">
-            <strong style="font-size:13.5px;color:#FFFFFF;">Profile photo</strong>
+            <strong style="font-size:13.5px;color:var(--text-strong);">Profile photo</strong>
             <span class="fxr-muted">PNG, JPEG, or WebP · automatically cropped square (256×256)</span>
             <div class="fxr-btn-row">
               <label class="fxr-pill-dark" style="cursor:pointer;">
@@ -318,8 +305,8 @@ export function renderAccountSettingsHtml({ storage, synced, svgIcon }) {
       <section class="fxr-card fxr-settings-card" id="fxr-ai-vault-card">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
           <div>
-            <h3 class="fxr-card-title">Atlas AI &amp; Encrypted Key Vault</h3>
-            <p class="fxr-settings-desc" style="margin-top:4px;">Your OpenRouter API key, chats, and coaching notes stay encrypted inside <code>ai-vault.enc</code> (AES-256-GCM + scrypt) and power both Atlas and Analytics Ask AI.</p>
+            <h3 class="fxr-card-title">Atlas Key Vault</h3>
+            <p class="fxr-settings-desc" style="margin-top:4px;">Your OpenRouter API key, chats, and coaching notes stay encrypted with AES-256-GCM — on your server in <code>ai-vault.enc</code> or locally in this browser when no backend is running.</p>
           </div>
           <span class="fxr-ai-badge-pill" id="fxr-ai-vault-pill">Checking…</span>
         </div>
@@ -582,9 +569,10 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
 
     const renderVaultState = (st) => {
       if (!st) return;
+      const vaultLabel = st.storageMode === 'browser' ? 'Browser vault' : 'ai-vault.enc';
       if (pillEl) {
-        if (!st.exists) { pillEl.textContent = 'No vault yet'; pillEl.className = 'fxr-ai-badge-pill'; }
-        else if (!st.unlocked) { pillEl.textContent = 'Locked · ai-vault.enc'; pillEl.className = 'fxr-ai-badge-pill warn'; }
+        if (!st.exists) { pillEl.textContent = 'Not set up'; pillEl.className = 'fxr-ai-badge-pill'; }
+        else if (!st.unlocked) { pillEl.textContent = `Locked · ${vaultLabel}`; pillEl.className = 'fxr-ai-badge-pill warn'; }
         else if (st.hasKey) { pillEl.textContent = `Unlocked · ${st.keyMask || 'Ready'}`; pillEl.className = 'fxr-ai-badge-pill ok'; }
         else { pillEl.textContent = 'Unlocked · No API key'; pillEl.className = 'fxr-ai-badge-pill warn'; }
       }
@@ -638,7 +626,8 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
                 traderName: String(fd.get('traderName') || ''),
               },
             });
-            setMsg(msgEl, 'Encrypted ai-vault.enc created and unlocked.', 'ok');
+            const modeLabel = res.status?.storageMode === 'browser' ? 'browser vault' : 'ai-vault.enc';
+            setMsg(msgEl, `Encrypted ${modeLabel} created and unlocked.`, 'ok');
             renderVaultState(res.status);
             notifyCompanion();
           } catch (err) {
@@ -738,7 +727,8 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
               model: String(fd.get('model') || 'openrouter/free'),
             },
           });
-          setMsg(msgEl, 'Saved & re-encrypted inside ai-vault.enc.', 'ok');
+          const modeLabel = res.status?.storageMode === 'browser' ? 'your browser vault' : 'ai-vault.enc';
+          setMsg(msgEl, `Saved & re-encrypted inside ${modeLabel}.`, 'ok');
           renderVaultState(res.status);
           notifyCompanion();
         } catch (err) {

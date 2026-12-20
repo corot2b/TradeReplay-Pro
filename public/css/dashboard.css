@@ -26,8 +26,8 @@
   border-right-color: transparent;
 }
 .fxr-svg { display: block; overflow: visible; }
-.fxr-card { transition: border-color 0.2s ease, transform 0.2s ease; }
-.fxr-card:hover { border-color: var(--hairline-strong); transform: translateY(-2px); }
+.fxr-card { transition: border-color 0.16s ease; }
+.fxr-card:hover { border-color: var(--hairline-strong); }
 .fxr-subnav-btn, .fxr-seg-btn, .fxr-rail-btn, .fxr-pill-blue, .fxr-pill-dark { transition: color 0.16s, background-color 0.16s, border-color 0.16s; }
 .dash-overlay[hidden] { display: none; }
 

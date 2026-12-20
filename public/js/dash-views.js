@@ -1,7 +1,7 @@
 // Pure HTML renderers for Overview, Session Detail, Analytics Filter Bar, Performance, Drawdown, Prop & Education.
 import {
   equityAreaSvg, sparklineSvg, profitFactorRingSvg, donutSvg, dualRingDonutSvg,
-  radarSvg, bilateralBarSvg, verticalColumnSvg, drawdownBarSvg, divergingRowsSvg,
+  radarSvg, bilateralBarSvg, verticalColumnSvg, deskColumnChartSvg, drawdownBarSvg, divergingRowsSvg,
 } from './fxr-charts.js';
 import { SESSIONS, WEEKDAYS } from './metrics.js';
 import {
@@ -10,30 +10,38 @@ import {
 
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+const fmtMonthShort = (ym) => {
+  const parts = String(ym || '').split('-');
+  if (parts.length !== 2) return String(ym || '');
+  const idx = Number(parts[1]) - 1;
+  return `${MONTHS_SHORT[idx] || parts[1]} ${parts[0]}`;
+};
+
 export function renderOverviewHtml({
   d, m, s, sessions, journal = [], overviewScope, overviewRange,
   sessionSearch, sessionFilterType, sessionSort, expandedSessions, streak,
   subnavHtml, svgIcon, esc, money, displayTicker,
 }) {
   const days = d.daysCount || Object.keys(s?.days || {}).length;
-  const fmtSpanHtml = (secs) => {
+  const fmtSpanParts = (secs) => {
     const n = Math.max(0, Math.floor(Number(secs) || 0));
-    if (!n) return '0<span class="bf-unit">m</span>';
-    if (n < 60) return `${n}<span class="bf-unit">s</span>`;
-    if (n < 3600) return `${Math.floor(n / 60)}<span class="bf-unit">m</span>`;
+    if (!n) return '0<span class="bdesk-unit">min</span>';
+    if (n < 60) return `${n}<span class="bdesk-unit">sec</span>`;
+    if (n < 3600) return `${Math.floor(n / 60)}<span class="bdesk-unit">min</span>`;
     const dNum = Math.floor(n / 86400);
     const hNum = Math.floor((n % 86400) / 3600);
     const mNum = Math.floor((n % 3600) / 60);
-    if (dNum > 0) return `${dNum}<span class="bf-unit">d</span> ${hNum}<span class="bf-unit">h</span>`;
-    return `${hNum}<span class="bf-unit">h</span> ${mNum}<span class="bf-unit">m</span>`;
+    if (dNum > 0) return `${dNum}<span class="bdesk-unit">d</span> ${hNum}<span class="bdesk-unit">hr</span>`;
+    return `${hNum}<span class="bdesk-unit">hr</span> ${mNum}<span class="bdesk-unit">min</span>`;
   };
 
   const monthEntries = Object.entries(d.months || {}).sort(([a], [b]) => a.localeCompare(b));
   const timeCols = monthEntries.map(([ym, ms]) => {
     const hrs = Number(((ms || 0) / 3600000).toFixed(2));
+    const lbl = fmtMonthShort(ym);
     return {
-      label: ym,
-      shortLabel: ym,
+      label: lbl,
+      shortLabel: lbl,
       val: hrs,
       display: formatReplaySpan(Math.round((ms || 0) / 1000)),
     };
@@ -49,9 +57,9 @@ export function renderOverviewHtml({
   const buyPct = m.buyPct || 0;
   const sellPct = m.sellPct || 0;
   const splitBar = m.trades.length
-    ? `<div class="bf-micro-split" title="Buy ${buyPct.toFixed(1)}% / Sell ${sellPct.toFixed(1)}%"><span class="buy" style="width:${buyPct.toFixed(1)}%"></span><span class="sell" style="width:${sellPct.toFixed(1)}%"></span></div>
-       <span class="bf-metric-sub">${buyPct.toFixed(0)}% buy · ${sellPct.toFixed(0)}% sell</span>`
-    : '<span class="bf-metric-sub">No closed trades</span>';
+    ? `<div class="bdesk-split" title="Buy ${buyPct.toFixed(1)}% / Sell ${sellPct.toFixed(1)}%"><span class="buy" style="width:${buyPct.toFixed(1)}%"></span><span class="sell" style="width:${sellPct.toFixed(1)}%"></span></div>
+       <div class="bdesk-split-lbl"><span class="is-up">${buyPct.toFixed(1)}% buys</span><span class="bdesk-dot">·</span><span class="is-down">${sellPct.toFixed(1)}% sells</span></div>`
+    : '<span class="bdesk-kpi-sub">No closed trades yet</span>';
 
   const q = String(sessionSearch || '').trim().toLowerCase();
   const filteredSessions = sessions.filter((item) => {
@@ -67,23 +75,27 @@ export function renderOverviewHtml({
   });
 
   const pnlTone = m.pnl > 0 ? 'is-up' : m.pnl < 0 ? 'is-down' : '';
+  const fmtShortDate = (raw) => {
+    if (!raw) return '';
+    const dt = new Date(typeof raw === 'string' && raw.length === 10 ? `${raw}T00:00:00` : raw);
+    if (Number.isNaN(dt.getTime())) return String(raw).slice(0, 10);
+    return dt.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit' });
+  };
   const fmtSessionDates = (item) => {
-    const start = item.startDate ? esc(item.startDate.slice(0, 10)) : new Date(item.createdAt).toLocaleDateString();
-    const end = item.endDate ? ` – ${esc(item.endDate.slice(0, 10))}` : '';
+    const start = item.startDate ? fmtShortDate(item.startDate) : fmtShortDate(item.createdAt);
+    const end = item.endDate ? ` – ${fmtShortDate(item.endDate)}` : '';
     return `${start}${end}`;
   };
+  const fmtDurationDays = (item) => {
+    if (!item?.startDate || !item?.endDate) return '';
+    const a = new Date(`${String(item.startDate).slice(0, 10)}T00:00:00`).getTime();
+    const b = new Date(`${String(item.endDate).slice(0, 10)}T00:00:00`).getTime();
+    if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) return '';
+    const diff = Math.round((b - a) / 86400000);
+    return diff > 0 ? `${diff}d span` : '';
+  };
 
-  // Active session metrics
-  const actTrades = s?.trades || [];
-  const actNet = actTrades.reduce((sum, tr) => sum + (Number(tr.pnl) || 0), 0);
-  const actStart = Number(s?.balance) || 0;
-  const actBal = actStart + actNet;
-  const actPct = actStart > 0 ? (actNet / actStart) * 100 : 0;
-  const actTone = actNet > 0 ? 'is-up' : actNet < 0 ? 'is-down' : '';
-  const actSign = actNet > 0 ? '+' : '';
-  const actRem = s ? remainingDaysInfo(s) : { pct: null, label: '' };
-
-  // Desk-wide real stats (no mock numbers)
+  // Real workspace summaries
   const btCount = sessions.filter((x) => (x.mode || 'backtest') !== 'prop').length;
   const propCount = sessions.filter((x) => x.mode === 'prop').length;
   const totalTradesAll = sessions.reduce((sum, x) => sum + (x.trades?.length || 0), 0);
@@ -101,299 +113,308 @@ export function renderOverviewHtml({
     ? (voiceSnap.engine === 'local' ? `${activeVoiceHit?.name || voiceSnap.voice} · 24 kHz` : 'Browser Speech')
     : 'Kitten TTS 2 Pico';
 
-  const scopeLabel = overviewScope === 'selected' && s
-    ? s.name
-    : overviewScope === 'backtest'
-      ? 'All backtesting'
-      : overviewScope === 'prop'
-        ? 'All prop challenges'
-        : 'All sessions';
+  const infoDot = (tip) => `<span class="sref-info bdesk-info" title="${esc(tip)}" aria-label="${esc(tip)}">i</span>`;
+  const progPct = sessions.length ? Math.round((filteredSessions.length / sessions.length) * 100) : 0;
 
   return `
     ${subnavHtml}
 
-    <!-- Compact Command Header -->
-    <section class="bf-desk-header" aria-label="Active trading session">
-      <div class="bf-desk-header-left">
-        <div class="bf-desk-eyebrow">
-          <span class="bf-live-tag">${s?.mode === 'prop' ? 'PROP CHALLENGE' : 'ACTIVE BACKTEST'}</span>
-          <span class="mono">${s ? `${esc(displayTicker(s.symbol))} · ${esc(s.tf || '15m')}` : 'NO SESSION'}</span>
-          <span>${esc(s?.strategy || 'Discretionary')}</span>
-          ${s?.startDate ? `<span class="bf-desk-date">Started ${esc(s.startDate.slice(0, 10))}</span>` : ''}
-        </div>
-        <h1 class="bf-desk-title">${s ? esc(s.name) : 'Backframe Desk'}</h1>
-        ${actRem.pct != null ? `
-          <div class="bf-desk-prog" title="${esc(actRem.label)}">
-            <i><b style="width:${actRem.pct.toFixed(1)}%"></b></i>
-            <span>${esc(actRem.label)}</span>
-          </div>
-        ` : ''}
-      </div>
-      <div class="bf-desk-header-right">
-        ${s ? `
-          <div class="bf-desk-equity">
-            <span class="bf-desk-eq-lbl">Session Equity</span>
-            <div class="bf-desk-eq-val mono">${money(actBal)}</div>
-            <div class="bf-desk-eq-delta mono ${actTone}">${actSign}${money(actNet)} (${actPct >= 0 ? '+' : ''}${actPct.toFixed(2)}%)</div>
-          </div>
-        ` : ''}
-        <div class="bf-desk-ctas">
-          ${s ? `<button type="button" class="bf-btn-primary" data-launch="${esc(s.id)}">${svgIcon('play', 12)}<span>Resume Chart</span></button>` : ''}
-          <button type="button" class="bf-btn-outline" data-fxr-act="new-backtest">${svgIcon('plus', 13)}<span>New Session</span></button>
-        </div>
-      </div>
+    <!-- Elevated Quick-Action Launcher Strip -->
+    <section class="bdesk-launchers" aria-label="Quick start actions">
+      <button type="button" class="bdesk-launch is-primary" data-fxr-act="new-backtest">
+        <span class="bdesk-launch-ico">${svgIcon('plus', 17)}</span>
+        <span class="bdesk-launch-copy">
+          <strong>Backtesting session</strong>
+          <small>Launch a historical replay</small>
+        </span>
+        <span class="bdesk-launch-arrow" aria-hidden="true">→</span>
+      </button>
+      <button type="button" class="bdesk-launch is-prop" data-fxr-act="new-prop">
+        <span class="bdesk-launch-ico">${svgIcon('trophy', 17)}</span>
+        <span class="bdesk-launch-copy">
+          <strong>Prop firm challenge</strong>
+          <small>Test drawdown &amp; target rules</small>
+        </span>
+        <span class="bdesk-launch-arrow" aria-hidden="true">→</span>
+      </button>
+      <button type="button" class="bdesk-launch" data-rail="education">
+        <span class="bdesk-launch-ico">${svgIcon('book', 16)}</span>
+        <span class="bdesk-launch-copy">
+          <strong>Tutorials &amp; guides</strong>
+          <small>Workflows, shortcuts &amp; tips</small>
+        </span>
+        <span class="bdesk-launch-arrow" aria-hidden="true">→</span>
+      </button>
     </section>
 
-    <!-- Solid Surface 5-Metric Ledger Strip -->
-    <section class="bf-kpi-panel" aria-label="Performance metrics">
-      <div class="bf-kpi-top">
-        <span class="bf-kpi-scope">Summary · <strong>${esc(scopeLabel)}</strong></span>
-        <div class="bf-ribbon-controls">
-          <select class="bf-bare-select" id="fxr-ov-scope" aria-label="Overview scope">
-            <option value="selected" ${overviewScope === 'selected' ? 'selected' : ''}>Selected Session</option>
-            <option value="backtest" ${overviewScope === 'backtest' ? 'selected' : ''}>Backtesting</option>
-            <option value="prop" ${overviewScope === 'prop' ? 'selected' : ''}>Prop Firm</option>
-            <option value="all" ${overviewScope === 'all' ? 'selected' : ''}>All Sessions</option>
-          </select>
-          <span class="bf-ctrl-sep" aria-hidden="true">/</span>
-          <select class="bf-bare-select" id="fxr-ov-range" aria-label="Overview date range">
-            <option value="lifetime" ${overviewRange === 'lifetime' ? 'selected' : ''}>Lifetime</option>
-            <option value="7d" ${overviewRange === '7d' ? 'selected' : ''}>Last 7d</option>
-            <option value="30d" ${overviewRange === '30d' ? 'selected' : ''}>Last 30d</option>
-            <option value="90d" ${overviewRange === '90d' ? 'selected' : ''}>Last 90d</option>
-            <option value="ytd" ${overviewRange === 'ytd' ? 'selected' : ''}>YTD</option>
-          </select>
-        </div>
+    <!-- Performance Header & Controls -->
+    <div class="bdesk-perf-head">
+      <div class="bdesk-perf-title">
+        <h2>Performance</h2>
+        <span class="bdesk-pnl-chip ${pnlTone}">
+          Net P&amp;L <strong class="num">${m.pnl > 0 ? '+' : ''}${money(m.pnl)}</strong>
+          <em>(${m.pct >= 0 ? '+' : ''}${m.pct.toFixed(2)}%)</em>
+        </span>
       </div>
-      <div class="bf-metric-row">
-        <div class="bf-metric-cell">
-          <span class="bf-metric-lbl">Net P&amp;L</span>
-          <strong class="bf-metric-val ${pnlTone}">${m.pnl > 0 ? '+' : ''}${money(m.pnl)}</strong>
-          <span class="bf-metric-sub ${pnlTone}">${m.pct >= 0 ? '+' : ''}${m.pct.toFixed(2)}% return</span>
+      <div class="bdesk-filters">
+        <select class="bdesk-pill-select" id="fxr-ov-scope" aria-label="Overview scope">
+          <option value="selected" ${overviewScope === 'selected' ? 'selected' : ''}>Selected Session</option>
+          <option value="backtest" ${overviewScope === 'backtest' ? 'selected' : ''}>Backtesting</option>
+          <option value="prop" ${overviewScope === 'prop' ? 'selected' : ''}>Prop Firm</option>
+          <option value="all" ${overviewScope === 'all' ? 'selected' : ''}>All Sessions</option>
+        </select>
+        <select class="bdesk-pill-select" id="fxr-ov-range" aria-label="Overview date range">
+          <option value="lifetime" ${overviewRange === 'lifetime' ? 'selected' : ''}>Lifetime</option>
+          <option value="7d" ${overviewRange === '7d' ? 'selected' : ''}>Last 7d</option>
+          <option value="30d" ${overviewRange === '30d' ? 'selected' : ''}>Last 30d</option>
+          <option value="90d" ${overviewRange === '90d' ? 'selected' : ''}>Last 90d</option>
+          <option value="ytd" ${overviewRange === 'ytd' ? 'selected' : ''}>YTD</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Asymmetric Bento Row 1: 2x2 KPIs + Tall Time Invested Column Chart -->
+    <section class="bdesk-bento-top" aria-label="Key metrics and time invested">
+      <div class="bdesk-kpi-2x2">
+        <div class="bdesk-card bdesk-kpi">
+          ${infoDot('Total active time spent reviewing and replaying charts.')}
+          <span class="bdesk-kpi-lbl">${svgIcon('bars', 14)}<span>Time invested</span></span>
+          <strong class="bdesk-kpi-val num">${fmtSpanParts(Math.round((d.chartMs || 0) / 1000))}</strong>
+          <span class="bdesk-kpi-sub">Active chart session time</span>
         </div>
-        <div class="bf-metric-cell">
-          <span class="bf-metric-lbl">Win Rate</span>
-          <strong class="bf-metric-val">${m.winRate == null ? '—' : `${m.winRate.toFixed(0)}<span class="bf-unit">%</span>`}</strong>
-          <span class="bf-metric-sub">${m.winCount}W · ${m.lossCount}L${m.beCount ? ` · ${m.beCount}B` : ''}</span>
+        <div class="bdesk-card bdesk-kpi">
+          ${infoDot('Total market history replayed across UTC trading days.')}
+          <span class="bdesk-kpi-lbl">${svgIcon('clock', 14)}<span>History replayed</span></span>
+          <strong class="bdesk-kpi-val num">${fmtSpanParts(d.replaySeconds || 0)}</strong>
+          <span class="bdesk-kpi-sub">${days} UTC ${days === 1 ? 'day' : 'days'} covered</span>
         </div>
-        <div class="bf-metric-cell">
-          <span class="bf-metric-lbl">Trades Taken</span>
-          <strong class="bf-metric-val">${m.trades.length}</strong>
+        <div class="bdesk-card bdesk-kpi">
+          ${infoDot('Closed trades split between long (buy) and short (sell) positions.')}
+          <span class="bdesk-kpi-lbl">${svgIcon('performance', 14)}<span>Trades taken</span></span>
+          <strong class="bdesk-kpi-val num">${m.trades.length}</strong>
           ${splitBar}
         </div>
-        <div class="bf-metric-cell">
-          <span class="bf-metric-lbl">Time Invested</span>
-          <strong class="bf-metric-val">${fmtSpanHtml(Math.round((d.chartMs || 0) / 1000))}</strong>
-          <span class="bf-metric-sub">Active chart time</span>
+        <div class="bdesk-card bdesk-kpi">
+          ${infoDot('Percentage of closed trades ending in positive net P&L.')}
+          <span class="bdesk-kpi-lbl">${svgIcon('award', 14)}<span>Overall win rate</span></span>
+          <strong class="bdesk-kpi-val num">${m.winRate == null ? '—' : `${m.winRate.toFixed(0)}<span class="bdesk-unit">%</span>`}</strong>
+          <span class="bdesk-kpi-sub">${m.winCount}W · ${m.lossCount}L${m.beCount ? ` · ${m.beCount}B` : ''}</span>
         </div>
-        <div class="bf-metric-cell">
-          <span class="bf-metric-lbl">Historical Replayed</span>
-          <strong class="bf-metric-val">${fmtSpanHtml(d.replaySeconds || 0)}</strong>
-          <span class="bf-metric-sub">${days} UTC ${days === 1 ? 'day' : 'days'}</span>
+      </div>
+
+      <div class="bdesk-card bdesk-chart-card">
+        <div class="bdesk-card-head">
+          <h3>Time Invested</h3>
+          <span class="bdesk-card-meta">${timeCols.length ? `${timeCols.length} ${timeCols.length === 1 ? 'month' : 'months'}` : 'Monthly hours'}</span>
+        </div>
+        <div class="bdesk-chart-body">
+          ${timeCols.length
+            ? deskColumnChartSvg(timeCols, {
+                width: 540,
+                height: 224,
+                minMax: 0.25,
+                tickCount: 6,
+                colorTop: '#FBBF24',
+                colorBottom: '#D97706',
+                formatTick: (v) => (v <= 0.001 ? '0h' : `${v.toFixed(v < 1 ? 2 : 1)}h`),
+              })
+            : `<div class="bdesk-chart-empty"><strong class="num">0.0h</strong><span>Log replay time on a chart to populate monthly bars.</span></div>`}
         </div>
       </div>
     </section>
 
-    <!-- Asymmetric 2-Column Institutional Trading Desk -->
-    <div class="bf-desk-grid">
-      <div class="bf-desk-main">
-        <!-- Sessions Ledger Panel -->
-        <section class="bf-panel" aria-label="Trading sessions index">
-          <div class="bf-panel-head">
-            <div class="bf-index-title">
-              <h2>Sessions Ledger</h2>
-              <span class="mono">${filteredSessions.length}/${sessions.length}</span>
-            </div>
-            <div class="bf-index-tools">
-              <div class="bf-index-search">
-                ${svgIcon('search', 13)}
-                <input type="search" id="fxr-sess-search" value="${esc(sessionSearch || '')}" placeholder="Filter sessions…" aria-label="Search sessions">
-              </div>
-              <select class="bf-tool-select" id="fxr-sess-type" aria-label="Filter session mode">
-                <option value="all" ${sessionFilterType === 'all' ? 'selected' : ''}>All Types</option>
-                <option value="backtest" ${sessionFilterType === 'backtest' ? 'selected' : ''}>Backtest</option>
-                <option value="prop" ${sessionFilterType === 'prop' ? 'selected' : ''}>Prop Firm</option>
-              </select>
-              <select class="bf-tool-select" id="fxr-sess-sort" aria-label="Sort sessions">
-                <option value="newest" ${sessionSort === 'newest' ? 'selected' : ''}>Newest</option>
-                <option value="oldest" ${sessionSort === 'oldest' ? 'selected' : ''}>Oldest</option>
-                <option value="balance" ${sessionSort === 'balance' ? 'selected' : ''}>Balance</option>
-                <option value="trades" ${sessionSort === 'trades' ? 'selected' : ''}>Trades</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="bf-idx-cols" aria-hidden="true">
-            <span>Session</span>
-            <span>Market</span>
-            <span class="num">Balance</span>
-            <span class="num">Net P&amp;L</span>
-            <span class="num">Trades</span>
-            <span class="num">Actions</span>
-          </div>
-
-          <div class="bf-idx-body">
-            ${filteredSessions.length ? filteredSessions.map((item) => {
-              const rem = remainingDaysInfo(item);
-              const smTrades = item.trades || [];
-              const net = smTrades.reduce((sum, tr) => sum + (Number(tr.pnl) || 0), 0);
-              const curBal = (Number(item.balance) || 0) + net;
-              const wins = smTrades.filter((tr) => (Number(tr.pnl) || 0) > 0).length;
-              const winRate = smTrades.length ? Math.round((wins / smTrades.length) * 100) : null;
-              const dCount = Object.keys(item.days || {}).length;
-              const isOpen = expandedSessions.has(item.id);
-              const isAct = item.id === s?.id;
-              const netSign = net > 0 ? '+' : '';
-              const netTone = net > 0 ? 'is-up' : net < 0 ? 'is-down' : 'is-flat';
-              return `
-                <article class="bf-idx-item ${isAct ? 'is-active' : ''}" data-sess-card="${esc(item.id)}">
-                  <div class="bf-idx-row">
-                    <div class="bf-idx-sess">
-                      <button type="button" class="bf-idx-play ${isAct ? 'is-active' : ''}" data-launch="${esc(item.id)}" title="Resume session on chart" aria-label="Open ${esc(item.name)} on chart">${svgIcon('play', 11)}</button>
-                      <div class="bf-idx-name-col">
-                        <span class="bf-idx-name">${esc(item.name)}</span>
-                        <span class="bf-idx-flags">
-                          ${isAct ? '<span class="is-active">Active</span>' : ''}
-                          ${item.mode === 'prop' ? '<span class="is-prop">Prop</span>' : '<span>Backtest</span>'}
-                          <span>${fmtSessionDates(item)}</span>
-                        </span>
-                      </div>
-                    </div>
-                    <div class="bf-idx-market">
-                      <span class="mono">${esc(displayTicker(item.symbol))} · ${esc(item.tf || '15m')}</span>
-                      <small>${esc(item.strategy || 'Discretionary')}</small>
-                    </div>
-                    <div class="bf-idx-num" data-lbl="Balance"><strong>${money(curBal)}</strong></div>
-                    <div class="bf-idx-num" data-lbl="Net P&amp;L"><strong class="${netTone}">${netSign}${money(net)}</strong></div>
-                    <div class="bf-idx-num bf-idx-trades" data-lbl="Trades"><strong>${smTrades.length}${winRate != null ? `<small> · ${winRate}%</small>` : ''}</strong></div>
-                    <div class="bf-idx-actions">
-                      <button type="button" class="bf-row-btn" data-sess-analytics="${esc(item.id)}" title="Analytics" aria-label="Analytics for ${esc(item.name)}">${svgIcon('bars', 14)}</button>
-                      <button type="button" class="bf-row-btn" data-sess-edit="${esc(item.id)}" title="Settings" aria-label="Edit ${esc(item.name)}">${svgIcon('edit', 14)}</button>
-                      <button type="button" class="bf-row-btn" data-sess-dup="${esc(item.id)}" title="Duplicate" aria-label="Duplicate ${esc(item.name)}">${svgIcon('copy', 14)}</button>
-                      <button type="button" class="bf-row-btn is-danger" data-del-session="${esc(item.id)}" title="Delete" aria-label="Delete ${esc(item.name)}">${svgIcon('trash', 14)}</button>
-                      <button type="button" class="bf-row-btn" data-sess-toggle="${esc(item.id)}" aria-expanded="${isOpen}" title="Details" aria-label="Toggle ${esc(item.name)} details">${svgIcon(isOpen ? 'chevUp' : 'chevDown', 14)}</button>
-                    </div>
-                  </div>
-                  ${rem.pct != null ? `
-                    <div class="bf-idx-prog"><i><b style="width:${rem.pct.toFixed(1)}%"></b></i><span>${esc(rem.label)}</span></div>
-                  ` : ''}
-                  ${isOpen ? `
-                    <div class="bf-idx-drawer">
-                      <div><span>Closed Trades</span><strong class="mono">${smTrades.length}</strong></div>
-                      <div><span>Win Rate</span><strong class="mono">${winRate != null ? `${winRate}%` : '—'}</strong></div>
-                      <div><span>UTC Days</span><strong class="mono">${dCount}</strong></div>
-                      <div><span>Timeframe</span><strong class="mono">${esc(item.tf || '15m')}</strong></div>
-                      <div><span>Chart Time</span><strong class="mono">${formatReplaySpan(Math.round((item.chartMs || 0) / 1000))}</strong></div>
-                      ${item.description ? `<p class="bf-drawer-note">${esc(item.description)}</p>` : ''}
-                    </div>
-                  ` : ''}
-                </article>
-              `;
-            }).join('') : '<div class="bf-ledger-empty">No sessions match your current filter.</div>'}
-          </div>
-        </section>
-
-        <!-- Compact 3-Column Performance Diagnostics (No Dead Black Void!) -->
-        <section class="bf-diag-grid" aria-label="Diagnostics breakdown">
-          <div class="bf-panel bf-diag-card">
-            <div class="bf-diag-head">
-              <h3>Time Invested</h3>
-              <span>${timeCols.length ? `${timeCols.length} mo` : 'Live tracking'}</span>
-            </div>
-            ${timeCols.length
-              ? verticalColumnSvg(timeCols, { width: 320, height: 148, minMax: 0.04, maxBarW: 40, tickCount: 3, formatTick: (v) => v <= 0.001 ? '0h' : `${v.toFixed(1)}h`, color: 'var(--tone-prop, #F59E0B)', suffix: 'h' })
-              : `<div class="bf-diag-empty"><strong>0h logged</strong><span>Chart replay time logs automatically by month.</span></div>`}
-          </div>
-          <div class="bf-panel bf-diag-card">
-            <div class="bf-diag-head">
-              <h3>Win Rate by Month</h3>
-              <span>${wrCols.length ? 'Percent' : 'Pending'}</span>
-            </div>
-            ${wrCols.length
-              ? verticalColumnSvg(wrCols, { width: 320, height: 148, minMax: 100, color: 'var(--up)', suffix: '%' })
-              : `<div class="bf-diag-empty"><strong>No closes yet</strong><span>Close trades in replay to plot monthly win rate.</span></div>`}
-          </div>
-          <div class="bf-panel bf-diag-card">
-            <div class="bf-diag-head">
-              <h3>Instruments Traded</h3>
-              <span>${m.bySymbol.length ? `${m.bySymbol.length} symbols` : 'Pending'}</span>
-            </div>
-            ${m.bySymbol.length ? m.bySymbol.map((r, idx) => {
-              const inks = ['var(--tone-backtest)', 'var(--tone-live)', 'var(--tone-ai)', 'var(--tone-prop)', 'var(--up)', 'var(--tone-journal)'];
-              return `<div class="fxr-plot-row bf-inst-row" style="--fill:${(100 * r.total / symMax).toFixed(1)}%;--ink:${inks[idx % inks.length]}"><span>${esc(displayTicker(r.label))}</span><i></i><b>${r.total} · ${money(r.pnl)}</b></div>`;
-            }).join('') : `<div class="bf-diag-empty"><strong>No symbols</strong><span>Symbol P&amp;L splits appear after your first close.</span></div>`}
-          </div>
-        </section>
+    <!-- Bento Row 2: Win Rate + Clean Non-Clipped Trades by Symbol -->
+    <section class="bdesk-bento-mid" aria-label="Win rate and symbol breakdown">
+      <div class="bdesk-card bdesk-chart-card">
+        <div class="bdesk-card-head">
+          <h3>Win Rate</h3>
+          <span class="bdesk-card-meta">${wrCols.length ? 'By month' : '0% – 100%'}</span>
+        </div>
+        <div class="bdesk-chart-body">
+          ${wrCols.length
+            ? deskColumnChartSvg(wrCols, {
+                width: 540,
+                height: 210,
+                minMax: 100,
+                tickCount: 6,
+                colorTop: '#3B82F6',
+                colorBottom: '#1D4ED8',
+                suffix: '%',
+                formatTick: (v) => `${Math.round(v)}%`,
+              })
+            : `<div class="bdesk-chart-empty"><strong class="num">—</strong><span>Close trades to see monthly win rate accuracy.</span></div>`}
+        </div>
       </div>
 
-      <!-- Right Institutional Desk Sidebar -->
-      <aside class="bf-desk-side" aria-label="Workspace telemetry and shortcuts">
-        <section class="bf-panel bf-side-card">
-          <div class="bf-side-head">
-            <div class="bf-side-title"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.5l-1.9-5.4L5 10.2l5.1-1.9L12 3z"/></svg><span>Atlas Coach &amp; Memory</span></div>
-            <span class="bf-side-tag">Local + Vault</span>
-          </div>
-          <div class="bf-side-stats">
-            <div><strong class="mono" id="bf-desk-mem-rules">${memSnap.rulesCount}</strong><span>Rules</span></div>
-            <div><strong class="mono" id="bf-desk-mem-levels">${memSnap.levelsCount}</strong><span>Marks</span></div>
-            <div><strong class="mono" id="bf-desk-mem-digest">${memSnap.exchangesCount}</strong><span>Digest</span></div>
-          </div>
-          <div class="bf-side-row">
-            <span>Voice Engine</span>
-            <strong class="mono" id="bf-desk-voice-name">${esc(voiceLabel)}</strong>
-          </div>
-          <div class="bf-side-row">
-            <span>Chart Markers</span>
-            <span>Circle · Cross · Arrow · Zone</span>
-          </div>
-          <div class="bf-side-btns">
-            <button type="button" class="bf-side-btn primary" data-open-atlas>Open Atlas</button>
-            <button type="button" class="bf-side-btn" data-open-atlas-memory>Memory</button>
-            <button type="button" class="bf-side-btn" data-open-atlas-voice>Voice</button>
-          </div>
-        </section>
+      <div class="bdesk-card bdesk-chart-card">
+        <div class="bdesk-card-head">
+          <h3>Trades by Symbol</h3>
+          <span class="bdesk-card-meta">${m.bySymbol.length ? `${m.bySymbol.length} ${m.bySymbol.length === 1 ? 'market' : 'markets'}` : 'Instrument share'}</span>
+        </div>
+        <div class="bdesk-chart-body bdesk-sym-body">
+          ${m.bySymbol.length
+            ? `<div class="bdesk-sym-list">
+                ${m.bySymbol.slice(0, 6).map((r, idx) => {
+                  const pct = Math.max(8, (r.total / symMax) * 100);
+                  const tone = r.pnl > 0 ? 'is-up' : r.pnl < 0 ? 'is-down' : '';
+                  const grads = ['g1', 'g2', 'g3', 'g4'];
+                  return `
+                    <div class="bdesk-sym-row">
+                      <div class="bdesk-sym-meta">
+                        <span class="bdesk-sym-name" title="${esc(r.label)}">${esc(displayTicker(r.label))}</span>
+                        <span class="bdesk-sym-stats num"><b>${r.total}</b> ${r.total === 1 ? 'trade' : 'trades'} · <em class="${tone}">${r.pnl > 0 ? '+' : ''}${money(r.pnl)}</em></span>
+                      </div>
+                      <div class="bdesk-sym-track">
+                        <div class="bdesk-sym-fill ${grads[idx % grads.length]}" style="width:${pct.toFixed(1)}%"></div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>`
+            : `<div class="bdesk-chart-empty"><strong class="num">0</strong><span>Symbol distribution appears after your first closed trade.</span></div>`}
+        </div>
+      </div>
+    </section>
 
-        <section class="bf-panel bf-side-card">
-          <div class="bf-side-head">
-            <div class="bf-side-title">${svgIcon('book', 14)}<span>Journal &amp; Voice Notes</span></div>
-            <button type="button" class="bf-link-btn" data-rail="journal">Open →</button>
-          </div>
-          <div class="bf-side-stats two">
-            <div><strong class="mono">${jList.length}</strong><span>Entries</span></div>
-            <div><strong class="mono">${jVoiceCount}</strong><span>Voice Memos</span></div>
-          </div>
-          ${jLatest ? `
-            <div class="bf-side-note">
-              <small class="mono">${esc(String(jLatest.date || '').slice(0, 10) || 'Recent')}${jLatest.pair ? ` · ${esc(jLatest.pair)}` : ''}</small>
-              <strong>${esc(jLatest.title || jLatest.setup || 'Untitled journal entry')}</strong>
-            </div>
-          ` : `<p class="bf-side-empty">Log trades with screenshots and recorded voice memos inside Journal.</p>`}
-        </section>
+    <!-- Recent Sessions Card Stack -->
+    <section class="bdesk-sessions" aria-label="Recent sessions">
+      <div class="bdesk-sessions-head">
+        <h3>Recent Sessions</h3>
+        <div class="bdesk-sessions-prog">
+          <span class="num">${filteredSessions.length}</span> out of <span class="num">${sessions.length}</span> ${sessions.length === 1 ? 'session' : 'sessions'}
+          <i aria-hidden="true"><b style="width:${progPct}%"></b></i>
+        </div>
+      </div>
 
-        <section class="bf-panel bf-side-card">
-          <div class="bf-side-head">
-            <div class="bf-side-title">${svgIcon('bars', 14)}<span>Workspace Pulse</span></div>
-            <span class="bf-side-tag">${streak || 0}d streak</span>
-          </div>
-          <div class="bf-side-row">
-            <span>Backtest Sessions</span>
-            <strong class="mono">${btCount}</strong>
-          </div>
-          <div class="bf-side-row">
-            <span>Prop Challenges</span>
-            <strong class="mono">${propCount}</strong>
-          </div>
-          <div class="bf-side-row">
-            <span>Total Closed Trades</span>
-            <strong class="mono">${totalTradesAll}</strong>
-          </div>
-          <div class="bf-side-btns two">
-            <button type="button" class="bf-side-btn" data-fxr-act="new-prop">New Prop</button>
-            <button type="button" class="bf-side-btn" data-subtab="analytics">Analytics</button>
-          </div>
-        </section>
-      </aside>
-    </div>
+      <div class="bdesk-sessions-bar">
+        <div class="bdesk-search">
+          ${svgIcon('search', 14)}
+          <input type="search" id="fxr-sess-search" value="${esc(sessionSearch || '')}" placeholder="Search sessions, symbols, strategies…" aria-label="Search sessions">
+        </div>
+        <div class="bdesk-sessions-tools">
+          <select class="bdesk-pill-select" id="fxr-sess-type" aria-label="Filter session mode">
+            <option value="all" ${sessionFilterType === 'all' ? 'selected' : ''}>All Types</option>
+            <option value="backtest" ${sessionFilterType === 'backtest' ? 'selected' : ''}>Backtest</option>
+            <option value="prop" ${sessionFilterType === 'prop' ? 'selected' : ''}>Prop Firm</option>
+          </select>
+          <select class="bdesk-pill-select" id="fxr-sess-sort" aria-label="Sort sessions">
+            <option value="newest" ${sessionSort === 'newest' ? 'selected' : ''}>Newest to oldest</option>
+            <option value="oldest" ${sessionSort === 'oldest' ? 'selected' : ''}>Oldest to newest</option>
+            <option value="balance" ${sessionSort === 'balance' ? 'selected' : ''}>Highest balance</option>
+            <option value="trades" ${sessionSort === 'trades' ? 'selected' : ''}>Most trades</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="bdesk-sess-list">
+        ${filteredSessions.length ? filteredSessions.map((item) => {
+          const rem = remainingDaysInfo(item);
+          const smTrades = item.trades || [];
+          const net = smTrades.reduce((sum, tr) => sum + (Number(tr.pnl) || 0), 0);
+          const curBal = (Number(item.balance) || 0) + net;
+          const wins = smTrades.filter((tr) => (Number(tr.pnl) || 0) > 0).length;
+          const winRate = smTrades.length ? Math.round((wins / smTrades.length) * 100) : null;
+          const dCount = Object.keys(item.days || {}).length;
+          const isOpen = expandedSessions.has(item.id);
+          const isAct = item.id === s?.id;
+          const spanBadge = fmtDurationDays(item);
+          const netTone = net > 0 ? 'is-up' : net < 0 ? 'is-down' : '';
+          return `
+            <article class="bdesk-sess-card ${isAct ? 'is-active' : ''}" data-sess-card="${esc(item.id)}">
+              <div class="bdesk-sess-main">
+                <button type="button" class="bdesk-play-btn ${isAct ? 'is-active' : ''}" data-launch="${esc(item.id)}" title="Resume session on chart" aria-label="Open ${esc(item.name)} on chart">${svgIcon('play', 12)}</button>
+                <div class="bdesk-sess-info">
+                  <div class="bdesk-sess-top">
+                    <strong class="bdesk-sess-name">${esc(item.name)}</strong>
+                    <span class="bdesk-chip ${item.mode === 'prop' ? 'is-prop' : ''}">${item.mode === 'prop' ? 'Prop' : 'Backtest'}</span>
+                    ${spanBadge ? `<span class="bdesk-chip is-subtle">${esc(spanBadge)}</span>` : ''}
+                    ${isAct ? '<span class="bdesk-chip is-live">Active</span>' : ''}
+                  </div>
+                  <div class="bdesk-sess-meta">
+                    <span>${esc(fmtSessionDates(item))}</span>
+                    <span class="bdesk-dot">·</span>
+                    <span class="num bdesk-bal">${money(curBal)}</span>
+                    <span class="bdesk-dot">·</span>
+                    <span class="bdesk-sym-tag num">${esc(displayTicker(item.symbol))} · ${esc(item.tf || '15m')}</span>
+                  </div>
+                </div>
+                <div class="bdesk-sess-right">
+                  <div class="bdesk-rem-meter">
+                    <i aria-hidden="true"><b style="width:${rem.pct != null ? rem.pct.toFixed(1) : '18'}%"></b></i>
+                    <span>${esc(rem.label && rem.label !== 'Automatic' ? rem.label : `${smTrades.length} ${smTrades.length === 1 ? 'trade' : 'trades'}`)}</span>
+                  </div>
+                  <div class="bdesk-sess-actions">
+                    <button type="button" class="bdesk-ico-btn is-danger" data-del-session="${esc(item.id)}" title="Delete" aria-label="Delete ${esc(item.name)}">${svgIcon('trash', 14)}</button>
+                    <button type="button" class="bdesk-ico-btn" data-sess-edit="${esc(item.id)}" title="Settings" aria-label="Edit ${esc(item.name)}">${svgIcon('edit', 14)}</button>
+                    <button type="button" class="bdesk-ico-btn" data-sess-analytics="${esc(item.id)}" title="Analytics" aria-label="Analytics for ${esc(item.name)}">${svgIcon('bars', 14)}</button>
+                    <button type="button" class="bdesk-ico-btn" data-sess-dup="${esc(item.id)}" title="Duplicate" aria-label="Duplicate ${esc(item.name)}">${svgIcon('copy', 14)}</button>
+                    <button type="button" class="bdesk-summary-btn" data-sess-analytics="${esc(item.id)}">${svgIcon('search', 12)}<span>Summary</span></button>
+                    <button type="button" class="bdesk-ico-btn bdesk-chev-btn" data-sess-toggle="${esc(item.id)}" aria-expanded="${isOpen}" title="Details" aria-label="Toggle ${esc(item.name)} details">${svgIcon(isOpen ? 'chevUp' : 'chevDown', 14)}</button>
+                  </div>
+                </div>
+              </div>
+              ${isOpen ? `
+                <div class="bdesk-sess-drawer">
+                  <div><span>Net P&amp;L</span><strong class="num ${netTone}">${net > 0 ? '+' : ''}${money(net)}</strong></div>
+                  <div><span>Closed Trades</span><strong class="num">${smTrades.length}</strong></div>
+                  <div><span>Win Rate</span><strong class="num">${winRate != null ? `${winRate}%` : '—'}</strong></div>
+                  <div><span>UTC Days</span><strong class="num">${dCount}</strong></div>
+                  <div><span>Chart Time</span><strong class="num">${formatReplaySpan(Math.round((item.chartMs || 0) / 1000))}</strong></div>
+                  ${item.description ? `<p class="bdesk-drawer-note">${esc(item.description)}</p>` : ''}
+                </div>
+              ` : ''}
+            </article>
+          `;
+        }).join('') : '<div class="bdesk-empty-list">No sessions match your current filter.</div>'}
+      </div>
+    </section>
+
+    <!-- Compact Backframe Workspace Strip -->
+    <section class="bdesk-util-strip" aria-label="Workspace tools">
+      <div class="bdesk-card bdesk-util-card">
+        <div class="bdesk-util-head">
+          <span>Atlas Companion</span>
+          <small class="num" id="bf-desk-voice-name">${esc(voiceLabel)}</small>
+        </div>
+        <div class="bdesk-util-stats">
+          <span><b class="num" id="bf-desk-mem-rules">${memSnap.rulesCount}</b> rules</span>
+          <span><b class="num" id="bf-desk-mem-levels">${memSnap.levelsCount}</b> marks</span>
+          <span><b class="num" id="bf-desk-mem-digest">${memSnap.exchangesCount}</b> notes</span>
+        </div>
+        <div class="bdesk-util-btns">
+          <button type="button" class="bf-side-btn primary" data-open-atlas>Open Atlas</button>
+          <button type="button" class="bf-side-btn" data-open-atlas-memory>Memory</button>
+          <button type="button" class="bf-side-btn" data-open-atlas-voice>Voice</button>
+        </div>
+      </div>
+
+      <div class="bdesk-card bdesk-util-card">
+        <div class="bdesk-util-head">
+          <span>Trade Journal</span>
+          <button type="button" class="bf-link-btn" data-rail="journal">Open →</button>
+        </div>
+        <div class="bdesk-util-stats">
+          <span><b class="num">${jList.length}</b> entries</span>
+          <span><b class="num">${jVoiceCount}</b> voice memos</span>
+        </div>
+        <p class="bdesk-util-note">${jLatest ? esc(jLatest.title || jLatest.setup || 'Latest entry saved') : 'Log setups with screenshots and voice notes.'}</p>
+      </div>
+
+      <div class="bdesk-card bdesk-util-card">
+        <div class="bdesk-util-head">
+          <span>Workspace</span>
+          <small class="num">${streak || 0}d streak</small>
+        </div>
+        <div class="bdesk-util-stats">
+          <span><b class="num">${btCount}</b> backtest</span>
+          <span><b class="num">${propCount}</b> prop</span>
+          <span><b class="num">${totalTradesAll}</b> closed</span>
+        </div>
+        <div class="bdesk-util-btns">
+          <button type="button" class="bf-side-btn" data-subtab="analytics">Open Analytics</button>
+        </div>
+      </div>
+    </section>
   `;
 }
 
@@ -427,163 +448,219 @@ export function renderSessionDetailHtml({
     `;
   }
 
+  const fmtPrettyDate = (raw) => {
+    if (!raw) return '';
+    const d = new Date(raw.length === 10 ? `${raw}T00:00:00` : raw);
+    if (Number.isNaN(d.getTime())) return String(raw).slice(0, 10);
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  };
+  const fmtSessionRange = (item) => {
+    if (!item) return '';
+    const start = item.startDate ? fmtPrettyDate(item.startDate) : fmtPrettyDate(item.createdAt);
+    const end = item.endDate ? ` - ${fmtPrettyDate(item.endDate)}` : '';
+    return `${start}${end}`;
+  };
+  const actStartStr = fmtSessionRange(s);
+  const actRemText = rem?.label && rem.label !== 'Automatic' ? rem.label : 'Active';
+  const kpiTone = (v) => (v > 0 ? 'var(--up)' : v < 0 ? 'var(--down)' : 'var(--text-strong)');
+  const infoDot = (tip) => `<span class="sref-info" title="${esc(tip)}" aria-label="${esc(tip)}">i</span>`;
+
   return `
     ${subnavHtml}
-    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
-      <select id="fxr-session-select" class="fxr-pill-dark" style="min-width:260px;padding:10px 14px;font-weight:600;">
-        ${sessions.map((x) => {
-          const xNet = (x.trades || []).reduce((sum, tr) => sum + (Number(tr.pnl) || 0), 0);
-          return `<option value="${esc(x.id)}" ${x.id === s?.id ? 'selected' : ''}>${esc(x.name)} · ${esc(x.symbol.split(':').pop())} (${money((Number(x.balance) || 0) + xNet)})</option>`;
-        }).join('')}
-      </select>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="fxr-pill-blue" data-fxr-act="new-backtest">+ New session</button>
-        <button class="fxr-pill-dark" data-subtab="analytics">Analytics</button>
-        ${s ? `<button class="fxr-pill-dark" data-sess-edit="${esc(s.id)}">Session Settings</button>` : ''}
-        ${s ? `<button class="fxr-pill-red" data-del-session="${esc(s.id)}">Delete session</button>` : ''}
+
+    <div class="sref-topbar">
+      <div class="sref-picker-wrap">
+        <span class="sref-picker-label">Select session</span>
+        ${s ? `
+          <div class="sref-picker-card">
+            <div class="sref-picker-text">
+              <strong class="sref-picker-name">${esc(s.name)}</strong>
+              <span class="sref-picker-sym">${esc(s.symbol)}</span>
+              <span class="sref-picker-meta">Current Balance: ${money(m.balance)}</span>
+              <span class="sref-picker-meta">${esc(actStartStr)}</span>
+            </div>
+            <span class="sref-picker-chev" aria-hidden="true">${svgIcon('chevDown', 14)}</span>
+            <select id="fxr-session-select" class="sref-native-select" aria-label="Select session">
+              ${sessions.map((x) => {
+                const xNet = (x.trades || []).reduce((sum, tr) => sum + (Number(tr.pnl) || 0), 0);
+                return `<option value="${esc(x.id)}" ${x.id === s?.id ? 'selected' : ''}>${esc(x.name)} · ${esc(x.symbol)} (${money((Number(x.balance) || 0) + xNet)})</option>`;
+              }).join('')}
+            </select>
+          </div>
+        ` : `
+          <div class="sref-picker-card sref-picker-empty">
+            <span class="sref-picker-meta">No sessions yet</span>
+          </div>
+        `}
+      </div>
+
+      <div class="sref-actions">
+        <button type="button" class="sref-btn sref-btn-blue" data-fxr-act="new-backtest"><span>+</span><span>New session</span></button>
+        <button type="button" class="sref-btn sref-btn-dark" data-subtab="analytics"><span>Analytics</span>${svgIcon('chevDown', 12)}</button>
+        ${s ? `<button type="button" class="sref-btn sref-btn-ghost" data-sess-edit="${esc(s.id)}">Session Settings</button>` : ''}
+        ${s ? `<button type="button" class="sref-btn sref-btn-danger" data-del-session="${esc(s.id)}">Delete session</button>` : ''}
       </div>
     </div>
 
     ${propBanner}
 
     ${s ? `
-      <section class="fxr-card fxr-session-hero">
-        <div class="fxr-session-hero-top">
-          <div class="fxr-session-hero-info">
-            <h2 class="fxr-session-hero-title">${esc(s.name)}</h2>
-            <div class="fxr-inline-row">
-              <span>${esc(s.strategy || 'Strategy')}</span>
-              <span aria-hidden="true">·</span>
-              <span class="mono">${esc(s.symbol)}</span>
-              <span aria-hidden="true">·</span>
-              <span>${esc(s.tf || '15m')}</span>
-              <span aria-hidden="true">·</span>
-              <span>${s.startDate ? esc(s.startDate.slice(0, 10)) : new Date(s.createdAt).toLocaleDateString()}${s.endDate ? ` – ${esc(s.endDate.slice(0, 10))}` : ''}</span>
-              <span aria-hidden="true">·</span>
-              <span>${esc(rem.label)}</span>
+      <div class="sref-hero-grid">
+        <section class="sref-card sref-hero-card">
+          <div class="sref-hero-top">
+            <div class="sref-hero-left">
+              <h2 class="sref-hero-name">${esc(s.name)}</h2>
+              <p class="sref-hero-sub">${esc(s.strategy || 'No strategy')} - <span class="mono">${esc(s.symbol)}</span></p>
+            </div>
+            <div class="sref-hero-bal">
+              <span class="sref-hero-bal-lbl">Account balance</span>
+              <strong class="sref-hero-bal-val">${money(m.balance)}</strong>
             </div>
           </div>
-          <div class="fxr-session-hero-bal">
-            <span class="fxr-muted">Account balance</span>
-            <strong class="fxr-hero-balance">${money(m.balance)}</strong>
-            <span class="fxr-muted mono">Start ${money(s.balance)}</span>
+          <div class="sref-hero-dates">
+            <span class="sref-hero-date-txt">${esc(actStartStr)}</span>
+            <span class="sref-rem-pill"><i aria-hidden="true"></i>${esc(actRemText)}</span>
           </div>
-        </div>
+          <div class="sref-hero-cta">
+            <button type="button" class="sref-btn sref-btn-blue sref-btn-go" data-launch="${esc(s.id)}"><span>Go to chart</span>${svgIcon('play', 11)}</button>
+          </div>
+        </section>
 
-        <div class="fxr-session-hero-actions">
-          <button class="fxr-pill-blue" data-launch="${esc(s.id)}"><span>Go to chart</span>${svgIcon('play', 12)}</button>
-          <button class="fxr-icon-btn fxr-note-btn" id="fxr-desc-edit-btn" title="Edit session notes" aria-label="Edit description">${svgIcon('edit', 14)}<span>Notes</span></button>
-        </div>
-
-        ${editingDesc ? `
-          <div class="fxr-desc-editor">
-            <textarea id="fxr-desc-input" rows="3" placeholder="Add rules, session goals, or post-trade notes...">${esc(s.description || '')}</textarea>
-            <div class="fxr-desc-actions">
-              <button class="fxr-pill-dark" id="fxr-desc-cancel">Cancel</button>
-              <button class="fxr-pill-blue" id="fxr-desc-save">Save notes</button>
+        <section class="sref-card sref-desc-card">
+          <div class="sref-desc-head">
+            <h3>Description</h3>
+            <button type="button" class="sref-circle-btn" id="fxr-desc-edit-btn" title="Edit description" aria-label="Edit description">${svgIcon('edit', 14)}</button>
+          </div>
+          ${editingDesc ? `
+            <div class="sref-desc-editor">
+              <textarea id="fxr-desc-input" rows="3" placeholder="Add rules, session goals, or post-trade notes...">${esc(s.description || '')}</textarea>
+              <div class="sref-desc-actions">
+                <button type="button" class="sref-btn sref-btn-dark" id="fxr-desc-cancel">Cancel</button>
+                <button type="button" class="sref-btn sref-btn-blue" id="fxr-desc-save">Save</button>
+              </div>
             </div>
-          </div>
-        ` : (s.description ? `<p class="fxr-session-note-text">${esc(s.description)}</p>` : '')}
+          ` : (s.description
+            ? `<p class="sref-desc-body">${esc(s.description)}</p>`
+            : `<p class="sref-desc-body sref-desc-empty">No description yet.</p>`)}
+        </section>
+      </div>
 
-        <div class="fxr-inline-kpis">
-          <div class="fxr-inline-kpi"><span class="lbl">Total P&amp;L</span><strong style="color:${m.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${money(m.pnl)}</strong></div>
-          <div class="fxr-inline-kpi"><span class="lbl">Win Rate</span><strong>${m.winRate == null ? '—' : `${m.winRate.toFixed(1)}%`}</strong></div>
-          <div class="fxr-inline-kpi"><span class="lbl">Risk / Reward</span><strong>${rrRatio}</strong></div>
-          <div class="fxr-inline-kpi"><span class="lbl">Month</span><strong style="color:${m.monthPnl >= 0 ? 'var(--up)' : 'var(--down)'}">${money(m.monthPnl)}</strong></div>
-          <div class="fxr-inline-kpi"><span class="lbl">Week</span><strong style="color:${m.weekPnl >= 0 ? 'var(--up)' : 'var(--down)'}">${money(m.weekPnl)}</strong></div>
-          <div class="fxr-inline-kpi"><span class="lbl">Today</span><strong style="color:${m.dayPnl >= 0 ? 'var(--up)' : 'var(--down)'}">${money(m.dayPnl)}</strong></div>
-        </div>
-
-        <div class="fxr-hero-equity">
+      ${m.trades.length ? `
+        <section class="sref-card sref-chart-box">
           <div class="fxr-card-head"><h3 class="fxr-card-title">Equity</h3><span class="fxr-muted">${m.trades.length} closed ${m.trades.length === 1 ? 'trade' : 'trades'}</span></div>
-          <div class="fxr-detail-chart-wrap">${equityAreaSvg(m.equityPts, { width: 1080, height: 260, showXAxis: true, showDots: true, fontSize: 12.5 })}</div>
+          <div class="fxr-detail-chart-wrap">${equityAreaSvg(m.equityPts, { width: 1080, height: 240, showXAxis: true, showDots: true, fontSize: 12.5 })}</div>
+        </section>
+        <div class="fxr-grid-2 fxr-perf-duo">
+          <section class="fxr-card fxr-chart-card">
+            <div class="fxr-card-head"><h3 class="fxr-card-title">Monthly Performance</h3><span class="fxr-muted">Closed trades</span></div>
+            ${perf.monthRows.length ? `<div class="fxr-detail-chart-wrap">${divergingRowsSvg(perf.monthRows, 260, false, { width: 600, fontSize: 12.5 })}</div>` : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>No monthly data yet.</span></div>`}
+          </section>
+          <section class="fxr-card fxr-chart-card">
+            <div class="fxr-card-head"><h3 class="fxr-card-title">Daily Performance</h3><span class="fxr-muted">By weekday</span></div>
+            <div class="fxr-detail-chart-wrap">${verticalColumnSvg(recentDays, { width: 600, height: 260, currency: true, fontSize: 12.5 })}</div>
+          </section>
         </div>
+      ` : `<p class="sref-no-analytics">No analytics here yet.</p>`}
+
+      <div class="sref-kpi-grid">
+        <div class="sref-kpi-card">
+          ${infoDot('Net realized profit and loss across closed trades.')}
+          <span class="sref-kpi-lbl">Total Pnl</span>
+          <strong class="sref-kpi-val" style="color:${kpiTone(m.pnl)}">${money(m.pnl)}</strong>
+        </div>
+        <div class="sref-kpi-card">
+          ${infoDot('Percentage of closed trades ending in profit.')}
+          <span class="sref-kpi-lbl">Win Rate</span>
+          <strong class="sref-kpi-val">${m.winRate == null ? '0%' : `${m.winRate.toFixed(0)}%`}</strong>
+        </div>
+        <div class="sref-kpi-card">
+          ${infoDot('Average reward-to-risk payoff ratio.')}
+          <span class="sref-kpi-lbl">Risk/Reward</span>
+          <strong class="sref-kpi-val">${m.payoffRatio == null ? '0.00' : rrRatio}</strong>
+        </div>
+        <div class="sref-kpi-card">
+          ${infoDot('Net gain or loss during the current month.')}
+          <span class="sref-kpi-lbl">Month Gain/Loss</span>
+          <strong class="sref-kpi-val" style="color:${kpiTone(m.monthPnl)}">${money(m.monthPnl)}</strong>
+        </div>
+        <div class="sref-kpi-card">
+          ${infoDot('Net gain or loss during the current week.')}
+          <span class="sref-kpi-lbl">Week Gain/Loss</span>
+          <strong class="sref-kpi-val" style="color:${kpiTone(m.weekPnl)}">${money(m.weekPnl)}</strong>
+        </div>
+        <div class="sref-kpi-card">
+          ${infoDot('Net gain or loss today.')}
+          <span class="sref-kpi-lbl">Daily Gain/Loss</span>
+          <strong class="sref-kpi-val" style="color:${kpiTone(m.dayPnl)}">${money(m.dayPnl)}</strong>
+        </div>
+      </div>
+
+      <section class="sref-trades-section">
+        <div class="sref-trades-head">
+          <h3>Recent Trades</h3>
+          <button type="button" class="sref-btn sref-btn-dark sref-journal-btn" data-rail="journal">${svgIcon('book', 14)}<span>Journal</span></button>
+        </div>
+        ${pageRows.length ? `
+          <div class="sref-card sref-trades-card">
+            <div class="fxr-table-wrap">
+              <table class="fxr-table">
+                <thead><tr><th>Name</th><th>Date</th><th>Symbol</th><th>Side</th><th>RR</th><th>Tags</th><th>ROI</th></tr></thead>
+                <tbody>
+                  ${pageRows.map((t) => {
+                    const rMult = t.risk ? `${(t.pnl / t.risk) >= 0 ? '+' : ''}${(t.pnl / t.risk).toFixed(2)}R` : '—';
+                    return `
+                      <tr>
+                        <td>${esc(s?.name || t.symbol)}</td>
+                        <td>${t.closeTime ? new Date(t.closeTime).toLocaleString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
+                        <td class="mono">${esc(t.symbol)}</td>
+                        <td><span class="fxr-side-txt ${t.side === 'buy' ? 'up' : 'down'}">${t.side.toUpperCase()}</span></td>
+                        <td class="mono">${rMult}</td>
+                        <td>${(t.tags || []).map((tg) => `<span class="fxr-muted">#${esc(tg)}</span>`).join(' · ') || '<span class="fxr-muted">—</span>'}</td>
+                        <td class="mono" style="color:${t.pnl >= 0 ? 'var(--up)' : 'var(--down)'};font-weight:700">${money(t.pnl)}</td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+            <div class="fxr-pager">
+              <div>
+                Rows per page:
+                <select id="fxr-sess-rpp" class="fxr-filter-select" style="padding:3px 8px;margin-left:6px;">
+                  ${[5, 10, 25].map((n) => `<option value="${n}" ${n === sessionRowsPerPage ? 'selected' : ''}>${n}</option>`).join('')}
+                </select>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span>${allTradesRev.length ? `${startIdx + 1}–${Math.min(startIdx + sessionRowsPerPage, allTradesRev.length)} of ${allTradesRev.length}` : '0 of 0'}</span>
+                <button class="fxr-icon-btn" id="fxr-sess-prev" ${curPage <= 1 ? 'disabled' : ''}>${svgIcon('chevLeft', 14)}</button>
+                <button class="fxr-icon-btn" id="fxr-sess-next" ${curPage >= totalPages ? 'disabled' : ''}>${svgIcon('chevRight', 14)}</button>
+              </div>
+            </div>
+          </div>
+        ` : `
+          <div class="sref-trades-empty">
+            <svg class="sref-empty-bars" viewBox="0 0 220 112" width="210" height="106" fill="none" aria-hidden="true">
+              <rect x="6" y="8" width="208" height="26" rx="5" fill="#181A22" stroke="#262A36" stroke-width="1"/>
+              <rect x="176" y="15" width="24" height="12" rx="3" fill="#232631"/>
+              <rect x="6" y="43" width="208" height="26" rx="5" fill="#181A22" stroke="#262A36" stroke-width="1"/>
+              <rect x="176" y="50" width="24" height="12" rx="3" fill="#232631"/>
+              <rect x="6" y="78" width="208" height="26" rx="5" fill="#181A22" stroke="#262A36" stroke-width="1"/>
+              <rect x="176" y="85" width="24" height="12" rx="3" fill="#232631"/>
+            </svg>
+            <h4>No trades taken yet</h4>
+            <p>Get started by placing some orders</p>
+            <button type="button" class="sref-btn sref-btn-blue sref-btn-go" data-launch="${esc(s.id)}"><span>Go to chart</span>${svgIcon('arrowRight', 13)}</button>
+          </div>
+        `}
       </section>
     ` : `
       <div class="fxr-empty-sessions">
-        <svg class="es-wireframe" viewBox="0 0 360 150" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <rect x="20" y="10" width="320" height="34" rx="8" stroke="#1F1F24" stroke-width="1.2"/>
-          <rect x="34" y="21" width="76" height="12" rx="4" fill="#18181C"/>
-          <rect x="150" y="21" width="36" height="12" rx="4" fill="#18181C"/>
-          <rect x="220" y="21" width="36" height="12" rx="4" fill="#18181C"/>
-          <rect x="304" y="18" width="22" height="18" rx="4" stroke="#27272A" stroke-width="1.2"/>
-          <rect x="20" y="54" width="192" height="82" rx="10" stroke="#1F1F24" stroke-width="1.2"/>
-          <defs>
-            <linearGradient id="esWave" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#3F3F46" stop-opacity="0.55"/>
-              <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
-            </linearGradient>
-          </defs>
-          <path d="M22 108 C50 86, 72 122, 102 102 C128 84, 148 118, 174 96 C190 84, 200 76, 210 70 L210 134 L22 134 Z" fill="url(#esWave)"/>
-          <path d="M22 108 C50 86, 72 122, 102 102 C128 84, 148 118, 174 96 C190 84, 200 76, 210 70" stroke="#52525B" stroke-width="1.4" fill="none"/>
-          <rect x="224" y="54" width="116" height="82" rx="10" stroke="#1F1F24" stroke-width="1.2"/>
-          <rect x="236" y="68" width="40" height="7" rx="3" fill="#232328"/>
-          <rect x="284" y="68" width="44" height="7" rx="3" fill="#1B1B20"/>
-          <rect x="236" y="83" width="32" height="7" rx="3" fill="#1B1B20"/>
-          <rect x="284" y="83" width="40" height="7" rx="3" fill="#232328"/>
-          <rect x="236" y="98" width="42" height="7" rx="3" fill="#232328"/>
-          <rect x="284" y="98" width="30" height="7" rx="3" fill="#1B1B20"/>
-          <rect x="236" y="113" width="36" height="7" rx="3" fill="#1B1B20"/>
-          <rect x="284" y="113" width="44" height="7" rx="3" fill="#232328"/>
-        </svg>
         <h2>Sessions is where your backtesting lives</h2>
         <p>Pick a market, choose a date, and start testing just like a real trading session</p>
         <button type="button" class="es-cta" data-fxr-act="new-backtest">Create your first session</button>
         <button type="button" class="es-link" data-rail="education">Learn how sessions work</button>
       </div>
     `}
-
-    <div class="fxr-grid-2 fxr-perf-duo">
-      <section class="fxr-card fxr-chart-card">
-        <div class="fxr-card-head"><h3 class="fxr-card-title">Monthly Performance</h3><span class="fxr-muted">Closed trades</span></div>
-        ${perf.monthRows.length ? `<div class="fxr-detail-chart-wrap">${divergingRowsSvg(perf.monthRows, 280, false, { width: 600, fontSize: 12.5 })}</div>` : `<div class="fxr-empty-plot">${svgIcon('analytics', 18)}<span>Close trades in this session to compare monthly gains and losses.</span></div>`}
-      </section>
-      <section class="fxr-card fxr-chart-card">
-        <div class="fxr-card-head"><h3 class="fxr-card-title">Daily Performance</h3><span class="fxr-muted">By weekday</span></div>
-        <div class="fxr-detail-chart-wrap">${verticalColumnSvg(recentDays, { width: 600, height: 290, currency: true, fontSize: 12.5 })}</div>
-      </section>
-    </div>
-
-    <div class="fxr-card">
-      <div class="fxr-card-head">
-        <h3 class="fxr-card-title">Recent Trades</h3>
-        <button class="fxr-pill-dark" data-rail="journal">${svgIcon('book', 13)}<span>Journal</span></button>
-      </div>
-      <div class="fxr-table-wrap">
-        <table class="fxr-table">
-          <thead><tr><th>Name</th><th>Date</th><th>Symbol</th><th>Side</th><th>RR</th><th>Tags</th><th>ROI</th></tr></thead>
-          <tbody>
-            ${pageRows.length ? pageRows.map((t) => {
-              const rMult = t.risk ? `${(t.pnl / t.risk) >= 0 ? '+' : ''}${(t.pnl / t.risk).toFixed(2)}R` : '—';
-              return `
-                <tr>
-                  <td>${esc(s?.name || t.symbol)}</td>
-                  <td>${t.closeTime ? new Date(t.closeTime).toLocaleString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
-                  <td>${esc(t.symbol)}</td>
-                  <td><span class="fxr-side-txt ${t.side === 'buy' ? 'up' : 'down'}">${t.side.toUpperCase()}</span></td>
-                  <td>${rMult}</td>
-                  <td>${(t.tags || []).map((tg) => `<span class="fxr-muted">#${esc(tg)}</span>`).join(' · ') || '<span class="fxr-muted">—</span>'}</td>
-                  <td style="color:${t.pnl >= 0 ? 'var(--up)' : 'var(--down)'};font-weight:700">${money(t.pnl)}</td>
-                </tr>
-              `;
-            }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">No closed trades in this session yet.</td></tr>'}
-          </tbody>
-        </table>
-      </div>
-      <div class="fxr-pager">
-        <div>
-          Rows per page:
-          <select id="fxr-sess-rpp" class="fxr-filter-select" style="padding:3px 8px;margin-left:6px;">
-            ${[5, 10, 25].map((n) => `<option value="${n}" ${n === sessionRowsPerPage ? 'selected' : ''}>${n}</option>`).join('')}
-          </select>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span>${allTradesRev.length ? `${startIdx + 1}–${Math.min(startIdx + sessionRowsPerPage, allTradesRev.length)} of ${allTradesRev.length}` : '0 of 0'}</span>
-          <button class="fxr-icon-btn" id="fxr-sess-prev" ${curPage <= 1 ? 'disabled' : ''}>${svgIcon('chevLeft', 14)}</button>
-          <button class="fxr-icon-btn" id="fxr-sess-next" ${curPage >= totalPages ? 'disabled' : ''}>${svgIcon('chevRight', 14)}</button>
-        </div>
-      </div>
-    </div>
   `;
 }
 

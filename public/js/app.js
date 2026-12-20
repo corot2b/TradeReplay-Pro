@@ -31,7 +31,6 @@ import { MARKET_GROUPS } from './markets.js';
 import { AlertManager, CONDITIONS, alertText, chime } from './alerts.js';
 import { alertLineStyle } from './alert-line-style.js';
 import { ScriptEditor } from './script-editor.js';
-import { StrategyTester } from './strategy-tester.js';
 import { scriptStore, TEMPLATES } from './scripts.js';
 import { createNoticeLimiter, noticeMessage } from './script-notices.js';
 import {
@@ -55,7 +54,7 @@ import { initPickers, closePicker, pickerOpen } from './picker.js';
 import { closeFibPanel, fibPanelId } from './fib-panel.js';
 import { closePointEditor, pointEditorId } from './point-editor.js';
 import { createBackNavigation } from './nav-back.js';
-import { HeatmapPanel, groupName as sectorName } from './heatmap.js';
+import { groupName as sectorName } from './heatmap.js';
 import { OptionsPanel } from './options.js';
 import { initVaultUI } from './vault-ui.js';
 import { initAiCompanion } from './ai-companion.js';
@@ -402,7 +401,7 @@ function createView(state) {
     onActivate: (x) => setActive(x),
     onChange: (x) => {
       saveWorkspace();
-      if (x === activeView) { syncHeader(); syncTitle(); watchlistList.setActive(x.state.symbol); marketsList.setActive(x.state.symbol); tester.render(); newsPanel.syncSymbol(); optionsPanel.syncSymbol(); }
+      if (x === activeView) { syncHeader(); syncTitle(); watchlistList.setActive(x.state.symbol); marketsList.setActive(x.state.symbol); newsPanel.syncSymbol(); optionsPanel.syncSymbol(); }
       trading.onViewChange(x);
       if (!x.loading && x.bars.length) {
         if (x === activeView && syncSettings().time) {
@@ -432,7 +431,6 @@ function createView(state) {
         }
       }
     },
-    onStrategy: (x, entry) => tester.onResult(x, entry),
     onScriptNotices: (x, entry, notices) => {
       // Named, and limited per script (on every chart it runs on), so one script can't flood the screen.
       const { show, more } = allowNotice(entry.inst.scriptId ?? entry.inst.id, notices.length);
@@ -559,7 +557,6 @@ function switchChartMode(next) {
   setChartMode(mode); // keeps the dashboard's Backtesting / Live Trade switch in step
   ws = loadWorkspace(mode, false);
   applyLayout(ws.layout);
-  if (mode === 'live') tester?.close();
   syncChartModeUI();
   replayDock?.setMode(mode);
   applyMt5(lastMt5);
@@ -673,7 +670,6 @@ function setActive(v, force = false) {
   watchlistList.setActive(v.state.symbol);
   marketsList.setActive(v.state.symbol);
   setToolUI(v.drawings.tool);
-  tester.setView(v);
   newsPanel.syncSymbol();
   optionsPanel.syncSymbol();
   trading.onViewChange(v);
@@ -861,7 +857,7 @@ const HEADER_STEPS = ['hdr-1', 'hdr-2', 'hdr-3', 'hdr-4', 'hdr-5', 'hdr-6'];
 // timeframes and chart type always stay on the bar.
 const OVERFLOW = ['fullscreen-btn', 'wl-btn', 'shot-btn', 'pop-btn', 'theme-btn', 'settings-btn', 'log-btn', 'ext-btn',
   'redo-btn', 'undo-btn',
-  'layout-btn', 'alert-btn', 'tr-btn', 'rp-btn', 'st-btn', 'op-btn', 'nw-btn', 'hm-btn', 'sc-btn', 'ed-btn', 'ind-btn', 'compare-btn'];
+  'layout-btn', 'alert-btn', 'tr-btn', 'rp-btn', 'op-btn', 'nw-btn', 'sc-btn', 'ed-btn', 'ind-btn', 'compare-btn'];
 const moreBtn = $('#more-btn');
 const moreMenu = $('#more-menu');
 const overflows = () => topbar.scrollWidth > topbar.clientWidth;
@@ -1033,11 +1029,9 @@ function openOandaKey() {
 // Strategy Tester's date ranges are tested again with it.
 window.addEventListener('tradereplay:alpaca', () => {
   for (const v of views) v.alpacaKeyChanged();
-  tester.resetRanges();
 });
 window.addEventListener('tradereplay:oanda', () => {
   for (const v of views) v.oandaKeyChanged();
-  tester.resetRanges();
 });
 
 function populateDataSourcesForm() {
@@ -1886,13 +1880,6 @@ $('#ind-list').addEventListener('click', async (e) => {
 const editor = new ScriptEditor({ getView: () => activeView, toast });
 $('#ed-btn').addEventListener('click', () => editor.toggle());
 
-const tester = new StrategyTester({
-  getView: () => activeView, toast, alpacaKey: () => openAlpacaKey(),
-  browseStrategies: () => { indCat = 'Community'; setCommunityView({ kind: 'strategy' }); openIndicators(); },
-});
-onAppearanceChange(() => tester.applyTheme());
-$('#st-btn').addEventListener('click', () => { tester.setView(activeView); tester.toggle(); });
-
 // Paper trading and bar replay.
 const trading = new TradingPanel({
   getView: () => activeView,
@@ -1916,10 +1903,6 @@ const screener = new Screener({
   getActiveSymbol: () => activeView?.state.symbol.replace(/^YAHOO:/, ''),
 });
 $('#sc-btn').addEventListener('click', () => screener.toggle());
-
-// Stock heatmap: tiles open on the active chart.
-const heatmap = new HeatmapPanel({ onPick: (full) => activeView?.setSymbol(full) });
-$('#hm-btn').addEventListener('click', () => heatmap.toggle());
 
 // News: tickers open on the active chart; the symbol tab follows the active chart.
 const newsPanel = new NewsPanel({
@@ -2687,10 +2670,8 @@ if (!POPOUT) {
     { id: 'wl-mobile', isOpen: () => !!(chartVisible() && document.body.classList.contains('wl-open')), close: () => document.body.classList.remove('wl-open') },
     ...[
       ['editor', editor],
-      ['tester', tester],
       ['trading', trading],
       ['screener', screener],
-      ['heatmap', heatmap],
       ['news', newsPanel],
       ['options', optionsPanel],
     ].map(([id, p]) => ({ id, isOpen: () => !!(chartVisible() && p.isOpen), close: () => p.close() })),

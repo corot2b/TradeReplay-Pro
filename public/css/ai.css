@@ -2,9 +2,9 @@
 
 .ai-improve-btn {
   margin-left: auto;
-  --tab-accent: var(--tone-ai, var(--accent));
+  --tab-accent: var(--accent);
   --tab-soft: var(--panel-2);
-  color: var(--tone-ai-text, var(--accent-text)) !important;
+  color: var(--accent-text) !important;
 }
 .ai-improve-btn:hover {
   background: var(--hover) !important;

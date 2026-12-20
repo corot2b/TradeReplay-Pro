@@ -230,4 +230,34 @@ test('createRateLimiter.clear resets failed attempt counter so valid unlock is n
   assert.equal(limiter.check('user-a'), true);
 });
 
+test('AIVault stays unlocked across restarts for the same IP and requires unlock when IP changes', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'bf-aivault-ip-'));
+  try {
+    const v1 = createAIVault({ dataDir: dir });
+    v1.setup({ passcode: 'ip-secret-123', apiKey: 'sk-or-v1-iptestkey1234', ip: '203.0.113.10' });
+    assert.equal(v1.getStatus({ ip: '203.0.113.10' }).unlocked, true);
+
+    // Simulate full server restart (new instance reading from disk).
+    const v2 = createAIVault({ dataDir: dir });
+    const sameIp = v2.getStatus({ ip: '::ffff:203.0.113.10' });
+    assert.equal(sameIp.unlocked, true);
+    assert.equal(sameIp.ipChanged, false);
+    assert.equal(sameIp.hasKey, true);
+
+    // Different IP must be locked and notified ipChanged: true without exposing key metadata.
+    const diffIp = v2.getStatus({ ip: '198.51.100.77' });
+    assert.equal(diffIp.unlocked, false);
+    assert.equal(diffIp.ipChanged, true);
+    assert.equal(diffIp.keyMask, null);
+
+    // Explicit lock clears the persistent grant even for the original IP.
+    v2.lock();
+    const afterLock = createAIVault({ dataDir: dir }).getStatus({ ip: '203.0.113.10' });
+    assert.equal(afterLock.unlocked, false);
+    assert.equal(afterLock.ipChanged, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 

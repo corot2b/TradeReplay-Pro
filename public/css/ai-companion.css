@@ -4,25 +4,25 @@
    ========================================================================== */
 
 .bf-ai-root {
-  --ai-bg: #0B0E15;
-  --ai-surface: #111622;
-  --ai-surface-2: #171D2C;
-  --ai-border: #232B3B;
-  --ai-border-hi: #33415C;
-  --ai-text: #E5E9F0;
-  --ai-strong: #F8FAFC;
-  --ai-muted: #7C8798;
-  --ai-accent: #2563EB;
-  --ai-accent-hi: #3B82F6;
-  --ai-accent-soft: rgba(37, 99, 235, 0.16);
-  --ai-up: #10B981;
-  --ai-warn: #F59E0B;
-  --ai-down: #F43F5E;
-  --ai-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --ai-bg: #12151B;
+  --ai-surface: #171B23;
+  --ai-surface-2: #1E232D;
+  --ai-border: rgba(255, 255, 255, 0.09);
+  --ai-border-hi: rgba(255, 255, 255, 0.16);
+  --ai-text: #D7DCE4;
+  --ai-strong: #F3F5F8;
+  --ai-muted: #7C8698;
+  --ai-accent: #2F6FED;
+  --ai-accent-hi: #407CF0;
+  --ai-accent-soft: rgba(47, 111, 237, 0.12);
+  --ai-up: #16A37A;
+  --ai-warn: #D99B26;
+  --ai-down: #DC4C64;
+  --ai-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.05);
 
   position: fixed;
-  right: max(18px, env(safe-area-inset-right, 0px));
-  bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
   z-index: 480;
   display: flex;
   flex-direction: column;
@@ -77,18 +77,13 @@
   align-items: center;
   gap: 6px;
   margin-bottom: 3px;
-  font-size: 10.5px;
+  font-family: var(--font-display);
+  font-size: 11.5px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #60A5FA;
+  color: var(--ai-strong);
 }
 .bf-ai-greet-title i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ai-up);
-  display: inline-block;
+  display: none;
 }
 .bf-ai-greet-x {
   position: absolute;
@@ -111,50 +106,47 @@
   color: var(--ai-strong);
 }
 
-/* Floating launcher button */
+/* Understated floating launcher button */
 .bf-ai-fab {
   position: relative;
-  width: 50px;
-  height: 50px;
-  border-radius: 15px;
-  border: 1px solid rgba(147, 197, 253, 0.38);
-  background: linear-gradient(145deg, #2563EB 0%, #1D4ED8 55%, #0F2A6B 100%);
-  color: #FFFFFF;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  border: 1px solid var(--ai-border-hi);
+  background: var(--ai-surface);
+  color: var(--ai-strong);
   display: grid;
   place-items: center;
   cursor: pointer;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 12px 28px -6px rgba(37, 99, 235, 0.58),
-    0 4px 12px rgba(0, 0, 0, 0.45);
-  transition: transform 170ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 170ms ease;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  transition: transform 140ms ease, background-color 140ms ease, border-color 140ms ease;
 }
 .bf-ai-fab:hover {
-  transform: translateY(-2px) scale(1.04);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.38),
-    0 16px 34px -6px rgba(37, 99, 235, 0.72),
-    0 6px 16px rgba(0, 0, 0, 0.52);
+  transform: translateY(-1px);
+  background: var(--ai-surface-2);
+  border-color: var(--ai-accent);
 }
 .bf-ai-fab:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
 }
 .bf-ai-fab-dot {
   position: absolute;
-  top: -2px;
-  right: -2px;
-  width: 11px;
-  height: 11px;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  border: 2px solid var(--ai-bg);
-  background: var(--ai-warn);
+  border: none;
+  background: var(--ai-muted);
+  opacity: 0.7;
 }
 .bf-ai-fab-dot.is-ready {
   background: var(--ai-up);
+  opacity: 1;
 }
 .bf-ai-fab-dot.is-unread {
-  background: #60A5FA;
-  animation: bfAiPulse 1.8s ease-in-out infinite;
+  background: var(--ai-accent);
+  opacity: 1;
 }
 
 .bf-ai-root.is-open .bf-ai-fab-dot {
@@ -197,13 +189,13 @@
 .bf-ai-badge {
   width: 30px;
   height: 30px;
-  border-radius: 9px;
-  background: linear-gradient(145deg, #2563EB, #1E3A8A);
-  color: #FFFFFF;
+  border-radius: 8px;
+  background: var(--ai-surface-2);
+  border: 1px solid var(--ai-border-hi);
+  color: var(--ai-strong);
   display: grid;
   place-items: center;
   flex: none;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 .bf-ai-head-meta {
   display: flex;

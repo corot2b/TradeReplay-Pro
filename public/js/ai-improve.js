@@ -1,40 +1,24 @@
 // Minimal client & view for Dashboard -> Analytics -> "Ask AI to Improve"
 
-import { apiUrl, dataMode, isRemoteServer } from './env.js';
-import { getAuthHeaders } from './backend-sync.js';
+import { aiVaultFetch } from './ai-vault-client.js';
 import { sessionOfHour, tzParts } from './metrics.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export async function getAiStatus(force = false) {
   try {
-    if ((await dataMode()) !== 'server') {
-      return { ok: false, error: 'Connect to the Backframe server to use Atlas AI Coach.' };
-    }
-    const r = await fetch(apiUrl(`api/ai/status${force ? '?force=1' : ''}`), {
-      credentials: isRemoteServer() ? 'omit' : 'same-origin',
-      headers: getAuthHeaders(),
-    });
-    const data = await r.json().catch(() => null);
-    return data || { ok: false, error: `AI status unavailable (${r.status})` };
+    const data = await aiVaultFetch(`status${force ? '?force=1' : ''}`);
+    return data || { ok: false, error: 'AI status unavailable.' };
   } catch (e) {
-    return { ok: false, error: e.message || 'AI status unavailable' };
+    return { ok: false, error: e.message || 'AI status unavailable.' };
   }
 }
 
 export async function sendAiImproveChat({ messages, context }) {
-  if ((await dataMode()) !== 'server') {
-    throw new Error('AI Coach requires the Backframe server with your encrypted OpenRouter key.');
-  }
-  const r = await fetch(apiUrl('api/ai/chat'), {
+  return aiVaultFetch('chat', {
     method: 'POST',
-    credentials: isRemoteServer() ? 'omit' : 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-    body: JSON.stringify({ messages, context }),
+    body: { messages, context },
   });
-  const data = await r.json().catch(() => null);
-  if (!r.ok) throw new Error(data?.error || `Request failed (${r.status})`);
-  return data;
 }
 
 export function buildAnalyticsAiContext(am, session = null, strategy = null) {
@@ -97,8 +81,8 @@ export function renderAnalyticsAiHtml({ status = null, messages = [], busy = fal
 
   const srcTag = status?.keySource === 'vault' ? ' · Vault' : '';
   const statusHtml = status?.ok
-    ? `<span class="ai-status-pill online">● ${esc(status.model)}${srcTag} ready</span>`
-    : `<span class="ai-status-pill offline">● ${esc(status?.error || 'Checking AI Vault…')}</span>`;
+    ? `<span class="ai-status-pill online">${esc(status.model)}${srcTag} ready</span>`
+    : `<span class="ai-status-pill offline">${esc(status?.error || 'Checking vault…')}</span>`;
 
   const threadHtml = messages.length
     ? messages.map((m) => `<div class="ai-chat-msg ai-chat-${esc(m.role)}">

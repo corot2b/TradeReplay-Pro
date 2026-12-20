@@ -126,10 +126,6 @@
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 5h16l-6 7.5V18l-4 2v-7.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
       <span data-i18n="app.hdr.sc">Screener</span>
     </button>
-    <button id="hm-btn" class="tb-btn" title="Heatmap: the largest stocks in the US and 17 other markets, or the top coins, by sector, sized by market cap and coloured by their move" aria-label="Heatmap" data-i18n-title="app.hdr.hmTip" data-i18n-aria-label="app.hdr.hm">
-      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 4h9v9H4zM15 4h5v5h-5zM15 11h5v9h-5zM4 15h9v5H4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
-      <span data-i18n="app.hdr.hm">Heatmap</span>
-    </button>
     <button id="nw-btn" class="tb-btn" title="News: live headlines ranked by what's moving markets, the economic calendar and earnings" aria-label="News" data-i18n-title="app.hdr.nwTip" data-i18n-aria-label="app.hdr.nw">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 5h11v14H6.5A1.5 1.5 0 0 1 5 17.5zM16 9h3v8.5a1.5 1.5 0 0 1-3 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 9h5M8 12.5h5M8 16h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
       <span data-i18n="app.hdr.nw">News</span>
@@ -137,10 +133,6 @@
     <button id="op-btn" class="tb-btn" title="Options: the option chain of this chart's stock, ETF or coin, with Greeks, expected move, put/call ratio, max pain and unusual activity" aria-label="Options" data-i18n-title="app.hdr.opTip" data-i18n-aria-label="app.hdr.op">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 19.5h18" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity="0.55"/><path d="M3 15h8.5L20 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="11.5" cy="15" r="1.7" fill="currentColor"/></svg>
       <span data-i18n="app.hdr.op">Options</span>
-    </button>
-    <button id="st-btn" class="tb-btn" title="Strategy tester: backtest results" aria-label="Strategy tester" data-i18n-title="app.hdr.stTip" data-i18n-aria-label="app.hdr.st">
-      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 19h16M6 15l4-5 3 3 5-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18" cy="6" r="1.6" fill="currentColor"/></svg>
-      <span data-i18n="app.hdr.st">Strategy tester</span>
     </button>
     <button id="rp-btn" class="tb-btn" title="Bar replay: replay history candle by candle and practice trading it" aria-label="Bar replay" data-i18n-title="app.hdr.rpTip" data-i18n-aria-label="app.hdr.rp">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M11 6.5L4.5 12l6.5 5.5zM19.5 6.5L13 12l6.5 5.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
@@ -242,17 +234,6 @@
       </div>
       <div id="sc-body" class="sc-body"></div>
     </section>
-    <section id="heatmap" class="editor heatmap" hidden aria-label="Heatmap" data-i18n-aria-label="app.hm.title">
-      <div class="ed-resize" title="Drag to resize" data-i18n-title="common.dragToResize"></div>
-      <div class="ed-bar">
-        <span class="ed-title" data-i18n="app.hm.title">Heatmap</span>
-        <span class="muted sc-sub" data-i18n="app.hm.sub">US stocks by sector · click a tile to open its chart</span>
-        <div id="hm-tools" class="hm-tools"></div>
-        <span class="spacer"></span>
-        <button id="hm-close" class="tb-btn icon" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria-label="common.close">×</button>
-      </div>
-      <div id="hm-body" class="hm-body"></div>
-    </section>
     <section id="news" class="editor news" hidden aria-label="News and calendar" data-i18n-aria-label="app.nw.aria">
       <div class="ed-resize" title="Drag to resize" data-i18n-title="common.dragToResize"></div>
       <div class="ed-bar">
@@ -293,24 +274,6 @@
       <div class="tr-body">
         <div id="tr-content" class="tr-content"></div>
       </div>
-    </section>
-    <section id="tester" class="editor tester" hidden aria-label="Strategy tester" data-i18n-aria-label="app.st.title">
-      <div class="ed-resize" title="Drag to resize" data-i18n-title="common.dragToResize"></div>
-      <div class="ed-bar">
-        <span class="ed-title" data-i18n="app.st.title">Strategy tester</span>
-        <select id="st-select" class="select ed-select" aria-label="Strategy" title="Switch between the strategies on this chart" data-i18n-aria-label="app.st.strategy" data-i18n-title="app.st.switchTip"></select>
-        <button id="st-add" class="tb-btn st-add" title="Add a strategy to this chart" data-i18n-title="app.st.addTip"><span aria-hidden="true">+</span> <span data-i18n="app.st.add">Strategy</span></button>
-        <span id="st-symbol" class="muted st-symbol"></span>
-        <div class="st-tabs" role="tablist">
-          <button data-st-tab="overview" class="on" data-i18n="app.st.overview">Overview</button>
-          <button data-st-tab="performance" data-i18n="app.st.performance">Performance</button>
-          <button data-st-tab="trades" data-i18n="app.st.trades">List of trades</button>
-          <button data-st-tab="properties" data-i18n="app.st.properties">Properties</button>
-        </div>
-        <span class="spacer"></span>
-        <button id="st-close" class="tb-btn icon" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria-label="common.close">×</button>
-      </div>
-      <div id="st-content" class="st-content"></div>
     </section>
   </main>
 
