@@ -1689,22 +1689,34 @@ async function handleApi(url, req, res) {
   }
 }
 
-async function serveFile(filePath, res) {
+async function serveFile(filePath, res, req = null) {
   try {
     const s = await stat(filePath);
     if (!s.isFile()) throw new Error('not a file');
-    const body = await readFile(filePath);
     const ext = path.extname(filePath).toLowerCase();
     const isMedia = ext === '.jpg' || ext === '.jpeg' || ext === '.webp' || ext === '.png' || ext === '.woff2' || ext === '.woff';
-    res.writeHead(200, {
+    const isAsset = ext === '.js' || ext === '.mjs' || ext === '.css' || ext === '.svg' || ext === '.ico';
+    const etag = `W/"${s.size.toString(16)}-${Math.floor(s.mtimeMs).toString(16)}"`;
+    const cacheControl = isMedia
+      ? 'public, max-age=604800, immutable'
+      : isAsset
+        ? 'private, max-age=300, stale-while-revalidate=600'
+        : 'no-cache';
+    const headers = {
       'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': isMedia ? 'public, max-age=604800, immutable' : 'no-cache',
+      'Cache-Control': cacheControl,
+      ETag: etag,
       ...SECURITY_HEADERS,
-      // The worker that runs user and community scripts may load only the app's own modules and
-      // can't reach the network at all (no fetch, WebSocket or imports from other sites).
       ...(path.basename(filePath) === 'script-worker.js' ? { 'Content-Security-Policy': SCRIPT_WORKER_CSP } : {}),
       ...(ext === '.html' ? { 'Content-Security-Policy': PAGE_CSP } : {}),
-    });
+    };
+    if (req?.headers?.['if-none-match'] === etag) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+    const body = await readFile(filePath);
+    res.writeHead(200, headers);
     res.end(body);
   } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
@@ -1745,7 +1757,7 @@ async function routeRequest(req, res) {
   if (rel.includes('\0') || rel.includes('\\')) { res.writeHead(400); return res.end(); }
   const filePath = path.resolve(PUBLIC_DIR, `.${rel.startsWith('/') ? rel : `/${rel}`}`);
   if (!filePath.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(403); return res.end(); }
-  return serveFile(filePath, res);
+  return serveFile(filePath, res, req);
 }
 
 /**

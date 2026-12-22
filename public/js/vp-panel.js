@@ -47,6 +47,19 @@ function renderInputs(c) {
       <span>Value Area Volume</span>
       <input type="number" class="ds-input" data-vp="vaPercent" min="1" max="100" step="1" value="${c.vaPercent}" aria-label="Value Area Volume">
     </div>
+    <div class="ds-row">
+      <span>Session</span>
+      <select class="ds-select" data-vp="session" aria-label="Session">
+        <option value="all"${c.session === 'all' ? ' selected' : ''}>All / Custom Range</option>
+        <option value="asia"${c.session === 'asia' ? ' selected' : ''}>Asia (00–08 UTC)</option>
+        <option value="london"${c.session === 'london' ? ' selected' : ''}>London (07–16 UTC)</option>
+        <option value="ny"${c.session === 'ny' ? ' selected' : ''}>New York (13–21 UTC)</option>
+      </select>
+    </div>
+    <div class="ds-row">
+      <span>Max Candles (0 = all)</span>
+      <input type="number" class="ds-input" data-vp="maxCandles" min="0" max="10000" step="10" value="${c.maxCandles || 0}" aria-label="Max Candles">
+    </div>
   `;
 }
 
@@ -56,7 +69,7 @@ function renderStyle(c) {
     ${checkRow('showValues', 'Values', c.showValues, 'valuesColor', c.valuesColor)}
     <div class="ds-row">
       <span>Width (% of the box)</span>
-      <input type="number" class="ds-input" data-vp="width" min="1" max="100" step="1" value="${c.width}" aria-label="Width percent">
+      <input type="number" class="ds-input" data-vp="width" min="1" max="2000" step="10" value="${c.width}" aria-label="Width percent">
     </div>
     <div class="ds-row">
       <span>Placement</span>
@@ -169,7 +182,7 @@ function ensurePanel() {
       commit({ [key]: e.target.value });
       return;
     }
-    if (key === 'width' || key === 'rows' || key === 'ticks' || key === 'vaPercent') {
+    if (key === 'width' || key === 'rows' || key === 'ticks' || key === 'vaPercent' || key === 'maxCandles') {
       const input = e.target;
       const num = Number(input.value);
       if (input.value !== '' && Number.isFinite(num)) commit({ [key]: num });
@@ -177,7 +190,7 @@ function ensurePanel() {
     } else if (key === 'rowMode') {
       commit({ rowMode: e.target.value });
       render();
-    } else if (key === 'placement' || key === 'volume' || key === 'distribution') {
+    } else if (key === 'placement' || key === 'volume' || key === 'distribution' || key === 'session') {
       commit({ [key]: e.target.value });
     } else {
       commit({ [key]: e.target.checked });

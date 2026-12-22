@@ -61,7 +61,7 @@ import { initAiCompanion } from './ai-companion.js';
 import { openEmojiPicker, closeEmojiPicker } from './emoji-picker.js';
 import { $, esc, store, formatNumber, smartDecimals, fixed, registerFlushHook } from './util.js';
 import { workspaceStorageStatus } from './workspace-storage.js';
-import { getChartSettings, onChartSettingsChange } from './chart-settings.js';
+import { getChartSettings, setChartSettings, onChartSettingsChange } from './chart-settings.js';
 import { SettingsDialog } from './settings-dialog.js';
 import { initThemedSelects } from './themed-select.js';
 import { drawingKeyAction } from './key-actions.js';
@@ -855,7 +855,7 @@ const topbar = $('.topbar');
 const HEADER_STEPS = ['hdr-1', 'hdr-2', 'hdr-3', 'hdr-4', 'hdr-5', 'hdr-6'];
 // If icons alone still don't fit, these move into the "⋯" menu, right-most first. The symbol,
 // timeframes and chart type always stay on the bar.
-const OVERFLOW = ['fullscreen-btn', 'wl-btn', 'shot-btn', 'pop-btn', 'theme-btn', 'settings-btn', 'log-btn', 'ext-btn',
+const OVERFLOW = ['fullscreen-btn', 'wl-btn', 'shot-btn', 'pop-btn', 'theme-btn', 'settings-btn', 'price-line-btn', 'log-btn', 'ext-btn',
   'redo-btn', 'undo-btn',
   'layout-btn', 'alert-btn', 'tr-btn', 'rp-btn', 'op-btn', 'nw-btn', 'sc-btn', 'ed-btn', 'ind-btn', 'compare-btn'];
 const moreBtn = $('#more-btn');
@@ -974,6 +974,8 @@ function syncHeader() {
   $('#chart-type').value = v.state.chartType;
   queueMicrotask(fitHeader);
   $('#log-btn').classList.toggle('on', v.state.logScale);
+  const plBtn = document.getElementById('price-line-btn');
+  if (plBtn) plBtn.classList.toggle('on', getChartSettings().scalesAndLines?.symbolLabel === 'valueLine');
   $('#rp-btn').classList.toggle('on', !!(v.replay || v.replayPick));
   $('#rp-btn').title = v.replay || v.replayPick ? t('app.hdr.rpExit') : t('app.hdr.rpTip');
   const src = SOURCES[v.source];
@@ -1085,8 +1087,10 @@ function openSettings(tab = 'data') {
   }
 }
 
-onChartSettingsChange(() => {
+onChartSettingsChange((cs) => {
   for (const v of views) v.applyChartSettings();
+  const plBtn = document.getElementById('price-line-btn');
+  if (plBtn) plBtn.classList.toggle('on', cs?.scalesAndLines?.symbolLabel === 'valueLine');
   news?.applyEventPrefs?.();
   trading?.refresh?.();
 });
@@ -1287,6 +1291,14 @@ function toast(msg, ms = 2400) {
 
 $('#chart-type').addEventListener('change', (e) => activeView?.setChartType(e.target.value));
 $('#log-btn').addEventListener('click', () => activeView?.setLogScale(!activeView.state.logScale));
+$('#price-line-btn')?.addEventListener('click', () => {
+  const cur = getChartSettings();
+  const on = cur.scalesAndLines?.symbolLabel === 'valueLine';
+  setChartSettings({
+    ...cur,
+    scalesAndLines: { ...cur.scalesAndLines, symbolLabel: on ? 'value' : 'valueLine' },
+  }, { persist: true });
+});
 $('#undo-btn').addEventListener('click', () => activeView?.undoDrawing());
 $('#redo-btn').addEventListener('click', () => activeView?.redoDrawing());
 $('#shot-btn').addEventListener('click', () => activeView?.screenshot());
@@ -2768,16 +2780,65 @@ if (!POPOUT) {
       return base;
     });
 
+    const sessSlice = bars.slice(-Math.min(bars.length, 36));
+    let sessionHigh = -Infinity, sessionLow = Infinity;
+    for (const b of sessSlice) {
+      if (b.high > sessionHigh) sessionHigh = b.high;
+      if (b.low < sessionLow) sessionLow = b.low;
+    }
+    const recentBars = bars.slice(-12).map((b, i, arr) => ({
+      barsBack: arr.length - 1 - i,
+      open: roundPx(b.open),
+      high: roundPx(b.high),
+      low: roundPx(b.low),
+      close: roundPx(b.close),
+    }));
+
     return {
       barCount: bars.length,
       lastBar: lastBar ? { open: roundPx(lastBar.open), high: roundPx(lastBar.high), low: roundPx(lastBar.low), close: roundPx(lastBar.close) } : null,
       range: Number.isFinite(hi) && Number.isFinite(lo) ? { high: roundPx(hi), low: roundPx(lo) } : null,
+      sessionHigh: Number.isFinite(sessionHigh) ? roundPx(sessionHigh) : null,
+      sessionLow: Number.isFinite(sessionLow) ? roundPx(sessionLow) : null,
       atr: roundPx(atr),
       trend,
       swingHighs: cluster(rawHighs),
       swingLows: cluster(rawLows),
+      recentBars,
       drawings,
     };
+  };
+
+  const snapAiPrice = (rawPrice, bars) => {
+    const px = Number(rawPrice);
+    const list = Array.isArray(bars) ? bars.slice(-120) : [];
+    const last = Number(list.at(-1)?.close);
+    if (!list.length || !Number.isFinite(last)) return px;
+    let hi = -Infinity, lo = Infinity;
+    const anchors = [last];
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i];
+      if (b.high > hi) hi = b.high;
+      if (b.low < lo) lo = b.low;
+      if (i >= 2 && i < list.length - 2) {
+        if (b.high >= list[i - 1].high && b.high >= list[i + 1].high) anchors.push(b.high);
+        if (b.low <= list[i - 1].low && b.low <= list[i + 1].low) anchors.push(b.low);
+      }
+    }
+    if (!Number.isFinite(hi) || !Number.isFinite(lo)) return Number.isFinite(px) ? px : last;
+    const span = Math.max(hi - lo, Math.abs(last) * 0.004);
+    const minOk = lo - span * 0.5;
+    const maxOk = hi + span * 0.5;
+    if (!Number.isFinite(px) || px < minOk || px > maxOk) {
+      let best = last, bestDist = Infinity;
+      for (const a of anchors) {
+        const clamped = Math.max(lo, Math.min(hi, Number.isFinite(px) ? px : last));
+        const d = Math.abs(a - clamped);
+        if (d < bestDist) { bestDist = d; best = a; }
+      }
+      return roundPx(best);
+    }
+    return roundPx(px);
   };
 
   const getAiAppContext = () => {
@@ -3057,7 +3118,8 @@ if (!POPOUT) {
         const bars = activeView.drawings.bars || [];
         const time = bars.at(-1)?.time;
         if (!Number.isFinite(time)) return { ok: false, label: 'Chart still loading' };
-        const p = { time, price: Number(act.price) };
+        const px = snapAiPrice(act.price, bars);
+        const p = { time, price: px };
         const item = {
           id: crypto.randomUUID(),
           type: 'hline',
@@ -3070,7 +3132,7 @@ if (!POPOUT) {
         activeView.drawings.items.push(item);
         activeView.drawings._changed?.(true);
         activeView.drawings._request?.();
-        return { ok: true, label: `Drew ${act.label || 'Level'} @ ${roundPx(act.price)}` };
+        return { ok: true, label: `Drew ${act.label || 'Level'} @ ${roundPx(px)}` };
       }
       if (act.type === 'draw_zone' && activeView?.drawings) {
         dashboard?.hide?.();
@@ -3078,11 +3140,13 @@ if (!POPOUT) {
         if (bars.length < 2) return { ok: false, label: 'Chart still loading' };
         const t1 = bars[Math.max(0, bars.length - 30)].time;
         const t2 = bars.at(-1).time;
+        const zTop = snapAiPrice(act.top, bars);
+        const zBot = snapAiPrice(act.bottom, bars);
         const item = {
           id: crypto.randomUUID(),
           type: 'srZone',
-          p1: { time: t1, price: Number(act.top) },
-          p2: { time: t2, price: Number(act.bottom) },
+          p1: { time: t1, price: Math.max(zTop, zBot) },
+          p2: { time: t2, price: Math.min(zTop, zBot) },
           color: act.color || '#10B981',
           text: act.label || 'AI Zone',
           aiAdded: true,
@@ -3101,8 +3165,8 @@ if (!POPOUT) {
         const item = {
           id: crypto.randomUUID(),
           type: 'trendline',
-          p1: { time: bars[i1].time, price: Number(act.p1Price) },
-          p2: { time: bars[i2].time, price: Number(act.p2Price) },
+          p1: { time: bars[i1].time, price: snapAiPrice(act.p1Price, bars) },
+          p2: { time: bars[i2].time, price: snapAiPrice(act.p2Price, bars) },
           color: act.color || '#60A5FA',
           text: act.label || 'AI Trendline',
           aiAdded: true,
@@ -3122,7 +3186,7 @@ if (!POPOUT) {
         const radBars = Math.max(2, Math.min(18, act.radiusBars || 5));
         const slice = bars.slice(-Math.min(bars.length, 30));
         const avgRange = slice.reduce((s, b) => s + Math.max(0, b.high - b.low), 0) / Math.max(1, slice.length);
-        const px = Number(act.price);
+        const px = snapAiPrice(act.price, bars);
         const centerTime = bars[idx].time;
         const item = {
           id: crypto.randomUUID(),
@@ -3144,7 +3208,7 @@ if (!POPOUT) {
         if (!bars.length) return { ok: false, label: 'Chart still loading' };
         const back = Math.max(0, Math.min(bars.length - 1, act.barsBack || 0));
         const idx = bars.length - 1 - back;
-        const px = Number(act.price);
+        const px = snapAiPrice(act.price, bars);
         const item = {
           id: crypto.randomUUID(),
           type: 'crossMark',
@@ -3166,7 +3230,7 @@ if (!POPOUT) {
         if (!bars.length) return { ok: false, label: 'Chart still loading' };
         const back = Math.max(0, Math.min(bars.length - 1, act.barsBack || 0));
         const idx = bars.length - 1 - back;
-        const px = Number(act.price);
+        const px = snapAiPrice(act.price, bars);
         const isUp = act.direction !== 'down';
         const item = {
           id: crypto.randomUUID(),

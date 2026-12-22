@@ -15,6 +15,7 @@ import {
   providerHint,
   providerModels,
 } from './ai-models.js';
+import { TRADER_SKILLS } from './ai-companion-shared.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -277,6 +278,9 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   let activeBufferSource = null;
   let ttsAbort = null;
   let thinkTimer = null;
+  let autoHideTimer = null;
+  let autoHidePaused = false;
+  let autoHideActive = false;
   let lastCheckInAt = Date.now();
   let lastNoSlAlertAt = 0;
   let lastChartSig = '';
@@ -337,12 +341,87 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     return ctx.view ? ctx.view.charAt(0).toUpperCase() + ctx.view.slice(1) : 'Dashboard';
   }
 
+  function clearAutoHide() {
+    clearTimeout(autoHideTimer);
+    autoHideTimer = null;
+    autoHideActive = false;
+    panelEl.classList.remove('is-autohiding', 'is-autohide-paused');
+  }
+
+  function scheduleAutoHide(ms = 5000) {
+    if (!state.open || state.tab !== 'chat' || state.busy || state.listening) return;
+    clearAutoHide();
+    autoHideActive = true;
+    panelEl.classList.add('is-autohiding');
+    if (autoHidePaused || state.speaking) {
+      panelEl.classList.add('is-autohide-paused');
+      return;
+    }
+    autoHideTimer = setTimeout(() => {
+      autoHideTimer = null;
+      autoHideActive = false;
+      panelEl.classList.remove('is-autohiding', 'is-autohide-paused');
+      if (state.open && state.tab === 'chat' && !state.busy && !state.listening && !state.speaking) {
+        const lastAssistant = [...state.messages].reverse().find((m) => m.role === 'assistant');
+        toggleOpen(false, { keepSpeaking: false });
+        if (lastAssistant?.content) showGreetingBubble(lastAssistant.content, { force: true, transientMs: 5000 });
+      }
+    }, ms);
+  }
+
+  function pauseAutoHide() {
+    autoHidePaused = true;
+    clearTimeout(autoHideTimer);
+    autoHideTimer = null;
+    if (autoHideActive) panelEl.classList.add('is-autohide-paused');
+  }
+
+  function resumeAutoHide() {
+    autoHidePaused = false;
+    if (autoHideActive && state.open && state.tab === 'chat' && !state.busy && !state.listening && !state.speaking) {
+      scheduleAutoHide(5000);
+    }
+  }
+
+  panelEl.addEventListener('pointerenter', pauseAutoHide);
+  panelEl.addEventListener('pointerleave', resumeAutoHide);
+  panelEl.addEventListener('focusin', pauseAutoHide);
+  panelEl.addEventListener('focusout', () => {
+    setTimeout(() => {
+      if (!panelEl.contains(document.activeElement)) resumeAutoHide();
+    }, 60);
+  });
+
+  function orbState() {
+    if (state.listening) return 'listening';
+    if (state.busy) return 'thinking';
+    if (state.speaking) return 'speaking';
+    return 'idle';
+  }
+
+  function syncVoiceOrbUi() {
+    const mode = orbState();
+    const orb = panelEl.querySelector('#bf-voice-orb');
+    if (orb) orb.dataset.state = mode;
+    const lbl = panelEl.querySelector('#bf-voice-orb-state');
+    if (lbl) {
+      lbl.textContent = mode === 'listening' ? 'Listening…'
+        : mode === 'thinking' ? 'Analyzing chart…'
+        : mode === 'speaking' ? 'Atlas speaking'
+        : 'Tap orb to talk';
+    }
+    const talkBtn = panelEl.querySelector('#bf-voice-orb-btn');
+    if (talkBtn) talkBtn.setAttribute('aria-label', mode === 'listening' ? 'Stop listening' : mode === 'speaking' ? 'Stop speaking' : 'Talk to Atlas');
+    root.dataset.aiState = mode;
+  }
+
   function updateDot() {
     const v = state.vault;
     const ready = Boolean(v.unlocked && (normalizeProvider(v.provider) === 'opencode' || v.hasKey));
     fabDot.classList.toggle('is-unread', !state.open && state.unread);
     fabDot.classList.toggle('is-ready', !state.open && ready && !state.unread);
     fabEl.classList.toggle('is-wake', state.wakeOn && !state.open);
+    syncVoiceOrbUi();
   }
 
   const canSpeak = () => (state.ttsEngine === 'local' && state.ttsAvailable) || hasTts();
@@ -433,6 +512,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     state.speaking = false;
     state.samplePlayingId = null;
     state.ttsTesting = false;
+    syncVoiceOrbUi();
     if (state.open && state.tab === 'voice') syncSampleBtnUi();
   }
 
@@ -579,9 +659,16 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       window.speechSynthesis.cancel();
       window.speechSynthesis.resume?.();
       state.speaking = true;
+      syncVoiceOrbUi();
+      const finishBrowserSpeak = () => {
+        if (token !== speechToken) return;
+        state.speaking = false;
+        syncVoiceOrbUi();
+        if (autoHideActive && !autoHidePaused && state.open && state.tab === 'chat') scheduleAutoHide(5000);
+      };
       const playNext = (idx) => {
         if (token !== speechToken || idx >= chunks.length) {
-          if (token === speechToken) state.speaking = false;
+          finishBrowserSpeak();
           return;
         }
         const u = new SpeechSynthesisUtterance(chunks[idx]);
@@ -590,14 +677,12 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         u.rate = clampSpeed(state.ttsSpeed * 1.04);
         u.pitch = 1.0;
         u.onend = () => playNext(idx + 1);
-        u.onerror = () => {
-          if (token === speechToken) state.speaking = false;
-        };
+        u.onerror = finishBrowserSpeak;
         window.speechSynthesis.speak(u);
       };
       playNext(0);
     } catch {
-      if (token === speechToken) state.speaking = false;
+      if (token === speechToken) { state.speaking = false; syncVoiceOrbUi(); }
     }
   }
 
@@ -673,6 +758,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     const ac = new AbortController();
     ttsAbort = ac;
     state.speaking = true;
+    syncVoiceOrbUi();
     try {
       if (state.ttsBackend === 'server' || state.ttsBackend === 'remote') {
         try {
@@ -716,7 +802,11 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       return false;
     } finally {
       if (ttsAbort === ac) ttsAbort = null;
-      if (token === speechToken) state.speaking = false;
+      if (token === speechToken) {
+        state.speaking = false;
+        syncVoiceOrbUi();
+        if (autoHideActive && !autoHidePaused && state.open && state.tab === 'chat') scheduleAutoHide(5000);
+      }
     }
   }
 
@@ -895,22 +985,28 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         const transcript = ev?.results?.[0]?.[0]?.transcript?.trim();
         state.listening = false;
         panelEl.querySelector('#bf-ai-mic')?.classList.remove('is-listening');
+        syncVoiceOrbUi();
         if (state.wakeOn) startWakeWord();
         if (transcript && !state.busy) void sendChat(transcript);
       };
       recognizer.onerror = () => {
         state.listening = false;
         panelEl.querySelector('#bf-ai-mic')?.classList.remove('is-listening');
+        syncVoiceOrbUi();
         if (state.wakeOn) startWakeWord();
       };
       recognizer.onend = () => {
         state.listening = false;
         panelEl.querySelector('#bf-ai-mic')?.classList.remove('is-listening');
+        syncVoiceOrbUi();
         if (state.wakeOn) startWakeWord();
       };
+      clearAutoHide();
+      syncVoiceOrbUi();
       recognizer.start();
     } catch {
       state.listening = false;
+      syncVoiceOrbUi();
     }
   }
 
@@ -936,6 +1032,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
           <button type="button" class="bf-ai-icon-btn" id="bf-ai-close" aria-label="Close Atlas panel" title="Minimize">${ICON_CLOSE}</button>
         </div>
       </header>
+      <div class="bf-ai-autohide-bar" aria-hidden="true"><i></i></div>
       <div class="bf-ai-tabs" role="tablist">
         <button type="button" role="tab" aria-selected="${isChat}" data-ai-tab="chat" class="${isChat ? 'on' : ''}">${ICON_CHAT}<span>Chat</span></button>
         <button type="button" role="tab" aria-selected="${isMemory}" data-ai-tab="memory" class="${isMemory ? 'on' : ''}">${ICON_MEMORY}<span>Memory</span></button>
@@ -946,6 +1043,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     `;
 
     bindPanelEvents();
+    syncVoiceOrbUi();
     if (isChat) {
       const body = panelEl.querySelector('.bf-ai-body');
       if (body) body.scrollTop = body.scrollHeight;
@@ -991,16 +1089,24 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         </div>`;
 
     const elapsedSec = state.thinkStartedAt ? ((Date.now() - state.thinkStartedAt) / 1000).toFixed(1) : '0.0';
+    const skillsStripHtml = `<div class="bf-ai-skills-bar" title="All 11 Jakeschincariol/trader-skill disciplines active">
+      <span class="bf-ai-skills-badge"><i></i>Skills ${TRADER_SKILLS.length}/${TRADER_SKILLS.length}</span>
+      <div class="bf-ai-skills-scroll">
+        ${TRADER_SKILLS.map((s) => `<span class="bf-ai-skill-chip" title="${esc(s.id)}: ${esc(s.rule)}">${esc(s.name)}</span>`).join('')}
+      </div>
+    </div>`;
+
     return `
+      ${skillsStripHtml}
       <div class="bf-ai-body">
         ${noticeHtml}
         ${list}
         ${state.busy ? `<div class="bf-ai-thinking"><span class="bf-ai-dots"><i></i><i></i><i></i></span><span>Reading chart…</span><span class="bf-ai-think-timer" id="bf-ai-think-timer">${elapsedSec}s</span></div>` : ''}
       </div>
       <div class="bf-ai-chips">
-        <button type="button" class="bf-ai-chip" data-q="Where should price go next and which level matters? Mark it on the chart with a circle, cross, or arrow.">Mark target &amp; levels</button>
-        <button type="button" class="bf-ai-chip" data-q="Look at my chart drawings — did I put my support/resistance right, and why?">Check my support</button>
-        <button type="button" class="bf-ai-chip" data-q="Look at what I'm doing right now on Backframe and give me honest coaching feedback.">Look what I'm doing</button>
+        <button type="button" class="bf-ai-chip" data-q="Give me your clear bias, exact entry, invalidation, and R:R target right now. Mark it directly on the chart.">Mark setup &amp; R:R</button>
+        <button type="button" class="bf-ai-chip" data-q="Audit my drawings on this chart — quote wick touches and tell me if they sit at real liquidity.">Audit my levels</button>
+        <button type="button" class="bf-ai-chip" data-q="Run the 09trader-risk check on my chart and open positions right now.">Risk gate check</button>
         <button type="button" class="bf-ai-chip" data-q="Clear old AI drawings and mark only 2 to 4 clean institutional key levels near current price.">Clean key levels</button>
       </div>
       <form class="bf-ai-form" id="bf-ai-chat-form">
@@ -1070,10 +1176,28 @@ export function initAiCompanion({ getContext, runAction } = {}) {
 
   function renderVoiceTab() {
     const isLocal = state.ttsEngine === 'local';
+    const mode = orbState();
+    const lastReply = [...state.messages].reverse().find((m) => m.role === 'assistant')?.content || state.greeting || 'Tap the orb and ask me to read the chart, mark liquidity, or run a risk gate.';
     const msgHtml = `<div class="bf-ai-status-msg ${esc(state.ttsMsgKind)}" id="bf-ai-tts-msg">${esc(state.ttsMsg)}</div>`;
 
     return `
       <div class="bf-ai-body bf-tts-body">
+        <div class="bf-voice-stage">
+          <button type="button" class="bf-voice-orb-btn" id="bf-voice-orb-btn" aria-label="Talk to Atlas">
+            <div class="bf-voice-orb" id="bf-voice-orb" data-state="${esc(mode)}">
+              <span class="bf-orb-ring r1"></span>
+              <span class="bf-orb-ring r2"></span>
+              <span class="bf-orb-core"></span>
+              <span class="bf-orb-eq"><i></i><i></i><i></i><i></i><i></i></span>
+            </div>
+          </button>
+          <div class="bf-voice-orb-state" id="bf-voice-orb-state">${mode === 'listening' ? 'Listening…' : mode === 'thinking' ? 'Analyzing chart…' : mode === 'speaking' ? 'Atlas speaking' : 'Tap orb to talk'}</div>
+          <div class="bf-voice-caption">${esc(cleanPlainGreeting(lastReply).slice(0, 140))}</div>
+          <div class="bf-voice-stage-actions">
+            ${SpeechRecCtor ? `<button type="button" class="bf-ai-btn-primary bf-voice-talk-btn" id="bf-voice-talk-btn">${ICON_MIC}<span>${state.listening ? 'Stop' : 'Speak'}</span></button>` : ''}
+            <button type="button" class="bf-ai-btn-ghost" id="bf-voice-stop-btn">${ICON_STOP}<span>Mute</span></button>
+          </div>
+        </div>
         <div class="bf-ai-vault-box">
           <strong>${ICON_SPEAK} Kitten TTS 2 Pico · Local Voice</strong>
           <small id="bf-tts-active-summary">${esc(ttsSummaryText())}</small>
@@ -1438,6 +1562,14 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       renderPanel();
     });
     panelEl.querySelector('#bf-ai-mic')?.addEventListener('click', () => toggleVoiceListen());
+    const orbAct = () => {
+      if (state.speaking) stopSpeaking();
+      else if (SpeechRecCtor) toggleVoiceListen();
+      else if (state.greeting) void speakText(state.greeting, { force: true });
+    };
+    panelEl.querySelector('#bf-voice-orb-btn')?.addEventListener('click', orbAct);
+    panelEl.querySelector('#bf-voice-talk-btn')?.addEventListener('click', orbAct);
+    panelEl.querySelector('#bf-voice-stop-btn')?.addEventListener('click', () => stopSpeaking());
     panelEl.querySelectorAll('[data-speak-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const msg = state.messages[Number(btn.dataset.speakIdx)];
@@ -1956,6 +2088,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         const replyText = res.text;
         setTimeout(() => { void speakText(replyText); }, 0);
       }
+      scheduleAutoHide(5000);
       return;
     } catch (err) {
       state.messages.push({ role: 'error', content: err.message || 'Could not reach Atlas.', ts: Date.now() });
@@ -1970,13 +2103,20 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     }
   }
 
-  function showGreetingBubble(text, { force = false } = {}) {
+  let greetHideTimer = null;
+  function showGreetingBubble(text, { force = false, transientMs = 0 } = {}) {
     const clean = cleanPlainGreeting(text);
     if (!clean || state.open || (!force && state.greetDismissed)) return;
+    clearTimeout(greetHideTimer);
     greetTextEl.textContent = clean;
     greetEl.hidden = false;
     state.unread = true;
     updateDot();
+    if (transientMs > 0) {
+      greetHideTimer = setTimeout(() => {
+        if (!state.open) greetEl.hidden = true;
+      }, transientMs);
+    }
   }
 
   async function triggerProactiveCheckIn(eventType, eventDetail = '') {
@@ -2016,11 +2156,13 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     finally { checkInBusy = false; }
   }
 
-  function toggleOpen(next = !state.open) {
+  function toggleOpen(next = !state.open, { keepSpeaking = false } = {}) {
     state.open = Boolean(next);
     root.classList.toggle('is-open', state.open);
     panelEl.hidden = !state.open;
+    clearAutoHide();
     if (state.open) {
+      clearTimeout(greetHideTimer);
       greetEl.hidden = true;
       state.unread = false;
       renderPanel();
@@ -2031,7 +2173,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       if (state.tab === 'chat') {
         setTimeout(() => panelEl.querySelector('#bf-ai-input')?.focus(), 60);
       }
-    } else {
+    } else if (!keepSpeaking) {
       stopSpeaking();
     }
     updateDot();

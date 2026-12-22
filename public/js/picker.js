@@ -163,7 +163,13 @@ export function closePicker(focus = true) {
   pop.innerHTML = '';
   pop.style.maxHeight = '';
   pop.style.zIndex = '';
-  if (anchor) anchor.setAttribute('aria-expanded', 'false');
+  if (anchor) {
+    anchor.setAttribute('aria-expanded', 'false');
+    if (anchor.dataset?.pkKind === 'color') {
+      const committed = normalizeHex(anchor.value) || '#4FA3F7';
+      anchor.style.setProperty('--pk-swatch', committed);
+    }
+  }
   current = null;
   if (focus && !wasTouch && anchor?.isConnected) {
     try { anchor.focus({ preventScroll: true }); } catch { anchor.focus(); }

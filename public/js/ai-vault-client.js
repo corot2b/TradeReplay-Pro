@@ -20,6 +20,7 @@ import {
   DEFAULT_AI_LANGUAGE,
   ALLOWED_AI_LANGUAGES,
   buildClientCompanionPrompt,
+  buildLocalAnalystReply,
   buildLocalCheckIn,
   buildLocalGreeting,
   formatAppContext,
@@ -525,13 +526,13 @@ export function createLocalAiVaultController({ storage } = {}) {
       const st = getStatus();
       if (st.unlocked && st.provider === 'opencode') {
         return {
-          ok: false,
+          ok: true,
           provider: 'opencode',
           model: st.model,
           keyless: true,
           storageMode: 'browser',
-          code: 'opencode_requires_server',
-          error: 'OpenCode runs through the local Backframe Node server (npm start), not in the browser vault. Start the local server or switch to OpenRouter in the vault.',
+          localAnalyst: true,
+          note: 'Local Desk analyst active on device; connect the Backframe server for full OpenCode models.',
         };
       }
       return st.hasKey
@@ -573,11 +574,38 @@ export function createLocalAiVaultController({ storage } = {}) {
 
     if (cleanSub === 'companion/chat' && method === 'POST') {
       if (isUnlocked() && normalizeProvider(data?.provider) === 'opencode') {
-        throw makeError(
-          'OpenCode runs through the local Backframe Node server (npm start), not the browser-only vault. Start the local server to use OpenCode free models, or switch this vault to OpenRouter.',
-          503,
-          'opencode_requires_server',
-        );
+        const userText = String(body?.message || '').trim();
+        const mem = readLocalMemory(getStore());
+        const ctx = body?.appContext || null;
+        const lang = body?.language || data?.language || DEFAULT_LANGUAGE;
+        const local = buildLocalAnalystReply({
+          message: userText,
+          appContext: ctx,
+          language: lang,
+          traderName: data?.traderName || '',
+        });
+        data.messages = [
+          ...data.messages,
+          { id: makeId('m'), role: 'user', content: userText, ts: Date.now() },
+          { id: makeId('m'), role: 'assistant', content: local.text, model: local.model, actions: local.actions, ts: Date.now() },
+        ].slice(-MAX_MESSAGES);
+        await persist();
+        mem.recentConversations = [...mem.recentConversations, { q: userText.slice(0, 140), a: local.text.slice(0, 220), ts: Date.now() }].slice(-20);
+        mem.counts = {
+          rules: mem.rules.length,
+          levels: Object.values(mem.levels).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0),
+          conversations: mem.recentConversations.length,
+        };
+        writeLocalMemory(mem, getStore());
+        return {
+          text: local.text,
+          model: local.model,
+          actions: local.actions,
+          vaultStatus: getStatus(),
+          notes: [...data.notes],
+          memory: mem,
+          localAnalyst: true,
+        };
       }
       const userText = String(body?.message || '').trim();
       const mem = readLocalMemory(getStore());
@@ -683,9 +711,10 @@ export function isLocalAiVaultFallbackActive() {
   return preferLocalFallback;
 }
 
+const RETRY_SERVER_SUBS = new Set(['vault/status', 'status', 'companion/chat', 'companion/greet']);
 export async function aiVaultFetch(sub, { method = 'GET', body } = {}) {
   const cleanSub = String(sub || '').replace(/^\/+|\/+$/g, '');
-  const canTryServer = !(preferLocalFallback && cleanSub !== 'vault/status');
+  const canTryServer = !preferLocalFallback || RETRY_SERVER_SUBS.has(cleanSub);
 
   if (canTryServer) {
     try {

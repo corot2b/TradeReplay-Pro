@@ -1187,3 +1187,286 @@
     justify-content: flex-end;
   }
 }
+
+/* ============================================================================
+   Atlas 2.0 Upgrade — Auto-hide Bar, Trader Skills Strip & Live Voice Orb
+   ========================================================================== */
+
+.bf-ai-panel {
+  background: linear-gradient(180deg, rgba(16, 20, 29, 0.96) 0%, rgba(11, 14, 21, 0.98) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-color: rgba(96, 165, 250, 0.22);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(59, 130, 246, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+:root[data-theme="light"] .bf-ai-panel {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.97) 0%, rgba(244, 247, 252, 0.99) 100%);
+  border-color: rgba(37, 99, 235, 0.24);
+}
+
+.bf-ai-badge {
+  background: radial-gradient(circle at 30% 25%, #60A5FA 0%, #2563EB 55%, #1D4ED8 100%);
+  color: #FFFFFF;
+  border-color: rgba(147, 197, 253, 0.45);
+  box-shadow: 0 0 16px rgba(59, 130, 246, 0.35);
+}
+
+.bf-ai-root[data-ai-state="speaking"] .bf-ai-fab,
+.bf-ai-root[data-ai-state="listening"] .bf-ai-fab {
+  border-color: #60A5FA;
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.26), 0 10px 28px rgba(37, 99, 235, 0.45);
+}
+
+/* 5-second auto-hide progress bar */
+.bf-ai-autohide-bar {
+  height: 2px;
+  width: 100%;
+  background: transparent;
+  overflow: hidden;
+  flex: none;
+}
+.bf-ai-autohide-bar i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, #3B82F6 0%, #34D399 100%);
+}
+.bf-ai-panel.is-autohiding .bf-ai-autohide-bar i {
+  animation: bfAiAutoHide 5s linear forwards;
+}
+.bf-ai-panel.is-autohide-paused .bf-ai-autohide-bar i {
+  animation-play-state: paused;
+  opacity: 0.45;
+}
+@keyframes bfAiAutoHide {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+/* Always-active Trader Skills (11/11) horizontal strip */
+.bf-ai-skills-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: rgba(15, 23, 42, 0.55);
+  border-bottom: 1px solid var(--ai-border);
+  flex: none;
+}
+:root[data-theme="light"] .bf-ai-skills-bar {
+  background: rgba(238, 242, 249, 0.85);
+}
+.bf-ai-skills-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #34D399;
+  font-family: var(--mono, 'IBM Plex Mono', monospace);
+  font-size: 9.8px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex: none;
+}
+.bf-ai-skills-badge i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10B981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.9);
+}
+.bf-ai-skills-scroll {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+}
+.bf-ai-skills-scroll::-webkit-scrollbar {
+  display: none;
+}
+.bf-ai-skill-chip {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--ai-muted);
+  font-size: 9.6px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+:root[data-theme="light"] .bf-ai-skill-chip {
+  background: rgba(15, 23, 42, 0.05);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+/* ChatGPT-inspired animated Voice Mode Orb */
+.bf-voice-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 12px 12px;
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at 50% 25%, rgba(59, 130, 246, 0.22) 0%, rgba(16, 20, 29, 0.88) 68%),
+    var(--ai-surface);
+  border: 1px solid rgba(96, 165, 250, 0.22);
+  flex: none;
+}
+.bf-voice-orb-btn {
+  padding: 6px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.bf-voice-orb-btn:focus-visible {
+  outline: 2px solid #60A5FA;
+  outline-offset: 2px;
+}
+.bf-voice-orb {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.bf-voice-orb:hover {
+  transform: scale(1.04);
+}
+.bf-orb-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(96, 165, 250, 0.35);
+  pointer-events: none;
+}
+.bf-orb-ring.r2 {
+  inset: -7px;
+  border-color: rgba(52, 211, 153, 0.2);
+}
+.bf-orb-core {
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 32% 28%, #E0F2FE 0%, #60A5FA 30%, #2563EB 65%, #0F172A 100%);
+  box-shadow:
+    0 0 28px rgba(59, 130, 246, 0.55),
+    0 0 60px rgba(37, 99, 235, 0.26),
+    inset 0 0 18px rgba(255, 255, 255, 0.45);
+  animation: bfOrbBreathe 3.4s ease-in-out infinite;
+}
+.bf-orb-eq {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  pointer-events: none;
+}
+.bf-orb-eq i {
+  display: block;
+  width: 3.5px;
+  height: 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.6);
+  transition: height 160ms ease;
+}
+
+.bf-voice-orb[data-state="listening"] .bf-orb-core {
+  background: radial-gradient(circle at 32% 28%, #D1FAE5 0%, #34D399 34%, #059669 68%, #064E3B 100%);
+  box-shadow: 0 0 36px rgba(16, 185, 129, 0.72), 0 0 68px rgba(16, 185, 129, 0.34), inset 0 0 18px rgba(255, 255, 255, 0.5);
+  animation: bfOrbPulseFast 1.15s ease-in-out infinite;
+}
+.bf-voice-orb[data-state="listening"] .bf-orb-ring.r1 {
+  border-color: rgba(52, 211, 153, 0.65);
+  animation: bfOrbRipple 1.6s ease-out infinite;
+}
+.bf-voice-orb[data-state="listening"] .bf-orb-eq i,
+.bf-voice-orb[data-state="speaking"] .bf-orb-eq i {
+  animation: bfOrbBar 0.75s ease-in-out infinite;
+}
+.bf-voice-orb[data-state="speaking"] .bf-orb-eq i:nth-child(2),
+.bf-voice-orb[data-state="listening"] .bf-orb-eq i:nth-child(2) { animation-delay: 0.12s; }
+.bf-voice-orb[data-state="speaking"] .bf-orb-eq i:nth-child(3),
+.bf-voice-orb[data-state="listening"] .bf-orb-eq i:nth-child(3) { animation-delay: 0.24s; }
+.bf-voice-orb[data-state="speaking"] .bf-orb-eq i:nth-child(4),
+.bf-voice-orb[data-state="listening"] .bf-orb-eq i:nth-child(4) { animation-delay: 0.36s; }
+.bf-voice-orb[data-state="speaking"] .bf-orb-eq i:nth-child(5),
+.bf-voice-orb[data-state="listening"] .bf-orb-eq i:nth-child(5) { animation-delay: 0.48s; }
+
+.bf-voice-orb[data-state="thinking"] .bf-orb-ring.r1 {
+  border-style: dashed;
+  border-color: rgba(147, 197, 253, 0.85);
+  animation: bfOrbSpin 3s linear infinite;
+}
+.bf-voice-orb[data-state="speaking"] .bf-orb-core {
+  animation: bfOrbPulseFast 0.9s ease-in-out infinite;
+}
+
+.bf-voice-orb-state {
+  font-family: var(--mono, 'IBM Plex Mono', monospace);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #93C5FD;
+}
+.bf-voice-caption {
+  font-size: 11.4px;
+  line-height: 1.4;
+  color: var(--ai-text);
+  text-align: center;
+  max-width: 96%;
+  opacity: 0.92;
+}
+.bf-voice-stage-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.bf-voice-talk-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+
+@keyframes bfOrbBreathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.055); }
+}
+@keyframes bfOrbPulseFast {
+  0%, 100% { transform: scale(0.97); }
+  50% { transform: scale(1.08); }
+}
+@keyframes bfOrbRipple {
+  0% { transform: scale(1); opacity: 0.85; }
+  100% { transform: scale(1.38); opacity: 0; }
+}
+@keyframes bfOrbSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes bfOrbBar {
+  0%, 100% { height: 7px; opacity: 0.7; }
+  50% { height: 24px; opacity: 1; }
+}
+

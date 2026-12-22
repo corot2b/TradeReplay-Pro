@@ -3,6 +3,7 @@
 import { t } from './i18n.js';
 import { multiEnd } from './timeframes.js';
 import { dateParts } from './chart-settings.js';
+import { tzOffset as zoneOffset } from './tz.js';
 
 const DAY = 86400;
 
@@ -429,26 +430,118 @@ export function sessionBreakDayKey(chartTimeSec, tzOffsetSec = 0, tzSetting = 'e
   return p.y * 10000 + p.m * 100 + p.d;
 }
 
+function sessionGapThreshold(tfSec) {
+  const s = Math.max(60, Number(tfSec) || 900);
+  // Catch real market close/reopen rollovers across all intraday timeframes:
+  // - 30m/1h/etc.: >=1.5x bar step (catches a 1-hour rollover gap on 30m and 1h charts)
+  // - <=15m: >=2x bar step and >=25m (catches 30m/45m/60m rollovers without flagging brief missing ticks)
+  return s >= 1800 ? s * 1.5 : Math.max(s * 2, 1500);
+}
+
+const ROLLOVER_RE = /(?:^|[:/])(?:XAU|XAG|XPT|XPD|GOLD|SILVER|EURUSD|GBPUSD|USDJPY|USDCHF|USDCAD|AUDUSD|NZDUSD|EURGBP|EURJPY|GBPJPY|AUDJPY|CADJPY|CHFJPY|EURAUD|EURCAD|EURCHF|EURNZD|GBPAUD|GBPCAD|GBPCHF|GBPNZD|AUDCAD|AUDCHF|AUDNZD|NZDCAD|NZDCHF|CADCHF|USDSEK|USDNOK|USDMXN|USDZAR|USDSGD|USDHKD|USDCNH|USDTRY|GC=F|SI=F|HG=F|PL=F|PA=F|CL=F|NG=F|ES=F|NQ=F|YM=F|RTY=F|ZB=F|ZN=F|ZF=F|6E=F|6B=F|6J=F|6A=F|6C=F|6S=F|XAU_USD|XAG_USD)/i;
+const CRYPTO_TICKER_RE = /(?:^|[:/])(?:BTC|ETH|SOL|XRP|BNB|DOGE|ADA|LTC|AVAX|LINK|MATIC|DOT|SHIB|SUI|PEPE|ARB|OP)/i;
+
+function isRolloverMarket({ isCrypto = false, symbol = '', type = '' } = {}) {
+  if (isCrypto) return false;
+  const ty = String(type || '').toLowerCase();
+  if (ty.includes('crypto')) return false;
+  if (ty === 'currency' || ty === 'forex' || ty === 'future' || ty === 'futures' || ty === 'spot metal' || ty.includes('metal') || ty.includes('fx')) return true;
+  const s = String(symbol || '');
+  if (/=X$/i.test(s) || /=F$/i.test(s)) return true;
+  if (/^OANDA:/i.test(s)) return true;
+  if (/^EXNESS:/i.test(s) && !CRYPTO_TICKER_RE.test(s)) return true;
+  return ROLLOVER_RE.test(s);
+}
+
+function nyTimeInfo(chartTimeSec, tzOffsetSec) {
+  const utcSec = Number(chartTimeSec) - (tzOffsetSec || 0);
+  const off = zoneOffset('America/New_York', utcSec) ?? -18000;
+  const nySec = utcSec + off;
+  const nyTradingDay = Math.floor((nySec - 17 * 3600) / DAY);
+  const minOfDay = Math.floor((((nySec % DAY) + DAY) % DAY) / 60);
+  return { utcSec, off, nySec, nyTradingDay, minOfDay };
+}
+
+function isNearNyRollover(prevChartSec, currChartSec, tzOffsetSec) {
+  const p = nyTimeInfo(prevChartSec, tzOffsetSec);
+  const c = nyTimeInfo(currChartSec, tzOffsetSec);
+  if (p.nyTradingDay !== c.nyTradingDay) return true;
+  // Catch early/delayed closes around 15:30–19:30 NY
+  return (p.minOfDay >= 930 && p.minOfDay <= 1170) || (c.minOfDay >= 930 && c.minOfDay <= 1170);
+}
+
 /**
- * Returns bar indices where a new calendar day starts (so a divider sits between idx - 1 and idx).
- * Intraday timeframes only (< 1D), matching TradingView session breaks.
+ * Returns session break markers.
+ * - For FX, spot metals (XAUUSD/XAGUSD), and futures (GC=F/NQ=F/ES=F/SI=F):
+ *   emits actual market close -> reopen gaps (filtering out mid-session data holes),
+ *   and fills in the real 17:00 -> 18:00 America/New_York rollover boundary
+ *   (22:00/23:00 UTC, 03:30/04:30 IST in winter; 21:00/22:00 UTC, 02:30/03:30 IST in summer)
+ *   on feeds that omit the daily gap (e.g. Yahoo FX). Never emits midnight 00:00 lines.
+ * - For stocks/ETFs/indices: only emits real close -> open gaps, never midnight 00:00 lines.
+ * - For continuous 24/7 crypto markets: falls back to calendar day dividers when there are no gaps.
  */
-export function computeSessionBreakIndices(bars, { tzOffset = 0, tfSec = 900, timezone = 'exchange' } = {}) {
+export function computeSessionBreakIndices(bars, { tzOffset = 0, tfSec = 900, timezone = 'exchange', isCrypto = false, symbol = '', type = '' } = {}) {
   if (!Array.isArray(bars) || bars.length < 2 || tfSec >= DAY) return [];
-  const out = [];
+  const gapThreshold = sessionGapThreshold(tfSec);
+  const rollover = isRolloverMarket({ isCrypto, symbol, type });
+  const gaps = [];
+  for (let i = 1; i < bars.length; i++) {
+    const prevT = Number(bars[i - 1].time);
+    const currT = Number(bars[i].time);
+    const dt = currT - prevT;
+    if (!Number.isFinite(dt) || dt < gapThreshold || dt >= 7 * DAY) continue;
+    // On FX/metals/futures, ignore mid-session feed holes (<6h) that are nowhere near the daily 17:00-18:00 NY close/open.
+    if (rollover && dt < 6 * 3600 && !isNearNyRollover(prevT, currT, tzOffset)) continue;
+    gaps.push({ idx: i, kind: 'open', closeIdx: i - 1 });
+  }
+
+  if (rollover) {
+    // Also mark exact 17:00 -> 18:00 NY daily rollover transitions on feeds that omit the daily gap (e.g. EURUSD=X).
+    const out = gaps.slice();
+    const gapTimes = gaps.flatMap((g) => [Number(bars[g.idx].time), Number(bars[g.closeIdx].time)]);
+    let prevDay = nyTimeInfo(bars[0].time, tzOffset).nyTradingDay;
+    for (let i = 1; i < bars.length; i++) {
+      const info = nyTimeInfo(bars[i].time, tzOffset);
+      if (info.nyTradingDay !== prevDay) {
+        const currT = Number(bars[i].time);
+        const prevT = Number(bars[i - 1].time);
+        // Only add a rollover line if no real gap already sits within 2 hours of this boundary.
+        const nearGap = gapTimes.some((gt) => Math.abs(gt - currT) <= 7200 || Math.abs(gt - prevT) <= 7200);
+        if (!nearGap && currT - prevT < gapThreshold) {
+          // Exact 17:00 NY close boundary for this trading day in chart time.
+          const nyRolloverSec = info.nyTradingDay * DAY + 17 * 3600;
+          const utcRollover = nyRolloverSec - info.off;
+          const closeChartSec = utcRollover + (tzOffset || 0);
+          out.push({ idx: i, kind: 'rollover', closeTime: closeChartSec, openTime: closeChartSec + 3600 });
+        }
+        prevDay = info.nyTradingDay;
+      }
+    }
+    out.sort((a, b) => a.idx - b.idx);
+    return out;
+  }
+
+  if (gaps.length > 0) return gaps;
+
+  // Non-crypto equities/indices with no gaps in the current slice: do NOT fall back to fake midnight lines.
+  if (!isCrypto && !String(type || '').toLowerCase().includes('crypto')) return [];
+
+  // Continuous 24/7 crypto market with no session gaps: fall back to calendar day lines.
+  const days = [];
   let prevDay = sessionBreakDayKey(bars[0].time, tzOffset, timezone);
   for (let i = 1; i < bars.length; i++) {
     const d = sessionBreakDayKey(bars[i].time, tzOffset, timezone);
     if (d !== prevDay) {
-      out.push(i);
+      days.push({ idx: i, kind: 'day' });
       prevDay = d;
     }
   }
-  return out;
+  return days;
 }
 
 /**
- * Draws TradingView-style vertical session break lines whenever the calendar day changes.
+ * Draws TradingView-style vertical session break lines for actual market close/open gaps
+ * (or day boundaries only on continuous 24/7 markets with no gaps).
  * getData() returns { bars, tzOffset, tfSec, timezone, enabled, color, style }.
  */
 export class SessionBreaks {
@@ -477,31 +570,23 @@ export class SessionBreaks {
     const tzOffset = data.tzOffset || 0;
     const tfSec = data.tfSec || 900;
     const timezone = data.timezone || 'exchange';
+    const isCrypto = !!data.isCrypto;
+    const symbol = data.symbol || '';
+    const type = data.type || '';
     const firstTime = bars[0].time;
     const lastTime = bars[n - 1].time;
     const c = this._cache;
 
-    if (c && c.firstTime === firstTime && c.tzOffset === tzOffset && c.tfSec === tfSec && c.timezone === timezone) {
-      if (c.len === n && c.lastTime === lastTime) return c.indices;
-      if (n > c.len && bars[c.len - 1]?.time === c.lastTime) {
-        let prevDay = c.lastDayKey;
-        for (let i = c.len; i < n; i++) {
-          const d = sessionBreakDayKey(bars[i].time, tzOffset, timezone);
-          if (d !== prevDay) {
-            c.indices.push(i);
-            prevDay = d;
-          }
-        }
-        c.len = n;
-        c.lastTime = lastTime;
-        c.lastDayKey = prevDay;
-        return c.indices;
-      }
+    if (
+      c && c.firstTime === firstTime && c.lastTime === lastTime && c.len === n
+      && c.tzOffset === tzOffset && c.tfSec === tfSec && c.timezone === timezone
+      && c.isCrypto === isCrypto && c.symbol === symbol && c.type === type
+    ) {
+      return c.indices;
     }
 
-    const indices = computeSessionBreakIndices(bars, { tzOffset, tfSec, timezone });
-    const lastDayKey = sessionBreakDayKey(lastTime, tzOffset, timezone);
-    this._cache = { len: n, firstTime, lastTime, lastDayKey, tzOffset, tfSec, timezone, indices };
+    const indices = computeSessionBreakIndices(bars, { tzOffset, tfSec, timezone, isCrypto, symbol, type });
+    this._cache = { len: n, firstTime, lastTime, tzOffset, tfSec, timezone, isCrypto, symbol, type, indices };
     return indices;
   }
 
@@ -518,26 +603,35 @@ export class SessionBreaks {
 
     const minIdx = Math.max(1, Math.floor(range.from) - 1);
     const maxIdx = Math.min(data.bars.length - 1, Math.ceil(range.to) + 1);
+    const idxOf = (entry) => (typeof entry === 'number' ? entry : entry.idx);
     let lo = 0, hi = indices.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (indices[mid] < minIdx) lo = mid + 1;
+      if (idxOf(indices[mid]) < minIdx) lo = mid + 1;
       else hi = mid;
     }
-    if (lo >= indices.length || indices[lo] > maxIdx) return;
+    if (lo >= indices.length || idxOf(indices[lo]) > maxIdx) return;
 
+    const tzOffset = data.tzOffset || 0;
+    const timezone = data.timezone || 'exchange';
+    const tfSec = Number(data.tfSec) || 0;
     const dash = data.style === 'solid' ? [] : data.style === 'dashed' ? [5, 4] : [2, 3];
     const halfSpacing = (ts.options()?.barSpacing || 6) * 0.5;
+    const fmtHM = (t) => {
+      const p = dateParts(t, tzOffset, timezone);
+      return `${String(p.hh).padStart(2, '0')}:${String(p.mm).padStart(2, '0')}`;
+    };
 
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const h = mediaSize.height;
       ctx.save();
-      ctx.strokeStyle = data.color || '#2B3A55';
       ctx.lineWidth = 1;
-      ctx.setLineDash(dash);
-      ctx.beginPath();
+      ctx.font = '600 9px "JetBrains Mono", ui-monospace, monospace';
+      ctx.textBaseline = 'top';
       for (let k = lo; k < indices.length; k++) {
-        const idx = indices[k];
+        const entry = indices[k];
+        const idx = idxOf(entry);
+        const kind = typeof entry === 'number' ? 'day' : entry.kind;
         if (idx > maxIdx) break;
         const xPrev = ts.logicalToCoordinate(idx - 1);
         const xCurr = ts.logicalToCoordinate(idx);
@@ -547,10 +641,33 @@ export class SessionBreaks {
         else if (xPrev != null) x = xPrev + halfSpacing;
         else continue;
         const px = Math.round(x) + 0.5;
+        const isBoundary = kind === 'open' || kind === 'rollover';
+        ctx.strokeStyle = isBoundary ? (data.color || '#3B82F6') : (data.color || '#2B3A55');
+        ctx.setLineDash(isBoundary ? [4, 3] : dash);
+        ctx.beginPath();
         ctx.moveTo(px, 0);
         ctx.lineTo(px, h);
+        ctx.stroke();
+
+        if (isBoundary) {
+          const openBar = data.bars[idx];
+          const closeBar = data.bars[idx - 1];
+          const closeTime = kind === 'rollover'
+            ? entry.closeTime
+            : (closeBar ? Number(closeBar.time) + (tfSec > 0 && tfSec < DAY ? tfSec : 0) : null);
+          const openTime = kind === 'rollover'
+            ? entry.openTime
+            : (openBar ? Number(openBar.time) : null);
+          const openTxt = openTime != null ? `OPEN ${fmtHM(openTime)}` : 'OPEN';
+          const closeTxt = closeTime != null ? `CLOSE ${fmtHM(closeTime)}` : 'CLOSE';
+          ctx.fillStyle = 'rgba(59, 130, 246, 0.9)';
+          ctx.textAlign = 'left';
+          ctx.fillText(openTxt, px + 4, 6);
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.8)';
+          ctx.textAlign = 'right';
+          ctx.fillText(closeTxt, px - 4, 6);
+        }
       }
-      ctx.stroke();
       ctx.restore();
     });
   }

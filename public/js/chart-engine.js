@@ -26,7 +26,7 @@ class PriceScale {
   applyOptions(options) { mergeOptions(this.config, options); this.chart.invalidate(); }
   width() {
     const side = this.id === 'left' ? 'leftPriceScale' : 'rightPriceScale';
-    return (this.id === 'left' || this.id === 'right') && this.chart.config[side].visible !== false ? 76 : 0;
+    return (this.id === 'left' || this.id === 'right') && this.chart.config[side].visible !== false ? (this.id === 'left' ? 76 : 80) : 0;
   }
   transform(value) {
     if (this.config.mode === 1) return logPrice(value);
@@ -290,7 +290,25 @@ class Chart {
   }
   priceScale(id, paneIndex = 0) { return this.scaleFor(this.ensurePane(paneIndex), id); }
   leftWidth() { return this.config.leftPriceScale.visible ? 76 : 0; }
-  rightWidth() { return this.config.rightPriceScale.visible !== false ? 76 : 0; }
+  rightWidth() { return this.config.rightPriceScale.visible !== false ? 80 : 0; }
+  primaryPriceSeries(pane, preferredSide = null) {
+    if (!pane) return null;
+    const list = pane.series().filter((s) => s.config.visible !== false && s.points?.length);
+    const isPrice = (s) => s.config.priceFormat?.type !== 'volume' && s.config.priceScaleId !== 'wl-future' && s.config.priceScaleId !== 'volume';
+    const isPrimaryKind = (s) => s.kind === CandlestickSeries || s.kind === BarSeries || s.kind === LineSeries || s.kind === AreaSeries || s.kind === BaselineSeries;
+    if (preferredSide) {
+      const exact = list.find((s) => isPrice(s) && s.config.priceScaleId === preferredSide && isPrimaryKind(s))
+        || list.find((s) => isPrice(s) && s.config.priceScaleId === preferredSide);
+      if (exact) return exact;
+    }
+    return list.find((s) => isPrice(s) && (s.config.priceScaleId === 'right' || !s.config.priceScaleId) && (s.kind === CandlestickSeries || s.kind === BarSeries))
+      || list.find((s) => isPrice(s) && (s.config.priceScaleId === 'right' || s.config.priceScaleId === 'left') && isPrimaryKind(s))
+      || list.find((s) => isPrice(s) && (s.config.priceScaleId === 'right' || s.config.priceScaleId === 'left'))
+      || list.find((s) => isPrice(s))
+      || list[0]
+      || pane.series().find((s) => s.config.visible !== false)
+      || null;
+  }
   addSeries(kind, options = {}, paneIndex = 0) {
     const series = new Series(this, this.ensurePane(paneIndex), kind, options);
     this.series.push(series); this.invalidate(); return series;
@@ -404,7 +422,7 @@ class Chart {
     if (full) this.layout();
     if (full && this.crosshair?.price != null) {
       const cross = this.crosshair, pane = this.paneList[cross.paneIndex];
-      const series = pane?.series().find((item) => item.config.visible !== false);
+      const series = this.primaryPriceSeries(pane);
       if (series) cross.point = { x: this.time.timeToCoordinate(cross.time), y: series.priceToCoordinate(cross.price) };
     }
     if (this.pointerEvent !== undefined) {
@@ -618,7 +636,7 @@ class Chart {
     const layout = this.config.layout;
     for (const side of ['left', 'right']) {
       const scale = this.scaleFor(pane, side), width = scale.width(); if (!width) continue;
-      const series = pane.series().find((series) => series.priceScale() === scale && series.config.visible !== false);
+      const series = this.primaryPriceSeries(pane, side) || pane.series().find((series) => series.priceScale() === scale && series.config.visible !== false);
       const start = side === 'left' ? 0 : this.width - width;
       ctx.strokeStyle = this.config[`${side}PriceScale`].borderColor || '#292d34'; ctx.lineWidth = 1; ctx.setLineDash([]);
       ctx.beginPath(); ctx.moveTo(side === 'left' ? width - 0.5 : start + 0.5, 0); ctx.lineTo(side === 'left' ? width - 0.5 : start + 0.5, pane.height); ctx.stroke();
@@ -675,8 +693,14 @@ class Chart {
       }
     }
     if (cross?.point && cross.paneIndex === pane.paneIndex()) {
-      const series = pane.series().find((series) => series.config.visible !== false);
-      if (series && this.config.crosshair.horzLine.labelVisible !== false) this.label(ctx, cross.point.y, series.format(series.coordinateToPrice(cross.point.y)), this.config.crosshair.horzLine.labelBackgroundColor, series.config.priceScaleId);
+      const series = this.primaryPriceSeries(pane);
+      if (series && this.config.crosshair.horzLine.labelVisible !== false) {
+        const side = series.config.priceScaleId === 'left' ? 'left' : 'right';
+        const priceVal = series.coordinateToPrice(cross.point.y);
+        if (finite(priceVal)) {
+          this.label(ctx, cross.point.y, series.format(priceVal), this.config.crosshair.horzLine.labelBackgroundColor, side);
+        }
+      }
     }
   }
   stroke(ctx, x1, y1, x2, y2, options) {
@@ -739,6 +763,36 @@ class Chart {
         }
       }
     }
+    // Blue date/time pills for selected drawings' corner anchors (Corner A / Corner B)
+    const minAxisX = this.leftWidth();
+    const maxAxisX = this.width - this.rightWidth();
+    for (const series of this.series) {
+      if (series.config.visible === false) continue;
+      for (const primitive of series.primitives) {
+        for (const view of primitive.timeAxisViews?.() || []) {
+          if (view.visible?.() === false) continue;
+          const text = String(view.text?.() || '');
+          if (!text) continue;
+          const relX = view.coordinate?.();
+          if (!finite(relX)) continue;
+          const x = minAxisX + relX;
+          if (x < minAxisX - 2 || x > maxAxisX + 2) continue;
+          ctx.font = '600 10.5px -apple-system, "Segoe UI", Roboto, sans-serif';
+          const boxWidth = Math.min(Math.max(40, this.time.width()), ctx.measureText(text).width + 14);
+          const left = clamp(x - boxWidth / 2, minAxisX, Math.max(minAxisX, maxAxisX - boxWidth));
+          ctx.fillStyle = view.backColor?.() || '#2962FF';
+          const r = 4, y = 2, h = 23;
+          ctx.beginPath();
+          ctx.roundRect ? ctx.roundRect(left, y, boxWidth, h, r) : ctx.rect(left, y, boxWidth, h);
+          ctx.fill();
+          ctx.fillStyle = view.textColor?.() || '#FFFFFF';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, left + boxWidth / 2, y + h / 2);
+        }
+      }
+    }
+    ctx.font = `${this.config.layout.fontSize}px ${this.config.layout.fontFamily}`;
     const cross = this.crosshair;
     if (cross?.time != null && this.config.crosshair.vertLine.labelVisible !== false) {
       const x = this.leftWidth() + cross.point.x;
@@ -762,7 +816,7 @@ class Chart {
     const logical = Math.round(this.time.coordinateToLogical(x)), time = this.time.logicalToTime(logical);
     const seriesData = new Map();
     for (const series of this.series) { const point = series.atTime(time); if (point) seriesData.set(series, point); }
-    const series = pane.series().find((item) => item.config.visible !== false);
+    const series = this.primaryPriceSeries(pane);
     return { point: { x, y: y - pane.top }, price: series?.coordinateToPrice(y - pane.top), time, logical, paneIndex: pane.paneIndex(), seriesData, sourceEvent: event.sourceEvent || event };
   }
   subscribeCrosshairMove(fn) { this.crosshairListeners.add(fn); }

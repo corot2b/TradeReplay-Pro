@@ -425,7 +425,7 @@ export class SMCOverlay {
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       // Active dealing-range Equilibrium (50%) + subtle Premium/Discount shading.
       const eqRange = currentDayOnly ? data.dayRange : data.range;
-      if (p.showEquilibrium !== false && eqRange) {
+      if (p.showEquilibrium === true && eqRange) {
         const r = eqRange;
         const startIdx = Math.min(r.highIdx, r.lowIdx);
         const x1 = Math.max(0, ts.logicalToCoordinate(startIdx) ?? 0);
@@ -577,8 +577,8 @@ export class SMCOverlay {
         }
       }
 
-      // Equal highs / lows (EQH / EQL).
-      if (p.showLiquidity !== false) {
+      // Equal highs / lows (EQH / EQL) — opt-in to keep the chart uncluttered.
+      if (p.showLiquidity === true) {
         ctx.font = '600 8.5px "JetBrains Mono", ui-monospace, monospace';
         ctx.lineWidth = 1;
         for (let k = data.liq.length - 1; k >= 0; k--) {
@@ -623,8 +623,8 @@ export class SMCOverlay {
         }
       }
 
-      // Swing structure points (HH / HL / LH / LL), newest first with collision guard.
-      if (p.showSwings !== false) {
+      // Swing structure points (HH / HL / LH / LL) — opt-in to avoid on-chart text clutter.
+      if (p.showSwings === true) {
         ctx.font = '600 8.5px "JetBrains Mono", ui-monospace, monospace';
         let count = 0;
         for (let k = data.swings.length - 1; k >= 0 && count < MAX_VISIBLE_SWINGS; k--) {

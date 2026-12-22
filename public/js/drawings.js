@@ -220,7 +220,7 @@ const LINE_TOOLS = new Set(['trend', 'ray', 'extended', 'arrow', 'channel']);
 
 export const DRAW_COLORS = ['#4FA3F7', '#00BCD4', '#34B886', '#FFEB3B', '#FF9800', '#EC5246', '#E040FB', '#D9D5CD', '#000000'];
 
-const HIT_PX = 8;
+const HIT_PX = 11;
 const HANDLE_PX = 12;
 
 function rgba(hex, a) {
@@ -374,6 +374,48 @@ export class DrawingLayer {
   updateAllViews() {}
   paneViews() { return this._paneViews; }
   priceAxisViews() { return this._axisViews; }
+  timeAxisViews() {
+    const active = this.pending || this.selected;
+    if (!active || !this.chart) return [];
+    const fmtCorner = (t) => {
+      if (!Number.isFinite(t)) return '';
+      const d = new Date(t * 1000);
+      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const mons = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const dd = String(d.getUTCDate()).padStart(2, '0');
+      const yy = String(d.getUTCFullYear()).slice(-2);
+      const hh = d.getUTCHours();
+      const mm = String(d.getUTCMinutes()).padStart(2, '0');
+      const ampm = hh >= 12 ? 'PM' : 'AM';
+      const h12 = String(hh % 12 || 12).padStart(2, '0');
+      const isDaily = (this.tfSec || 0) >= 86400;
+      return isDaily
+        ? `${days[d.getUTCDay()]} ${dd} ${mons[d.getUTCMonth()]} '${yy}`
+        : `${days[d.getUTCDay()]} ${dd} ${mons[d.getUTCMonth()]} '${yy}  ${h12}:${mm} ${ampm}`;
+    };
+    const views = [];
+    const seen = [];
+    const pushPoint = (pt) => {
+      if (!pt || !Number.isFinite(pt.time)) return;
+      const x = this._x(pt.time);
+      if (x == null || !Number.isFinite(x)) return;
+      if (seen.some((sx) => Math.abs(sx - x) < 4)) return;
+      seen.push(x);
+      const label = fmtCorner(pt.time);
+      if (!label) return;
+      views.push({
+        coordinate: () => x,
+        text: () => label,
+        textColor: () => '#FFFFFF',
+        backColor: () => '#2962FF',
+        visible: () => true,
+      });
+    };
+    pushPoint(active.p1);
+    pushPoint(active.p2);
+    if (active.p3) pushPoint(active.p3);
+    return views;
+  }
 
   // --- context ----------------------------------------------------------------
   setContext(symbolKey, tfSec) {
@@ -832,13 +874,13 @@ export class DrawingLayer {
     const a = Math.round(this.logicalFromTime(Math.min(d.p1.time, d.p2.time)));
     const b = Math.round(this.logicalFromTime(Math.max(d.p1.time, d.p2.time)));
     const opts = cfg.rowMode === 'ticks'
-      ? { rowHeight: cfg.ticks * (this.tickSize || 1), tickSize: this.tickSize, valueArea: cfg.vaPercent / 100, distribution: cfg.distribution }
-      : { bins: cfg.rows, tickSize: this.tickSize, valueArea: cfg.vaPercent / 100, distribution: cfg.distribution };
+      ? { rowHeight: cfg.ticks * (this.tickSize || 1), tickSize: this.tickSize, valueArea: cfg.vaPercent / 100, distribution: cfg.distribution, session: cfg.session, maxCandles: cfg.maxCandles }
+      : { bins: cfg.rows, tickSize: this.tickSize, valueArea: cfg.vaPercent / 100, distribution: cfg.distribution, session: cfg.session, maxCandles: cfg.maxCandles };
     const last = n ? bars[n - 1] : null;
     // Only a range that reaches the newest bar is affected by a tick on it; a range ending in the
     // past must not recompute on every tick, so the last bar is keyed only when b >= n - 1.
     const tail = last && b >= n - 1 ? `${last.time}|${last.close}|${last.volume}` : 'past';
-    const key = `${a}|${b}|${cfg.rowMode}|${cfg.rows}|${cfg.ticks}|${cfg.vaPercent}|${cfg.distribution}|${this.tickSize}|${n}|${tail}`;
+    const key = `${a}|${b}|${cfg.rowMode}|${cfg.rows}|${cfg.ticks}|${cfg.vaPercent}|${cfg.distribution}|${cfg.session}|${cfg.maxCandles}|${this.tickSize}|${n}|${tail}`;
     if (d._vpKey !== key || d._vpBars !== bars) {
       const profile = volumeProfile(bars, a, b, opts);
       Object.defineProperty(d, '_vpCache', { value: profile, writable: true, configurable: true, enumerable: false });
@@ -921,8 +963,10 @@ export class DrawingLayer {
     if (this.tool === 'cursor' || this.tool === 'pointer' || this.tool === 'dot') {
       if (!param.point) return false;
       const hit = this.hitTest(param.point.x, param.point.y);
-      this.select(hit);
-      return !!hit;
+      // Require double-click to select an unselected drawing; single-click outside deselects.
+      if (hit && hit === this.selectedId) return true;
+      if (!hit && this.selectedId) this.select(null);
+      return false;
     }
     if (this.tool === 'eraser') {
       if (!param.point) return false;
@@ -1056,40 +1100,26 @@ export class DrawingLayer {
     return pts.filter(([, x, y]) => x != null && y != null);
   }
 
-  /** Starts dragging when (x, y) is on the selected drawing's handle or on any drawing (a locked one is only selected). */
+  /** Starts dragging when (x, y) is on the already-selected drawing's handle or body. Selecting requires double-click/double-tap. */
   beginDrag(x, y, isTouch = false) {
     if (this.measuring || (this.tool !== 'cursor' && this.tool !== 'pointer' && this.tool !== 'dot') || !this.series) return false;
     const handleR = isTouch ? 28 : HANDLE_PX;
     const hitR = isTouch ? 20 : HIT_PX;
     const sel = this.selected;
-    if (sel && !sel.locked) {
-      const h = this._handles(sel).find(([, hx, hy]) => Math.hypot(hx - x, hy - y) <= handleR);
-      if (h) {
-        this.drag = { item: sel, handle: h[0], start: this._point(x, y, false), orig: clone(sel), isTouch, x0: x, y0: y, moved: false };
-        this.onHistoryChange?.();
-        return !!this.drag.start;
-      }
-      // On touch, drag body of the ALREADY-selected drawing; unselected drawings require a tap first
-      // so swiping on the chart pans the chart instead of accidentally grabbing drawings.
-      if (isTouch) {
-        const dSel = sel.hidden ? null : this._distance(sel, x, y);
-        if (dSel != null && dSel <= hitR) {
-          this.drag = { item: sel, handle: 'body', start: this._point(x, y, false), orig: clone(sel), isTouch, x0: x, y0: y, moved: false };
-          this.onHistoryChange?.();
-          return !!this.drag.start;
-        }
-        return false;
-      }
+    if (!sel || sel.locked) return false;
+    const h = this._handles(sel).find(([, hx, hy]) => Math.hypot(hx - x, hy - y) <= handleR);
+    if (h) {
+      this.drag = { item: sel, handle: h[0], start: this._point(x, y, false), orig: clone(sel), isTouch, x0: x, y0: y, moved: false };
+      this.onHistoryChange?.();
+      return !!this.drag.start;
     }
-    if (isTouch) return false;
-    const id = this.hitTest(x, y, hitR);
-    if (!id) return false;
-    this.select(id);
-    const item = this.selected;
-    if (item.locked) return false; // selected, but it stays where it is
-    this.drag = { item, handle: 'body', start: this._point(x, y, false), orig: clone(item), isTouch, x0: x, y0: y, moved: false };
-    this.onHistoryChange?.();
-    return !!this.drag.start;
+    const dSel = sel.hidden ? null : this._distance(sel, x, y);
+    if (dSel != null && dSel <= hitR) {
+      this.drag = { item: sel, handle: 'body', start: this._point(x, y, false), orig: clone(sel), isTouch, x0: x, y0: y, moved: false };
+      this.onHistoryChange?.();
+      return !!this.drag.start;
+    }
+    return false;
   }
 
   dragMove(x, y, shift) {
@@ -1512,8 +1542,34 @@ export class DrawingLayer {
         }
       }
       for (const d of list) {
+        const isActive = d === this.pending || d.id === this.selectedId;
+        if (isActive && d.type !== 'hline') {
+          const xs = [];
+          for (const pt of [d.p1, d.p2, d.p3]) {
+            if (!pt || !Number.isFinite(pt.time)) continue;
+            const px = this._x(pt.time);
+            if (px != null && Number.isFinite(px) && !xs.some((ox) => Math.abs(ox - px) < 2)) xs.push(px);
+          }
+          if (xs.length) {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(41, 98, 255, 0.45)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            for (const px of xs) {
+              const rx = Math.round(px) + 0.5;
+              ctx.moveTo(rx, 0);
+              ctx.lineTo(rx, mediaSize.height);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
         ctx.save();
-        try { this._drawItem(ctx, d, mediaSize, d === this.pending || d.id === this.selectedId); } catch { /* skip */ }
+        try {
+          if (TOOLS[d.type]?.vp) Object.defineProperty(d, '_selected', { value: isActive, writable: true, configurable: true, enumerable: false });
+          this._drawItem(ctx, d, mediaSize, isActive);
+        } catch { /* skip */ }
         ctx.restore();
       }
       if (this.measurement) {
@@ -1576,12 +1632,13 @@ export class DrawingLayer {
       ctx.fillStyle = rgba(cfg.bgColor || cfg.box, 0.12);
       ctx.fillRect(...box(left, 0, right, height));
     }
-    if (d.showBorder !== false && cfg.histBox && profile.points.length) {
+    const isSelected = d === this.pending || d.id === this.selectedId;
+    if ((isSelected || (d.showBorder !== false && cfg.histBox)) && profile.points.length) {
       const yTop = this._y(profile.points[profile.points.length - 1].high);
       const yBot = this._y(profile.points[0].low);
       if (yTop != null && yBot != null) {
-        ctx.strokeStyle = rgba(cfg.histBoxColor || cfg.box, 0.75);
-        ctx.lineWidth = Math.max(1, Math.round(rx));
+        ctx.strokeStyle = isSelected ? '#2962FF' : rgba(cfg.histBoxColor || cfg.box, 0.78);
+        ctx.lineWidth = Math.max(1, Math.round((isSelected ? 1.5 : 1) * rx));
         ctx.strokeRect(...box(left, yTop, right, yBot));
       }
     }
@@ -1877,7 +1934,7 @@ export class DrawingLayer {
       default: {
         if (TOOLS[d.type]?.vp) {
           drawVolumeProfile(ctx, size, d, this.bars, (t) => this._x(t), (p) => this._y(p), rgba);
-          if (active) for (const [, hx, hy] of this._handles(d)) this._handle(ctx, hx, hy, d.color);
+          if (active) for (const [, hx, hy] of this._handles(d)) this._handle(ctx, hx, hy, '#2962FF');
           return;
         }
         const coreTwoPoint = ['trend', 'ray', 'extended', 'arrow', 'rect', 'channel', 'fib', 'measure', 'long', 'short'].includes(d.type);
@@ -2109,11 +2166,11 @@ export class DrawingLayer {
   _handle(ctx, x, y, color) {
     ctx.setLineDash([]); // a dashed or dotted line's handles are still solid circles
     ctx.beginPath();
-    ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+    ctx.arc(x, y, 5.5, 0, Math.PI * 2);
     ctx.fillStyle = this.theme.bg;
     ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = color || '#2962FF';
     ctx.stroke();
   }
 }

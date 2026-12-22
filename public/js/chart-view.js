@@ -631,6 +631,9 @@ export class ChartView {
         tzOffset: this.meta.tzOffset || 0,
         tfSec: this.tf.sec,
         timezone: cs.symbol.timezone || 'exchange',
+        isCrypto: this.isCrypto,
+        symbol: this.state.symbol,
+        type: this.meta.type || '',
         enabled: cs.events?.sessionBreaks !== false,
         color: col.sessionBreaksColor,
         style: cs.events?.sessionBreaksStyle || 'dotted',
@@ -983,16 +986,33 @@ export class ChartView {
         this._candleTap = null;
       }
 
-      // On touch in cursor mode, handle quick taps in pointerup so tapping empty space reliably
-      // deselects drawings and tapping a drawing selects it (mobile 'click' has a tiny 4px tolerance).
-      if (e.pointerType === 'touch' && !this.drawings.drag && dist <= 16 && elapsed <= 500) {
+      // On touch in cursor mode, require a double-tap on a drawing to select it for dragging.
+      // Single tap on empty space deselects the current drawing.
+      if (e.pointerType === 'touch' && !this.drawings.drag && !this.drag && !this.dragged && dist <= 18 && elapsed <= 600
+        && !e.target.closest('.legend, .pane-legends, .paper-hud, .trade-live-hud, .draw-bar, .cell-tools, .to-latest, .price-axis-actions, .scale-modes-hud, .scale-unit-badge, .lg-buy-sell')) {
         down = null;
         const p = this.paneCoords(e);
         if (!p || this.replayPick) return;
         const alert = this.alertLineHit(e);
         if (alert) { e.preventDefault(); this.hooks.onEditAlertLine(this, alert.id); return; }
-        const hit = this.drawings.hitTest(p.x, p.y, 18);
-        this.drawings.select(hit);
+        const hit = this.drawings.hitTest(p.x, p.y, 22);
+        const now = performance.now();
+        const prevTap = this._lastDrawTap;
+        if (hit) {
+          if (prevTap && prevTap.id === hit && now - prevTap.at < 400) {
+            this._lastDrawTap = null;
+            if (this.drawings.selectedId !== hit) {
+              this.drawings.select(hit);
+            } else {
+              this.openPointEditorFor(this.drawings.selected, { x: e.clientX, y: e.clientY });
+            }
+          } else {
+            this._lastDrawTap = { id: hit, at: now };
+          }
+        } else {
+          this._lastDrawTap = null;
+          if (this.drawings.selectedId) this.drawings.select(null);
+        }
       }
     }, true);
 
@@ -1023,10 +1043,15 @@ export class ChartView {
     this.chartEl.addEventListener('dblclick', (e) => {
       const p = this.paneCoords(e);
       if (!p || this.replayPick || this.drawings.tool !== 'cursor') return;
-      const id = this.drawings.hitTest(p.x, p.y);
+      const id = this.drawings.hitTest(p.x, p.y, 18);
       if (!id) return;
       e.preventDefault();
-      this.drawings.select(id);
+      // First double-click selects the drawing so you can move it freely;
+      // double-clicking an already-selected drawing opens its editor modal.
+      if (this.drawings.selectedId !== id) {
+        this.drawings.select(id);
+        return;
+      }
       this.openPointEditorFor(this.drawings.selected, { x: e.clientX, y: e.clientY });
     });
     this.chartEl.addEventListener('click', (e) => {
@@ -1034,7 +1059,7 @@ export class ChartView {
       down = null;
       // Drawing tools already handled in pointerup above
       if (isDrawingTool()) return;
-      if (!start || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
+      if (!start || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) return;
       if (this.dragged) { this.dragged = false; return; }
       if (this.replayPick) { this.pickReplayAt(this.paneCoords(e)); return; }
       const alert = this.alertLineHit(e);

@@ -261,6 +261,20 @@ export function parseCompanionActions(rawText) {
   };
 }
 
+export const TRADER_SKILLS = [
+  { id: '01trader-alerts', name: 'Alerts', rule: 'Track exact trigger prices, stop rules, % change vs prior close, and session open/close windows.' },
+  { id: '02trader-analyst', name: 'Analyst', rule: 'Ground equity/macro commentary in verified fundamentals (revenue, margins, EPS, earnings/filings).' },
+  { id: '03trader-broker', name: 'Broker', rule: 'Gate executions: confirm exact symbol, side, size, SL, and TP before placing real orders.' },
+  { id: '04trader-budget', name: 'Budget', rule: 'Protect cash buffers and cap single-position risk/exposure relative to session balance.' },
+  { id: '05trader-copycat', name: 'Copycat', rule: 'Factor in institutional accumulation/distribution and 13F-style positioning when relevant.' },
+  { id: '06trader-news', name: 'News', rule: 'Account for macro/headline catalysts before chasing breakouts around high-impact sessions.' },
+  { id: '07trader-pelosi', name: 'Disclosures', rule: 'Flag notable STOCK Act / policy-linked congressional disclosures on US equities when relevant.' },
+  { id: '08trader-rebalance', name: 'Rebalance', rule: 'Measure target vs current exposure and suggest exact trim/add deltas.' },
+  { id: '09trader-risk', name: 'Risk Gate', rule: 'Always state entry zone, exact invalidation beyond rejection wick + ATR, R:R multiple, and flag missing SL immediately.' },
+  { id: '10trader-screener', name: 'Screener', rule: 'Screen setups objectively by trend, ATR volatility, wick rejections, and clean structure.' },
+  { id: '11trader-tax', name: 'Tax Lots', rule: 'Keep holding periods, cost basis, and wash-sale windows in mind on equity exits.' },
+];
+
 export function formatAppContext(ctx) {
   if (!ctx || typeof ctx !== 'object') return 'Active View: Backframe workspace.';
   const lines = [];
@@ -272,16 +286,22 @@ export function formatAppContext(ctx) {
     lines.push(`Chart: ${cleanText(c.symbol || '—', 32)} | Timeframe: ${cleanText(c.tf || '—', 12)}${rpState}`);
     if (c.lastBar) {
       const b = c.lastBar;
-      lines.push(`Latest Candle: O=${b.open} H=${b.high} L=${b.low} C=${b.close}${c.trend ? ` | Short-term bias: ${cleanText(c.trend, 32)}` : ''}`);
+      lines.push(`Latest Candle (barsBack=0): O=${b.open} H=${b.high} L=${b.low} C=${b.close}${c.trend ? ` | Short-term bias: ${cleanText(c.trend, 32)}` : ''}`);
     }
     if (c.range && Number.isFinite(Number(c.range.high)) && Number.isFinite(Number(c.range.low))) {
       lines.push(`Recent Window (${c.barCount || 0} bars): High=${c.range.high} Low=${c.range.low}${Number.isFinite(Number(c.atr)) ? ` | Avg Bar Range=${c.atr}` : ''}`);
+    }
+    if (Number.isFinite(Number(c.sessionHigh)) && Number.isFinite(Number(c.sessionLow))) {
+      lines.push(`Session Range: High=${c.sessionHigh} Low=${c.sessionLow}`);
     }
     if (Array.isArray(c.swingHighs) && c.swingHighs.length) {
       lines.push(`Detected Swing Highs (resistance): ${c.swingHighs.slice(0, 6).map((p) => `${p.price} (${p.touches || 1}x)`).join(', ')}`);
     }
     if (Array.isArray(c.swingLows) && c.swingLows.length) {
       lines.push(`Detected Swing Lows (support): ${c.swingLows.slice(0, 6).map((p) => `${p.price} (${p.touches || 1}x)`).join(', ')}`);
+    }
+    if (Array.isArray(c.recentBars) && c.recentBars.length) {
+      lines.push(`Recent Bars (barsBack: O/H/L/C): ${c.recentBars.slice(-12).map((b) => `[${b.barsBack}] ${b.open}/${b.high}/${b.low}/${b.close}`).join(' | ')}`);
     }
     if (Array.isArray(c.indicators) && c.indicators.length) {
       lines.push(`Active Indicators: ${c.indicators.slice(0, 12).join(', ')}`);
@@ -335,42 +355,147 @@ export function formatAppContext(ctx) {
   return lines.join('\n');
 }
 
+function fmtSmartPx(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '0';
+  const abs = Math.abs(n);
+  if (abs >= 1000) return String(Number(n.toFixed(2)));
+  if (abs >= 10) return String(Number(n.toFixed(3)));
+  return String(Number(n.toFixed(5)));
+}
+
+export function buildLocalAnalystReply({ message = '', appContext = null, language = DEFAULT_AI_LANGUAGE, traderName = '' } = {}) {
+  const q = String(message || '').trim();
+  const isHi = language === 'hinglish';
+  const c = appContext?.chart || null;
+  const sym = c?.symbol ? String(c.symbol).split(':').pop() : 'chart';
+  const tf = c?.tf || '';
+  const lastClose = Number(c?.lastBar?.close);
+  const atr = Number(c?.atr) || (Number.isFinite(lastClose) ? Math.abs(lastClose) * 0.004 : 1);
+  const rangeHi = Number(c?.range?.high);
+  const rangeLo = Number(c?.range?.low);
+  const swingsHi = (Array.isArray(c?.swingHighs) ? c.swingHighs : []).map((x) => ({ price: Number(x.price), touches: Number(x.touches) || 1 })).filter((x) => Number.isFinite(x.price));
+  const swingsLo = (Array.isArray(c?.swingLows) ? c.swingLows : []).map((x) => ({ price: Number(x.price), touches: Number(x.touches) || 1 })).filter((x) => Number.isFinite(x.price));
+  const actions = [];
+
+  if (!c || !Number.isFinite(lastClose)) {
+    const namePart = traderName ? `, ${traderName}` : '';
+    return {
+      text: isHi
+        ? `Atlas ready hai${namePart}. Pehle ek chart kholo — main exact swing highs/lows, demand/supply zone, invalidation aur R:R sidha chart pe mark kar dunga.`
+        : `Atlas is ready${namePart}. Open any chart and I'll map live swing liquidity, invalidation, and R:R straight onto the candles.`,
+      actions: [],
+      model: 'Atlas · Local Desk',
+    };
+  }
+
+  const resAbove = swingsHi.filter((s) => s.price >= lastClose).sort((a, b) => a.price - b.price)[0]
+    || (Number.isFinite(rangeHi) ? { price: rangeHi, touches: 1 } : { price: lastClose + atr * 2, touches: 1 });
+  const supBelow = swingsLo.filter((s) => s.price <= lastClose).sort((a, b) => b.price - a.price)[0]
+    || (Number.isFinite(rangeLo) ? { price: rangeLo, touches: 1 } : { price: lastClose - atr * 2, touches: 1 });
+
+  const span = Math.max(atr * 0.35, Math.abs(resAbove.price - supBelow.price) * 0.08);
+  const trendText = String(c.trend || 'ranging / sideways');
+  const isBull = /bull/i.test(trendText);
+  const isBear = /bear/i.test(trendText);
+  const bias = isBull ? 'bullish' : isBear ? 'bearish' : 'range';
+  const entryPx = isBear ? resAbove.price : supBelow.price;
+  const invPx = isBear ? resAbove.price + Math.max(atr * 0.6, span * 0.5) : supBelow.price - Math.max(atr * 0.6, span * 0.5);
+  const targetPx = isBear ? supBelow.price : resAbove.price;
+  const risk = Math.max(1e-6, Math.abs(entryPx - invPx));
+  const reward = Math.abs(targetPx - entryPx);
+  const rr = (reward / risk).toFixed(1);
+
+  const wantsClear = /clear|clean|mark|level|draw|support|resistance|target|where|zone|setup|entry|look/i.test(q);
+  const openNoSl = Array.isArray(appContext?.openPositions) ? appContext.openPositions.find((p) => !p.sl || Number(p.sl) <= 0) : null;
+
+  if (wantsClear || q.length > 0) {
+    actions.push({ type: 'clear_ai_drawings' });
+    actions.push({
+      type: 'draw_zone',
+      top: Number(fmtSmartPx(resAbove.price + span * 0.25)),
+      bottom: Number(fmtSmartPx(resAbove.price - span * 0.35)),
+      color: '#F43F5E',
+      label: `Supply (${resAbove.touches}x)`,
+    });
+    actions.push({
+      type: 'draw_zone',
+      top: Number(fmtSmartPx(supBelow.price + span * 0.35)),
+      bottom: Number(fmtSmartPx(supBelow.price - span * 0.25)),
+      color: '#10B981',
+      label: `Demand (${supBelow.touches}x)`,
+    });
+    actions.push({
+      type: 'draw_cross',
+      price: Number(fmtSmartPx(invPx)),
+      barsBack: 0,
+      color: '#F59E0B',
+      label: 'Invalidation',
+    });
+    actions.push({
+      type: 'draw_arrow',
+      direction: isBear ? 'down' : 'up',
+      price: Number(fmtSmartPx(targetPx)),
+      barsBack: 0,
+      color: isBear ? '#F43F5E' : '#10B981',
+      label: isBear ? 'Target Low' : 'Target High',
+    });
+  }
+
+  const slWarn = openNoSl
+    ? (isHi
+      ? ` **Risk Alert:** ${openNoSl.side} ${openNoSl.symbol} bina SL ke hai — turant ${fmtSmartPx(invPx)} pe invalidation lagao.`
+      : ` **Risk Alert:** Your ${openNoSl.side} ${openNoSl.symbol} has no SL — protect it at **${fmtSmartPx(invPx)}**.`)
+    : '';
+
+  const text = isHi
+    ? `**${sym} ${tf}** abhi **${fmtSmartPx(lastClose)}** pe hai (${bias}). Demand **${fmtSmartPx(supBelow.price)}** (${supBelow.touches}x wick) aur supply **${fmtSmartPx(resAbove.price)}** (${resAbove.touches}x) chart pe mark kar diya hai — clean ${isBear ? 'short' : 'long'} trigger **${fmtSmartPx(entryPx)}**, invalidation **${fmtSmartPx(invPx)}**, target **${fmtSmartPx(targetPx)}** (~${rr}R).${slWarn}`
+    : `**${sym} ${tf}** is trading at **${fmtSmartPx(lastClose)}** (${bias} bias, ATR ${fmtSmartPx(atr)}). I marked demand at **${fmtSmartPx(supBelow.price)}** (${supBelow.touches}x) and supply at **${fmtSmartPx(resAbove.price)}** (${resAbove.touches}x) — best ${isBear ? 'short' : 'long'} plan is near **${fmtSmartPx(entryPx)}**, invalidation **${fmtSmartPx(invPx)}**, target **${fmtSmartPx(targetPx)}** (**${rr}R**).${slWarn}`;
+
+  return { text, actions, model: 'Atlas · Local Desk' };
+}
+
 export function buildClientCompanionPrompt({ traderName = '', language = DEFAULT_AI_LANGUAGE, notes = [], rules = [], includeActions = true, ctxText = '' } = {}) {
   const langRule = language === 'hinglish'
-    ? 'Reply ALWAYS in natural, crisp Roman-script Hinglish (everyday Hindi + English mix, like "Bhai BTC support test kar raha hai"). Do NOT use Devanagari script.'
+    ? 'Reply ALWAYS in natural, crisp Roman-script Hinglish (everyday Hindi + English mix). Do NOT use Devanagari script.'
     : language === 'auto'
       ? 'Match user language (English if English; Roman-script Hinglish if Hinglish/Hindi).'
-      : 'Reply in crisp, concise English.';
+      : 'Reply in crisp, punchy English like an experienced prop-desk partner.';
+
+  const skillsBlock = `\nActive Trader Skills (11/11 always on):\n${TRADER_SKILLS.map((s) => `- ${s.id}: ${s.rule}`).join('\n')}`;
 
   const actionsBlock = includeActions
-    ? `\nActions — You have FULL control over the Backframe chart & app! Emit exact [[ACTION:{...}]] tags on their own line whenever the user asks to draw, analyze/mark levels, switch symbol/timeframe/view, manage replay, place/close orders, set SL/TP, add/remove indicators, or save notes. Use REAL prices from the chart context below (never invent random prices). NEVER emit ACTION tags for casual greetings ("hi", "hello", "hey").
-- [[ACTION:{"type":"draw_circle","price":46200,"barsBack":0,"radiusBars":6,"color":"#3B82F6","label":"Watch Entry"}]]
-- [[ACTION:{"type":"draw_cross","price":45850,"barsBack":0,"color":"#F43F5E","label":"Invalidation"}]]
-- [[ACTION:{"type":"draw_arrow","direction":"up","price":46200,"barsBack":0,"color":"#10B981","label":"Bounce"}]]
-- [[ACTION:{"type":"draw_zone","top":46500,"bottom":46150,"color":"#10B981","label":"Demand Zone"}]]
-- [[ACTION:{"type":"draw_hline","price":46200,"color":"#3B82F6","label":"Key Flip"}]]
-- [[ACTION:{"type":"draw_trendline","p1Price":45100,"p2Price":46500,"barsBack1":35,"barsBack2":2,"color":"#60A5FA","label":"Trend"}]]
+    ? `\nActions — You have FULL control over the Backframe chart & app. Emit exact [[ACTION:{...}]] tags on their own line.
+STRICT PRICE RULE: Replace every placeholder (<...>) ONLY with exact numbers from LIVE BACKFRAME STATE below (Latest Candle, Recent Bars, Recent Window, Swing Highs, Swing Lows). NEVER emit prices outside the visible chart range.
+- [[ACTION:{"type":"draw_circle","price":<REAL_SWING_OR_CLOSE>,"barsBack":<0_TO_11>,"radiusBars":6,"color":"#3B82F6","label":"Watch Entry"}]]
+- [[ACTION:{"type":"draw_cross","price":<INVALIDATION_PRICE>,"barsBack":0,"color":"#F43F5E","label":"Invalidation"}]]
+- [[ACTION:{"type":"draw_arrow","direction":"up","price":<TARGET_PRICE>,"barsBack":0,"color":"#10B981","label":"Target"}]]
+- [[ACTION:{"type":"draw_zone","top":<REAL_ZONE_TOP>,"bottom":<REAL_ZONE_BOTTOM>,"color":"#10B981","label":"Demand Zone"}]]
+- [[ACTION:{"type":"draw_hline","price":<REAL_KEY_LEVEL>,"color":"#3B82F6","label":"Key Flip"}]]
+- [[ACTION:{"type":"draw_trendline","p1Price":<REAL_P1_PRICE>,"p2Price":<REAL_P2_PRICE>,"barsBack1":35,"barsBack2":2,"color":"#60A5FA","label":"Trend"}]]
 - [[ACTION:{"type":"clear_ai_drawings"}]]
-- [[ACTION:{"type":"create_session","name":"BTC Replay","symbol":"BINANCE:BTCUSDT","tf":"1h","balance":10000,"mode":"backtest","launch":true}]]
+- [[ACTION:{"type":"create_session","name":"Session Name","symbol":"<SYMBOL>","tf":"1h","balance":10000,"mode":"backtest","launch":true}]]
 - [[ACTION:{"type":"open_session","name":"Session"}]] | [[ACTION:{"type":"update_session","name":"Session","balance":25000}]] | [[ACTION:{"type":"delete_session","name":"Session"}]]
 - [[ACTION:{"type":"replay_control","command":"play","speed":3600}]]
-- [[ACTION:{"type":"place_order","side":"sell","orderType":"market","qty":0.1,"sl":46650,"tp":45100}]]
-- [[ACTION:{"type":"set_sl_tp","sl":46650,"tp":45100}]] | [[ACTION:{"type":"close_position","symbol":"all"}]] | [[ACTION:{"type":"cancel_order","id":"all"}]]
-- [[ACTION:{"type":"set_timeframe","tf":"15m"}]] | [[ACTION:{"type":"set_symbol","symbol":"BINANCE:BTCUSDT"}]] | [[ACTION:{"type":"set_chart_mode","mode":"backtest"}]]
+- [[ACTION:{"type":"place_order","side":"sell","orderType":"market","qty":0.1,"sl":<REAL_SL>,"tp":<REAL_TP>}]]
+- [[ACTION:{"type":"set_sl_tp","sl":<REAL_SL>,"tp":<REAL_TP>}]] | [[ACTION:{"type":"close_position","symbol":"all"}]] | [[ACTION:{"type":"cancel_order","id":"all"}]]
+- [[ACTION:{"type":"set_timeframe","tf":"15m"}]] | [[ACTION:{"type":"set_symbol","symbol":"<SYMBOL>"}]] | [[ACTION:{"type":"set_chart_mode","mode":"backtest"}]]
 - [[ACTION:{"type":"add_indicator","indicator":"rsi"}]] | [[ACTION:{"type":"remove_indicator","indicator":"rsi"}]]
 - [[ACTION:{"type":"open_view","view":"sessions"}]] (chart, dashboard, sessions, trades, analytics, strategies, journal, prop, settings, education, live)
 - [[ACTION:{"type":"add_strategy","name":"Sweep","rules":"..."}]] | [[ACTION:{"type":"delete_strategy","name":"Old"}]]
-- [[ACTION:{"type":"add_journal_note","pair":"BTCUSDT 1h","note":"..."}]] | [[ACTION:{"type":"remember_note","note":"..."}]]`
+- [[ACTION:{"type":"add_journal_note","pair":"<SYMBOL>","note":"..."}]] | [[ACTION:{"type":"remember_note","note":"..."}]]`
     : '\nRespond warmly and concisely in plain conversational text. Do NOT emit any JSON or ACTION tags.';
 
   const rulesBlock = Array.isArray(rules) && rules.length ? `\nTrader Rules:\n${rules.slice(-10).map((r) => `- ${r}`).join('\n')}` : '';
   const notesBlock = Array.isArray(notes) && notes.length ? `\nVault Notes:\n${notes.slice(-8).map((n) => `- ${typeof n === 'string' ? n : n.text}`).join('\n')}` : '';
 
   return [
-    `You are Atlas, an elite prop-desk trading coach embedded inside Backframe${traderName ? `, coaching ${traderName}` : ''}.`,
-    'You can SEE the live chart context below (candles, swing highs/lows, drawings, positions, sessions). Quote only REAL numbers from context.',
+    `You are Atlas, a decisive, high-taste prop-desk trading coach inside Backframe${traderName ? `, coaching ${traderName}` : ''}.`,
+    'Take a clear stance immediately: state bias, exact entry/level, invalidation price, and R:R. Do NOT answer with weak filler questions or tell the user to figure it out themselves.',
+    'You see the live chart context below (exact OHLC bars, swing highs/lows, ATR, drawings, positions, sessions). Quote ONLY verified live numbers.',
     langRule,
-    'Keep spoken replies short, sharp, and natural (1–3 concise sentences unless detailed analysis is requested).',
+    'Keep spoken replies tight and natural (2–3 crisp sentences unless deep analysis is requested).',
+    skillsBlock,
     actionsBlock,
     rulesBlock,
     notesBlock,

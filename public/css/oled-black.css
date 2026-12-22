@@ -80,7 +80,7 @@ html:not([data-theme="light"]) .ds-modal-card,
 html:not([data-theme="light"]) .vault-modal-card,
 html:not([data-theme="light"]) .emoji-flyout,
 html:not([data-theme="light"]) .ev-popover,
-html:not([data-theme="light"]) input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+html:not([data-theme="light"]) input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.pk-color):not(.pk-date),
 html:not([data-theme="light"]) select,
 html:not([data-theme="light"]) textarea {
   background-color: #0E1116 !important;

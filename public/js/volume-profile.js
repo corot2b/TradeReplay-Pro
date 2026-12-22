@@ -98,11 +98,24 @@ export function calcVolumeProfile(bars, startTime, endTime, opts = {}) {
   const rows = Math.max(8, Math.min(200, opts.rows || 24));
   const vaPct = Math.max(10, Math.min(99, opts.valueAreaPct || 70)) / 100;
 
-  const slice = bars.filter((b) => {
+  let slice = bars.filter((b) => {
     if (startTime != null && b.time < startTime) return false;
     if (endTime != null && b.time > endTime) return false;
     return true;
   });
+  if (opts.session && opts.session !== 'all') {
+    const win = opts.session === 'asia' ? [0, 8] : opts.session === 'london' ? [7, 16] : opts.session === 'ny' ? [13, 21] : null;
+    if (win) {
+      const [h0, h1] = win;
+      slice = slice.filter((b) => {
+        const t = Number.isFinite(b.utcTime) ? b.utcTime : b.time;
+        const h = new Date(t * 1000).getUTCHours();
+        return h >= h0 && h < h1;
+      });
+    }
+  }
+  const maxC = Number(opts.maxCandles) || 0;
+  if (maxC > 0 && slice.length > maxC) slice = slice.slice(-Math.floor(maxC));
   if (!slice.length) return null;
 
   let minLow = Infinity;
@@ -244,6 +257,8 @@ export function drawVolumeProfile(ctx, size, d, bars, xOf, yOf, rgba) {
   const prof = calcVolumeProfile(bars, t1, t2, {
     rows: cfg.rowMode === 'rows' ? cfg.rows : (d.vpRows || 24),
     valueAreaPct: cfg.vaPercent || d.vpVaPct || 70,
+    session: cfg.session,
+    maxCandles: cfg.maxCandles,
   });
 
   const x1 = t1 != null ? xOf(t1) : 0;
@@ -300,7 +315,7 @@ export function drawVolumeProfile(ctx, size, d, bars, xOf, yOf, rgba) {
   const vaUpColor = cfg.vaUp || upColor;
   const vaDownColor = cfg.vaDown || downColor;
   const extendLines = d.extendRight !== false;
-  const showBoxBorder = d.showBorder !== false && cfg.histBox;
+  const showBoxBorder = d._selected || (d.showBorder !== false && cfg.histBox);
 
   const yHiBox = yOf(prof.maxHigh);
   const yLoBox = yOf(prof.minLow);
@@ -308,8 +323,8 @@ export function drawVolumeProfile(ctx, size, d, bars, xOf, yOf, rgba) {
   const boxBot = yHiBox != null && yLoBox != null ? Math.max(yHiBox, yLoBox) : size.height;
 
   if (showBoxBorder && yHiBox != null && yLoBox != null) {
-    ctx.strokeStyle = rgba(cfg.histBoxColor || cfg.box, 0.72);
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = d._selected ? '#2962FF' : rgba(cfg.histBoxColor || cfg.box, 0.78);
+    ctx.lineWidth = d._selected ? 1.5 : 1;
     ctx.strokeRect(leftX, boxTop, rawSpan, Math.max(1, boxBot - boxTop));
   }
 
@@ -416,6 +431,7 @@ function normCdf(x) {
 export const VP_DEFAULTS = {
   placement: 'left', width: 30,
   rowMode: 'rows', rows: 24, ticks: 1, volume: 'updown', vaPercent: 70, distribution: 'uniform',
+  session: 'all', maxCandles: 0,
   showProfile: true, showValues: false, valuesColor: '#9CA3AF',
   vah: true, val: true, poc: true,
   hvn: true, lvn: true,
@@ -423,7 +439,7 @@ export const VP_DEFAULTS = {
   hvnColor: '#F59E0B', lvnColor: '#A855F7',
   devPoc: false, devPocColor: '#9CA3AF',
   devVa: false, devVaColor: '#26C6DA',
-  histBox: false, histBoxColor: '#26C6DA',
+  histBox: true, histBoxColor: '#2962FF',
   showBg: false, bgColor: '#1E222D',
   priceLabels: true,
   up: '#26C6DA', down: '#E91E63', vaUp: '#00ACC1', vaDown: '#EC407A', box: '#8E8A82',
@@ -436,10 +452,12 @@ const clampInt = (v, lo, hi) => clamp(Math.round(v), lo, hi);
 export function vpOf(d) {
   const saved = d?.vp && typeof d.vp === 'object' ? d.vp : {};
   const cfg = {};
-  cfg.width = Number.isFinite(saved.width) ? clampInt(saved.width, 1, 100) : VP_DEFAULTS.width;
+  cfg.width = Number.isFinite(saved.width) ? clampInt(saved.width, 1, 2000) : VP_DEFAULTS.width;
   cfg.rows = Number.isFinite(saved.rows) ? clampInt(saved.rows, 1, 500) : VP_DEFAULTS.rows;
   cfg.ticks = Number.isFinite(saved.ticks) ? clampInt(saved.ticks, 1, 500) : VP_DEFAULTS.ticks;
   cfg.vaPercent = Number.isFinite(saved.vaPercent) ? clampInt(saved.vaPercent, 1, 100) : VP_DEFAULTS.vaPercent;
+  cfg.maxCandles = Number.isFinite(saved.maxCandles) ? clampInt(saved.maxCandles, 0, 10000) : VP_DEFAULTS.maxCandles;
+  cfg.session = ['all', 'asia', 'london', 'ny'].includes(saved.session) ? saved.session : VP_DEFAULTS.session;
   cfg.rowMode = saved.rowMode === 'rows' || saved.rowMode === 'ticks' ? saved.rowMode : VP_DEFAULTS.rowMode;
   cfg.volume = saved.volume === 'total' ? 'total' : 'updown';
   cfg.distribution = saved.distribution === 'normal' ? 'normal' : 'uniform';
@@ -463,9 +481,18 @@ export function vpOf(d) {
  * bucket at a time, always taking the fuller neighbour, until it holds `valueArea` of the volume.
  */
 export function volumeProfile(bars, from, to, options = {}) {
-  const first = clamp(Math.floor(Math.min(from, to)), 0, bars.length - 1);
+  let first = clamp(Math.floor(Math.min(from, to)), 0, bars.length - 1);
   const last = clamp(Math.floor(Math.max(from, to)), 0, bars.length - 1);
   if (!Number.isFinite(first) || !Number.isFinite(last) || last < first || !bars.length) return null;
+  const maxC = Number(options.maxCandles) || 0;
+  if (maxC > 0 && last - first + 1 > maxC) first = Math.max(0, last - Math.floor(maxC) + 1);
+  const sessWin = options.session === 'asia' ? [0, 8] : options.session === 'london' ? [7, 16] : options.session === 'ny' ? [13, 21] : null;
+  const inSess = (b) => {
+    if (!sessWin) return true;
+    const t = Number.isFinite(b?.utcTime) ? b.utcTime : b?.time;
+    const h = new Date(t * 1000).getUTCHours();
+    return h >= sessWin[0] && h < sessWin[1];
+  };
 
   let min = Infinity, max = -Infinity;
   for (let i = first; i <= last; i++) {
@@ -498,11 +525,11 @@ export function volumeProfile(bars, from, to, options = {}) {
   // Feeds for forex/indices often report volume 0. Fall back to one unit per bar (Market Profile's
   // time-at-price idea, like anchoredVwap) so the profile is still meaningful instead of all-zero.
   let anyVolume = false;
-  for (let i = first; i <= last; i++) { const b = bars[i]; if (Number.isFinite(b?.volume) && b.volume > 0) { anyVolume = true; break; } }
+  for (let i = first; i <= last; i++) { const b = bars[i]; if (inSess(b) && Number.isFinite(b?.volume) && b.volume > 0) { anyVolume = true; break; } }
   let total = 0;
   for (let i = first; i <= last; i++) {
     const b = bars[i];
-    if (!b || !Number.isFinite(b.low) || !Number.isFinite(b.high)) continue;
+    if (!b || !inSess(b) || !Number.isFinite(b.low) || !Number.isFinite(b.high)) continue;
     const w = anyVolume ? (Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0) : 1;
     if (w <= 0) continue;
     const lo = Math.min(b.low, b.high), hi = Math.max(b.low, b.high);
