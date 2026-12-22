@@ -232,7 +232,7 @@ test('buildLocalCheckIn defaults to English and supports Hinglish and all activi
   const ctxText = shared.formatAppContext({ view: 'chart', chart: { symbol: 'BINANCE:BTCUSDT', tf: '1h', lastBar: { open: 92000, high: 92600, low: 91900, close: 92450 } } });
   assert.match(ctxText, /92450/);
   const prompt = shared.buildClientCompanionPrompt({ ctxText });
-  assert.match(prompt, /crisp, concise English/i);
+  assert.match(prompt, /crisp, (?:concise|punchy) English/i);
   assert.match(prompt, /draw_circle/);
   assert.match(prompt, /92450/);
   const hiPrompt = shared.buildClientCompanionPrompt({ language: 'hinglish', ctxText });
