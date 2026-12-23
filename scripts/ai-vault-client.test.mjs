@@ -5,6 +5,17 @@ import {
   aiVaultFetch,
   createLocalAiVaultController,
 } from '../public/js/ai-vault-client.js';
+import {
+  DEFAULT_OPENCODE_API_MODEL,
+  OPENCODE_CONSOLE_MODELS,
+  OPENCODE_GO_MODELS,
+  normalizeOpenCodeApiModel,
+  normalizeOpenCodeEndpoint,
+  normalizeProvider,
+  providerModels,
+  providerRequiresKey,
+} from '../public/js/ai-models.js';
+import { createAIVault } from '../lib/ai-vault.mjs';
 
 function makeMemoryStorage() {
   const map = new Map();
@@ -142,4 +153,137 @@ test('aiVaultFetch transparently falls back to encrypted browser vault when serv
     globalThis.localStorage = prevStorage;
     globalThis.fetch = prevFetch;
   }
+});
+
+test('ai-models catalog handles opencode-api providers, endpoints, and unprefixed models', () => {
+  assert.equal(normalizeProvider('opencode'), 'opencode');
+  assert.equal(normalizeProvider('opencode-api'), 'opencode-api');
+  assert.equal(normalizeProvider('anything-else'), 'openrouter');
+  assert.equal(normalizeOpenCodeEndpoint('go'), 'go');
+  assert.equal(normalizeOpenCodeEndpoint('GO'), 'go');
+  assert.equal(normalizeOpenCodeEndpoint('other'), 'console');
+  assert.equal(providerRequiresKey('opencode'), false);
+  assert.equal(providerRequiresKey('opencode-api'), true);
+  assert.equal(providerRequiresKey('openrouter'), true);
+  assert.equal(normalizeOpenCodeApiModel('opencode/glm-5.3'), 'glm-5.3');
+  assert.equal(normalizeOpenCodeApiModel('openrouter/free'), DEFAULT_OPENCODE_API_MODEL);
+  assert.equal(normalizeOpenCodeApiModel('../secret'), DEFAULT_OPENCODE_API_MODEL);
+  assert.equal(providerModels('opencode-api', 'console'), OPENCODE_CONSOLE_MODELS);
+  assert.equal(providerModels('opencode-api', 'go'), OPENCODE_GO_MODELS);
+});
+
+test('browser vault supports opencode-api with separate keys, masking, proxy calls, and clear 404 error', async () => {
+  const prevFetch = globalThis.fetch;
+  const storage = makeMemoryStorage();
+  const vault = createLocalAiVaultController({ storage });
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), body: init.body ? JSON.parse(init.body) : null });
+    return new Response(JSON.stringify({
+      text: 'Bias bullish above 2650.',
+      model: 'deepseek-v4.1-flash',
+      provider: 'opencode-api',
+      endpoint: 'go',
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  try {
+    const setup = await vault.request('vault/setup', {
+      method: 'POST',
+      body: {
+        passcode: 'secret123',
+        provider: 'opencode-api',
+        opencodeEndpoint: 'go',
+        apiKey: 'oc_sk_testvalue1234',
+        model: 'opencode/deepseek-v4.1-flash',
+        traderName: 'Alex',
+      },
+    });
+    assert.equal(setup.status.provider, 'opencode-api');
+    assert.equal(setup.status.keyless, false);
+    assert.equal(setup.status.hasKey, true);
+    assert.equal(setup.status.keyMask, 'oc_sk_••••1234');
+    assert.equal(setup.status.opencodeEndpoint, 'go');
+    assert.equal(setup.status.model, 'deepseek-v4.1-flash');
+
+    const rawStored = storage.getItem(LOCAL_AI_VAULT_KEY);
+    assert.ok(rawStored && !rawStored.includes('testvalue1234'));
+
+    const st = await vault.request('status');
+    assert.equal(st.ok, true);
+    assert.equal(st.provider, 'opencode-api');
+    assert.equal(st.opencodeEndpoint, 'go');
+
+    const reply = await vault.request('companion/chat', {
+      method: 'POST',
+      body: { message: 'Check XAUUSD setup' },
+    });
+    assert.equal(reply.text, 'Bias bullish above 2650.');
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].url.endsWith('api/ai/opencode/chat'));
+    assert.equal(calls[0].body.endpoint, 'go');
+    assert.equal(calls[0].body.model, 'deepseek-v4.1-flash');
+    assert.equal(calls[0].body.apiKey, 'oc_sk_testvalue1234');
+    assert.match(calls[0].body.sessionId, /^oc_/);
+    const firstSessionId = calls[0].body.sessionId;
+
+    const coachReply = await vault.request('chat', {
+      method: 'POST',
+      body: { messages: [{ role: 'user', content: 'Review my stats' }] },
+    });
+    assert.equal(coachReply.text, 'Bias bullish above 2650.');
+    assert.equal(calls[1].body.sessionId, firstSessionId);
+
+    // Switching to OpenRouter and saving a separate key must preserve the OpenCode key.
+    const toOr = await vault.request('vault/update', {
+      method: 'POST',
+      body: { provider: 'openrouter', apiKey: 'sk-or-v1-orsecret9999', model: 'openrouter/free' },
+    });
+    assert.equal(toOr.status.provider, 'openrouter');
+    assert.equal(toOr.status.keyMask, 'sk-or-••••9999');
+    assert.equal(toOr.status.hasOpenCodeKey, true);
+    assert.equal(toOr.status.hasOpenRouterKey, true);
+
+    const backOc = await vault.request('vault/update', {
+      method: 'POST',
+      body: { provider: 'opencode-api', opencodeEndpoint: 'console' },
+    });
+    assert.equal(backOc.status.provider, 'opencode-api');
+    assert.equal(backOc.status.opencodeEndpoint, 'console');
+    assert.equal(backOc.status.keyMask, 'oc_sk_••••1234');
+
+    // Static host returning 404 from /api/ai/opencode/chat surfaces a clear proxy error.
+    globalThis.fetch = async () => new Response('Not Found', { status: 404 });
+    await assert.rejects(
+      () => vault.request('companion/chat', { method: 'POST', body: { message: 'hello' } }),
+      (err) => err?.status === 503 && err?.code === 'opencode_api_requires_proxy',
+    );
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('Node AI vault keeps opencode-api and openrouter keys separate and masks oc_sk_ keys', () => {
+  const vault = createAIVault();
+  const setup = vault.setup({
+    passcode: 'serverpass123',
+    provider: 'opencode-api',
+    opencodeEndpoint: 'go',
+    apiKey: 'oc_sk_nodekey5678',
+    model: 'opencode/glm-5.4',
+  });
+  assert.equal(setup.provider, 'opencode-api');
+  assert.equal(setup.keyMask, 'oc_sk_••••5678');
+  assert.equal(setup.opencodeEndpoint, 'go');
+  assert.equal(setup.model, 'glm-5.4');
+  assert.match(vault.getEffectiveCredentials().opencodeSessionId, /^oc_/);
+
+  const updOr = vault.update({ provider: 'openrouter', apiKey: 'sk-or-v1-nodeor4321', model: 'openrouter/free' });
+  assert.equal(updOr.keyMask, 'sk-or-••••4321');
+  assert.equal(updOr.hasOpenCodeKey, true);
+  assert.equal(updOr.hasOpenRouterKey, true);
+
+  const backOc = vault.update({ provider: 'opencode-api' });
+  assert.equal(backOc.keyMask, 'oc_sk_••••5678');
+  assert.equal(backOc.opencodeEndpoint, 'go');
 });

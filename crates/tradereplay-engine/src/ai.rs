@@ -8,10 +8,78 @@ use std::time::Duration;
 
 const DEFAULT_AI_URL: &str = "https://openrouter.ai/api";
 const DEFAULT_AI_MODEL: &str = "openrouter/free";
+const OPENCODE_CONSOLE_URL: &str = "https://opencode.ai/inference/openai/v1/chat/completions";
+const OPENCODE_GO_URL: &str = "https://opencode.ai/inference/go/openai/v1/chat/completions";
+const DEFAULT_OPENCODE_API_MODEL: &str = "deepseek-v4.1-flash";
 const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 const MAX_MESSAGE_CHARS: usize = 3000;
 const MAX_CONTEXT_CHARS: usize = 14000;
 const MAX_MESSAGES: usize = 12;
+const MAX_OPENCODE_MESSAGES: usize = 16;
+const MAX_OPENCODE_MSG_CHARS: usize = 16_000;
+
+fn opencode_api_url(endpoint: &str) -> (&'static str, &'static str) {
+    if endpoint.trim().eq_ignore_ascii_case("go") {
+        ("go", OPENCODE_GO_URL)
+    } else {
+        ("console", OPENCODE_CONSOLE_URL)
+    }
+}
+
+fn normalize_opencode_api_model(raw: &str) -> Result<String, ApiError> {
+    let trimmed = raw.trim();
+    let stripped = trimmed.strip_prefix("opencode/").unwrap_or(trimmed).trim();
+    if stripped.is_empty() {
+        return Ok(DEFAULT_OPENCODE_API_MODEL.to_string());
+    }
+    let valid = stripped.len() <= 120
+        && !stripped.starts_with('/')
+        && !stripped.starts_with("openrouter/")
+        && !stripped.contains("..")
+        && stripped
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '/'));
+    if !valid {
+        return Err(ApiError::with_code(
+            StatusCode::BAD_REQUEST,
+            "bad_model",
+            "Invalid OpenCode model ID.",
+        ));
+    }
+    Ok(stripped.to_string())
+}
+
+fn sanitize_opencode_session_id(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        .take(96)
+        .collect();
+    if cleaned.is_empty() {
+        "backframe-mobile".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn extract_choice_content(choice: &Value) -> String {
+    match choice.get("message").and_then(|m| m.get("content")) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(arr)) => {
+            let mut out = String::new();
+            for part in arr {
+                if let Some(s) = part.as_str() {
+                    out.push_str(s);
+                } else if let Some(s) = part.get("text").and_then(|t| t.as_str()) {
+                    out.push_str(s);
+                }
+            }
+            out
+        }
+        _ => String::new(),
+    }
+}
 
 const FALLBACK_AGENT_PROMPT: &str = "\
 You are TradeReplay Pro's Trading Improvement Coach.
@@ -806,5 +874,242 @@ impl AiService {
             "provider": provider,
             "latencyMs": now_ms() - started,
         }))
+    }
+
+    pub async fn opencode_api_chat(&self, body: &Value) -> Result<Value, ApiError> {
+        let api_key = body
+            .get("apiKey")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if api_key.is_empty() {
+            return Err(ApiError::with_code(
+                StatusCode::BAD_REQUEST,
+                "missing_api_key",
+                "Enter your OpenCode Console or Go API key (oc_sk_...) in Vault first.",
+            ));
+        }
+        if api_key.len() > 400 || api_key.chars().any(|c| c.is_control()) {
+            return Err(ApiError::with_code(
+                StatusCode::BAD_REQUEST,
+                "invalid_api_key",
+                "Invalid OpenCode API key format.",
+            ));
+        }
+
+        let (endpoint, url) = opencode_api_url(
+            body.get("endpoint")
+                .and_then(|v| v.as_str())
+                .unwrap_or("console"),
+        );
+        let model = normalize_opencode_api_model(
+            body.get("model").and_then(|v| v.as_str()).unwrap_or(""),
+        )?;
+        let session_id = sanitize_opencode_session_id(
+            body.get("sessionId").and_then(|v| v.as_str()).unwrap_or(""),
+        );
+
+        let Some(raw_msgs) = body.get("messages").and_then(|v| v.as_array()) else {
+            return Err(ApiError::with_code(
+                StatusCode::BAD_REQUEST,
+                "bad_messages",
+                "A message is required.",
+            ));
+        };
+        let slice_start = raw_msgs.len().saturating_sub(MAX_OPENCODE_MESSAGES);
+        let mut messages: Vec<Value> = Vec::new();
+        for m in &raw_msgs[slice_start..] {
+            let Some(role) = m.get("role").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let Some(content) = m.get("content").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if !matches!(role, "system" | "user" | "assistant") {
+                continue;
+            }
+            let cleaned = clean_text(content, MAX_OPENCODE_MSG_CHARS);
+            if cleaned.is_empty() {
+                continue;
+            }
+            messages.push(json!({ "role": role, "content": cleaned }));
+        }
+        if messages.is_empty() {
+            return Err(ApiError::with_code(
+                StatusCode::BAD_REQUEST,
+                "bad_messages",
+                "A message is required.",
+            ));
+        }
+
+        let temperature = body
+            .get("temperature")
+            .and_then(|v| v.as_f64())
+            .filter(|x| x.is_finite())
+            .unwrap_or(0.35)
+            .clamp(0.0, 1.0);
+        let max_tokens = body
+            .get("max_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(1400)
+            .clamp(64, 4096);
+
+        let payload = json!({
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": false,
+        });
+
+        let started = now_ms();
+        let mut req = self
+            .http
+            .post(url)
+            .timeout(Duration::from_millis(self.timeout_ms.min(60_000)))
+            .header("Content-Type", "application/json")
+            .header("Authorization", format!("Bearer {api_key}"));
+        if endpoint == "go" {
+            req = req.header("x-opencode-session", session_id.as_str());
+        }
+
+        let res = req.json(&payload).send().await.map_err(|e| {
+            ApiError::with_code(
+                StatusCode::BAD_GATEWAY,
+                "opencode_network_error",
+                format!(
+                    "OpenCode API request failed: {}",
+                    clean_text(&e.to_string(), 240)
+                ),
+            )
+        })?;
+        let status =
+            StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        let text = res.text().await.map_err(|e| {
+            ApiError::with_code(
+                StatusCode::BAD_GATEWAY,
+                "opencode_network_error",
+                format!(
+                    "OpenCode API read failed: {}",
+                    clean_text(&e.to_string(), 240)
+                ),
+            )
+        })?;
+        let j = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+
+        if !status.is_success() {
+            let upstream = j
+                .get("error")
+                .and_then(|e| e.get("message").or(Some(e)))
+                .and_then(|v| v.as_str())
+                .unwrap_or(&text);
+            let scrubbed = upstream.replace(api_key, "[redacted]");
+            if status == StatusCode::UNAUTHORIZED {
+                return Err(ApiError::with_code(
+                    StatusCode::UNAUTHORIZED,
+                    "opencode_auth_error",
+                    "Invalid OpenCode API key. Check your Console or Go key (oc_sk_...) in Vault.",
+                ));
+            }
+            if status == StatusCode::FORBIDDEN {
+                return Err(ApiError::with_code(
+                    StatusCode::FORBIDDEN,
+                    "opencode_forbidden",
+                    "OpenCode rejected this model or key. Free-tier models only run inside the official OpenCode CLI — choose a paid Console/Go model with an oc_sk_... key.",
+                ));
+            }
+            return Err(ApiError::with_code(
+                StatusCode::BAD_GATEWAY,
+                "opencode_error",
+                format!(
+                    "OpenCode API error ({status}): {}",
+                    clean_text(&scrubbed, 400)
+                ),
+            ));
+        }
+
+        let reply_text = j
+            .get("choices")
+            .and_then(|c| c.get(0))
+            .map(extract_choice_content)
+            .unwrap_or_default();
+        if reply_text.trim().is_empty() {
+            return Err(ApiError::with_code(
+                StatusCode::BAD_GATEWAY,
+                "empty_reply",
+                "OpenCode API returned an empty response. Try switching to another model.",
+            ));
+        }
+        let out_model = j
+            .get("model")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&model);
+
+        Ok(json!({
+            "text": reply_text,
+            "model": out_model,
+            "provider": "opencode-api",
+            "endpoint": endpoint,
+            "latencyMs": now_ms() - started,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opencode_api_url_selects_strict_endpoints() {
+        assert_eq!(opencode_api_url("console"), ("console", OPENCODE_CONSOLE_URL));
+        assert_eq!(opencode_api_url("go"), ("go", OPENCODE_GO_URL));
+        assert_eq!(opencode_api_url("GO"), ("go", OPENCODE_GO_URL));
+        assert_eq!(
+            opencode_api_url("https://evil.example"),
+            ("console", OPENCODE_CONSOLE_URL)
+        );
+    }
+
+    #[test]
+    fn normalize_opencode_api_model_strips_prefix_and_rejects_bad_ids() {
+        assert_eq!(
+            normalize_opencode_api_model("").unwrap(),
+            DEFAULT_OPENCODE_API_MODEL
+        );
+        assert_eq!(
+            normalize_opencode_api_model("opencode/glm-5.3").unwrap(),
+            "glm-5.3"
+        );
+        assert_eq!(
+            normalize_opencode_api_model("kimi-k3.1-pro").unwrap(),
+            "kimi-k3.1-pro"
+        );
+        assert!(normalize_opencode_api_model("bad model").is_err());
+        assert!(normalize_opencode_api_model("../secret").is_err());
+        assert!(normalize_opencode_api_model("openrouter/free").is_err());
+    }
+
+    #[test]
+    fn sanitize_opencode_session_id_strips_unsafe_chars() {
+        assert_eq!(sanitize_opencode_session_id("oc_abc123-def.4"), "oc_abc123-def.4");
+        assert_eq!(sanitize_opencode_session_id("a\r\nb c"), "abc");
+        assert_eq!(sanitize_opencode_session_id("   "), "backframe-mobile");
+    }
+
+    #[test]
+    fn extract_choice_content_handles_string_and_parts() {
+        let s = json!({ "message": { "content": "hello world" } });
+        assert_eq!(extract_choice_content(&s), "hello world");
+        let arr = json!({
+            "message": {
+                "content": [
+                    { "type": "text", "text": "part 1 " },
+                    "part 2"
+                ]
+            }
+        });
+        assert_eq!(extract_choice_content(&arr), "part 1 part 2");
+        assert_eq!(extract_choice_content(&json!({})), "");
     }
 }

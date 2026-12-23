@@ -337,6 +337,24 @@ pub async fn handle_backend(
                 ),
             };
         }
+        if sub == "opencode/chat" && method == Method::POST {
+            let Some(ai_svc) = ai else {
+                return send_json_cors(headers, StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "AI service not initialized." }), vec![]);
+            };
+            let body = match parse_body_limit(&body_bytes, 4 * 1024 * 1024) {
+                Ok(v) => v,
+                Err(e) => return send_json_cors(headers, e.status, json!({ "error": e.message }), vec![]),
+            };
+            return match ai_svc.opencode_api_chat(&body).await {
+                Ok(out) => send_json_cors(headers, StatusCode::OK, out, vec![]),
+                Err(e) => send_json_cors(
+                    headers,
+                    e.status,
+                    json!({ "error": e.message, "code": e.code.unwrap_or_else(|| "error".into()), "detail": e.detail }),
+                    vec![],
+                ),
+            };
+        }
         return send_json_cors(headers, StatusCode::NOT_FOUND, json!({ "error": "Not found" }), vec![]);
     }
 

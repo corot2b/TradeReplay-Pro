@@ -27,8 +27,11 @@ import {
   parseCompanionActions,
 } from './ai-companion-shared.js';
 import {
+  DEFAULT_OPENCODE_API_ENDPOINT,
   DEFAULT_OPENROUTER_MODEL,
   normalizeModelForProvider,
+  normalizeOpenCodeApiModel,
+  normalizeOpenCodeEndpoint,
   normalizeProvider,
 } from './ai-models.js';
 
@@ -49,8 +52,21 @@ function maskApiKey(key) {
   const s = String(key || '').trim();
   if (!s) return null;
   if (s.length <= 10) return '••••' + s.slice(-2);
-  const prefix = s.startsWith('sk-or-') ? 'sk-or-' : s.slice(0, 4);
+  const prefix = s.startsWith('sk-or-')
+    ? 'sk-or-'
+    : s.startsWith('oc_sk_')
+      ? 'oc_sk_'
+      : s.slice(0, 4);
   return `${prefix}••••${s.slice(-4)}`;
+}
+
+function makeOpenCodeSessionId() {
+  return `oc_${makeId('oc')}${makeId('s')}`;
+}
+
+function sanitizeOpenCodeSessionId(raw) {
+  const cleaned = String(raw || '').trim().replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 96);
+  return cleaned || makeOpenCodeSessionId();
 }
 
 function makeId(prefix = 'id') {
@@ -155,6 +171,9 @@ function normalizePayload(raw = {}) {
   return {
     provider,
     openrouterApiKey: String(raw.openrouterApiKey || '').trim().slice(0, 400),
+    opencodeApiKey: String(raw.opencodeApiKey || '').trim().slice(0, 400),
+    opencodeEndpoint: normalizeOpenCodeEndpoint(raw.opencodeEndpoint),
+    opencodeSessionId: raw.opencodeSessionId ? sanitizeOpenCodeSessionId(raw.opencodeSessionId) : makeOpenCodeSessionId(),
     model: normalizeModelForProvider(provider, raw.model || ''),
     traderName: String(raw.traderName || '').trim().slice(0, 48),
     language: lang,
@@ -228,15 +247,21 @@ export function createLocalAiVaultController({ storage } = {}) {
     const unlocked = isUnlocked();
     const provider = unlocked ? normalizeProvider(data?.provider || 'openrouter') : 'openrouter';
     const keyless = unlocked && provider === 'opencode';
-    const hasKey = Boolean(unlocked && data?.openrouterApiKey);
+    const activeKey = unlocked
+      ? (provider === 'opencode-api' ? data?.opencodeApiKey : data?.openrouterApiKey)
+      : '';
+    const hasKey = Boolean(unlocked && activeKey);
     return {
       exists,
       unlocked,
       provider,
       keyless,
       hasKey,
+      hasOpenRouterKey: Boolean(unlocked && data?.openrouterApiKey),
+      hasOpenCodeKey: Boolean(unlocked && data?.opencodeApiKey),
+      opencodeEndpoint: unlocked ? normalizeOpenCodeEndpoint(data?.opencodeEndpoint) : DEFAULT_OPENCODE_API_ENDPOINT,
       keySource: keyless ? 'opencode' : (hasKey ? 'vault' : 'none'),
-      keyMask: hasKey ? maskApiKey(data.openrouterApiKey) : null,
+      keyMask: hasKey ? maskApiKey(activeKey) : null,
       model: unlocked ? normalizeModelForProvider(provider, data?.model || '') : DEFAULT_MODEL,
       traderName: data?.traderName || '',
       language: data?.language || DEFAULT_LANGUAGE,
@@ -267,13 +292,81 @@ export function createLocalAiVaultController({ storage } = {}) {
     return env;
   }
 
-  async function callOpenRouter({ messages, systemPrompt, preserveActions = false }) {
-    if (isUnlocked() && normalizeProvider(data.provider || DEFAULT_PROVIDER) === 'opencode') {
+  async function callOpenCodeApi({ messages, systemPrompt, preserveActions = false }) {
+    if (!isUnlocked() || !data.opencodeApiKey) {
+      throw makeError('Unlock your encrypted vault and add your OpenCode Console or Go API key (oc_sk_...) first.', 400, 'missing_api_key');
+    }
+    const model = normalizeOpenCodeApiModel(data.model || '');
+    const endpoint = normalizeOpenCodeEndpoint(data.opencodeEndpoint);
+    if (!data.opencodeSessionId) data.opencodeSessionId = makeOpenCodeSessionId();
+    const payload = {
+      apiKey: data.opencodeApiKey,
+      endpoint,
+      model,
+      sessionId: data.opencodeSessionId,
+      messages: [
+        ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+        ...messages.slice(-14).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') })),
+      ],
+      temperature: 0.4,
+      max_tokens: preserveActions ? 900 : 1400,
+    };
+    let r;
+    try {
+      // Call fetch directly (not aiVaultFetch) to avoid recursive fallback on 404.
+      r = await fetch(apiUrl('api/ai/opencode/chat'), {
+        method: 'POST',
+        credentials: isRemoteServer() ? 'omit' : 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify(payload),
+      });
+    } catch {
       throw makeError(
-        'OpenCode runs through the local Backframe Node server (npm start), not in the browser vault. Start the local server to use OpenCode, or switch your vault to OpenRouter with an API key.',
+        'OpenCode API requires the Backframe APK or local server proxy because opencode.ai blocks browser CORS. Open the Backframe app / Node server, or switch to OpenRouter.',
+        503,
+        'opencode_api_requires_proxy',
+      );
+    }
+    if (FALLBACK_HTTP_STATUSES.has(r.status)) {
+      throw makeError(
+        'OpenCode API requires the Backframe APK or local server proxy because opencode.ai blocks browser CORS. Open the Backframe app / Node server, or switch to OpenRouter.',
+        503,
+        'opencode_api_requires_proxy',
+      );
+    }
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      throw makeError(
+        out?.error || `OpenCode API request failed (${r.status}).`,
+        r.status,
+        out?.code,
+      );
+    }
+    const rawText = typeof out?.text === 'string' ? out.text : '';
+    if (preserveActions) {
+      const cleanedRaw = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      if (!cleanedRaw) throw makeError('OpenCode API returned an empty response. Try switching to another model.', 502);
+      return { text: cleanedRaw, model: out?.model || model };
+    }
+    const text = parseCompanionActions(rawText).text;
+    if (!text) throw makeError('OpenCode API returned an empty response. Try switching to another model.', 502);
+    return { text, model: out?.model || model };
+  }
+
+  async function callOpenRouter({ messages, systemPrompt, preserveActions = false }) {
+    const provider = isUnlocked() ? normalizeProvider(data.provider || DEFAULT_PROVIDER) : DEFAULT_PROVIDER;
+    if (provider === 'opencode') {
+      throw makeError(
+        'OpenCode CLI free models run through the local Backframe Node server (npm start). Switch to OpenCode API with an oc_sk_... key or OpenRouter on phone.',
         503,
         'opencode_requires_server',
       );
+    }
+    if (provider === 'opencode-api') {
+      return callOpenCodeApi({ messages, systemPrompt, preserveActions });
     }
     if (!isUnlocked() || !data.openrouterApiKey) {
       throw makeError('Unlock your encrypted vault and add an OpenRouter API key first.', 400, 'missing_api_key');
@@ -345,9 +438,12 @@ export function createLocalAiVaultController({ storage } = {}) {
       salt = createSalt();
       key = await deriveVaultKey(passcode, salt, VAULT_ITERATIONS, true);
       check = await createKeyCheck(key);
+      const setupProvider = normalizeProvider(body?.provider || 'openrouter');
       data = normalizePayload({
-        provider: body?.provider || 'openrouter',
-        openrouterApiKey: body?.apiKey || '',
+        provider: setupProvider,
+        openrouterApiKey: setupProvider === 'opencode-api' ? '' : (body?.apiKey || ''),
+        opencodeApiKey: setupProvider === 'opencode-api' ? (body?.apiKey || '') : '',
+        opencodeEndpoint: body?.opencodeEndpoint,
         model: body?.model || '',
         traderName: body?.traderName || '',
         language: body?.language || DEFAULT_LANGUAGE,
@@ -380,14 +476,19 @@ export function createLocalAiVaultController({ storage } = {}) {
 
     if (cleanSub === 'vault/update' && method === 'POST') {
       if (!isUnlocked()) throw makeError('Unlock the encrypted AI vault first.', 423);
-      if (typeof body?.provider === 'string' && (body.provider === 'opencode' || body.provider === 'openrouter')) {
+      if (typeof body?.provider === 'string' && (body.provider === 'opencode' || body.provider === 'opencode-api' || body.provider === 'openrouter')) {
         data.provider = body.provider;
       }
       const provider = normalizeProvider(data.provider || 'openrouter');
       if (body?.apiKey === '__CLEAR__') {
-        data.openrouterApiKey = '';
+        if (provider === 'opencode-api') data.opencodeApiKey = '';
+        else if (provider === 'openrouter') data.openrouterApiKey = '';
       } else if (typeof body?.apiKey === 'string' && body.apiKey.trim()) {
-        data.openrouterApiKey = body.apiKey.trim().slice(0, 400);
+        if (provider === 'opencode-api') data.opencodeApiKey = body.apiKey.trim().slice(0, 400);
+        else if (provider === 'openrouter') data.openrouterApiKey = body.apiKey.trim().slice(0, 400);
+      }
+      if (typeof body?.opencodeEndpoint === 'string') {
+        data.opencodeEndpoint = normalizeOpenCodeEndpoint(body.opencodeEndpoint);
       }
       if (typeof body?.model === 'string' && body.model.trim()) {
         data.model = normalizeModelForProvider(provider, body.model);
@@ -532,8 +633,13 @@ export function createLocalAiVaultController({ storage } = {}) {
           keyless: true,
           storageMode: 'browser',
           code: 'opencode_requires_server',
-          error: 'OpenCode runs through the local Backframe Node server (npm start), not the browser vault. Start the local server to use OpenCode.',
+          error: 'OpenCode CLI free models run through the local Node server (npm start). Switch to OpenCode API (oc_sk_... key) or OpenRouter on phone.',
         };
+      }
+      if (st.unlocked && st.provider === 'opencode-api') {
+        return st.hasKey
+          ? { ok: true, provider: 'opencode-api', opencodeEndpoint: st.opencodeEndpoint, model: st.model, keySource: 'vault', storageMode: 'browser' }
+          : { ok: false, provider: 'opencode-api', error: 'Add your OpenCode Console or Go API key (oc_sk_...) in Settings or the Atlas Vault tab.' };
       }
       return st.hasKey
         ? { ok: true, provider: 'openrouter', model: st.model, keySource: 'vault', storageMode: 'browser' }
@@ -542,10 +648,23 @@ export function createLocalAiVaultController({ storage } = {}) {
 
     if (cleanSub === 'companion/greet' && method === 'POST') {
       const lang = body?.language || data?.language || DEFAULT_LANGUAGE;
-      if (isUnlocked() && normalizeProvider(data?.provider) === 'opencode') {
+      const curProvider = isUnlocked() ? normalizeProvider(data?.provider) : 'openrouter';
+      if (curProvider === 'opencode') {
         return {
           text: buildLocalGreeting({ traderName: data?.traderName || '', language: lang, appContext: body?.appContext || null }),
           provider: 'opencode',
+          vaultStatus: getStatus(),
+        };
+      }
+      if (curProvider === 'opencode-api') {
+        const hasOcKey = Boolean(isUnlocked() && data?.opencodeApiKey);
+        return {
+          text: hasOcKey
+            ? buildLocalGreeting({ traderName: data?.traderName || '', language: lang, appContext: body?.appContext || null })
+            : (lang === 'hinglish'
+              ? 'Atlas khol ke encrypted vault mein apni OpenCode API key (oc_sk_...) add karo — phir main chart dekh kar draw bhi karunga!'
+              : 'Open Atlas to add your OpenCode Console or Go API key (oc_sk_...) in the encrypted vault.'),
+          provider: 'opencode-api',
           vaultStatus: getStatus(),
         };
       }
@@ -575,7 +694,7 @@ export function createLocalAiVaultController({ storage } = {}) {
     if (cleanSub === 'companion/chat' && method === 'POST') {
       if (isUnlocked() && normalizeProvider(data?.provider) === 'opencode') {
         throw makeError(
-          'OpenCode runs through the local Backframe Node server (npm start), not the browser-only vault. Start the local server to use OpenCode free models, or switch this vault to OpenRouter.',
+          'OpenCode CLI free models run through the local Backframe Node server (npm start), not the browser-only vault. Switch this vault to OpenCode API (oc_sk_... key) or OpenRouter.',
           503,
           'opencode_requires_server',
         );
@@ -658,7 +777,7 @@ export function createLocalAiVaultController({ storage } = {}) {
     if (cleanSub === 'chat' && method === 'POST') {
       if (isUnlocked() && normalizeProvider(data?.provider) === 'opencode') {
         throw makeError(
-          'OpenCode runs through the local Backframe Node server (npm start), not the browser-only vault. Start the local server to use OpenCode free models, or switch this vault to OpenRouter.',
+          'OpenCode CLI free models run through the local Backframe Node server (npm start), not the browser-only vault. Switch this vault to OpenCode API (oc_sk_... key) or OpenRouter.',
           503,
           'opencode_requires_server',
         );

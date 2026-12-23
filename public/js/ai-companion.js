@@ -9,11 +9,14 @@ import { prewarmWebTts, probeWebTtsAssets, synthesizeLocalWeb } from './kitten-t
 import {
   AI_PROVIDERS,
   DEFAULT_AI_PROVIDER,
+  OPENCODE_API_ENDPOINTS,
   defaultModelFor,
   normalizeModelForProvider,
+  normalizeOpenCodeEndpoint,
   normalizeProvider,
   providerHint,
   providerModels,
+  providerRequiresKey,
 } from './ai-models.js';
 import { TRADER_SKILLS } from './ai-companion-shared.js';
 
@@ -1054,6 +1057,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     const v = state.vault;
     const provider = normalizeProvider(v.provider);
     const isOpenCode = provider === 'opencode';
+    const isOpenCodeApi = provider === 'opencode-api';
     const keyless = isOpenCode;
     const isReady = Boolean(v.unlocked) && (keyless || Boolean(v.hasKey));
     const lockedWithVault = Boolean(v.exists) && !v.unlocked;
@@ -1062,7 +1066,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     const noticeHtml = lockedWithVault
       ? `<div class="bf-ai-notice"><span>Encrypted vault is locked. Unlock to load your chats${isOpenCode ? '' : ' &amp; key'}.</span><button type="button" data-jump-vault>Unlock</button></div>`
       : needsSetup
-        ? `<div class="bf-ai-notice"><span>${isOpenCode ? 'Create or unlock your vault to use OpenCode free models — no API key needed.' : 'Use OpenCode free models (no key) or add an OpenRouter API key inside the encrypted vault to chat.'}</span><button type="button" data-jump-vault>Set up</button></div>`
+        ? `<div class="bf-ai-notice"><span>${isOpenCode ? 'Create or unlock your vault to use OpenCode free models — no API key needed.' : isOpenCodeApi ? 'Add your OpenCode Console or Go API key (oc_sk_...) inside the encrypted vault to chat.' : 'Use OpenCode API (oc_sk_... key), OpenCode CLI (Node server), or an OpenRouter API key inside the encrypted vault to chat.'}</span><button type="button" data-jump-vault>Set up</button></div>`
         : '';
 
     const list = state.messages.length
@@ -1117,16 +1121,21 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     `;
   }
 
-  function modelOptionsHtml(provider, selected = '') {
+  function modelOptionsHtml(provider, selected = '', endpoint = 'console') {
     const prov = normalizeProvider(provider);
-    const list = providerModels(prov);
+    const list = providerModels(prov, endpoint);
     const active = normalizeModelForProvider(prov, selected || defaultModelFor(prov));
     const known = new Set(list.map((m) => m[0]));
     const rows = list.map(([id, label]) => `<option value="${esc(id)}" ${active === id ? 'selected' : ''}>${esc(label)}</option>`);
-    if (!known.has(active) && prov === 'openrouter') {
+    if (!known.has(active) && providerRequiresKey(prov)) {
       rows.unshift(`<option value="${esc(active)}" selected>${esc(active)} (custom)</option>`);
     }
     return rows.join('');
+  }
+
+  function endpointOptionsHtml(selected = 'console') {
+    const active = normalizeOpenCodeEndpoint(selected);
+    return OPENCODE_API_ENDPOINTS.map(([id, label]) => `<option value="${esc(id)}" ${active === id ? 'selected' : ''}>${esc(label)}</option>`).join('');
   }
 
   function providerOptionsHtml(selected = 'opencode') {
@@ -1138,31 +1147,62 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   function syncCompanionProviderUi(form, { resetModel = true } = {}) {
     if (!form) return;
     const provider = normalizeProvider(form.querySelector('select[name="provider"]')?.value);
+    const needsKey = providerRequiresKey(provider);
+    const isOpenCodeApi = provider === 'opencode-api';
+    const endpointSel = form.querySelector('select[name="opencodeEndpoint"]');
+    const endpoint = normalizeOpenCodeEndpoint(endpointSel?.value || state.vault?.opencodeEndpoint);
+    const endpointField = form.querySelector('[data-bf-endpoint-field]');
+    if (endpointField) endpointField.hidden = !isOpenCodeApi;
     const keyField = form.querySelector('[data-bf-key-field]');
-    if (keyField) keyField.hidden = provider === 'opencode';
+    if (keyField) {
+      keyField.hidden = !needsKey;
+      const keyLbl = keyField.querySelector('label');
+      const keyInp = keyField.querySelector('input');
+      const isUpdate = form.id === 'bf-ai-update-form';
+      const hasSavedForProvider = isUpdate && normalizeProvider(state.vault?.provider) === provider && Boolean(state.vault?.hasKey);
+      if (keyLbl) {
+        keyLbl.textContent = isOpenCodeApi
+          ? (hasSavedForProvider ? 'Replace OpenCode API Key' : 'OpenCode API Key (Console / Go)')
+          : (hasSavedForProvider ? 'Replace OpenRouter API Key' : 'OpenRouter API Key');
+      }
+      if (keyInp) {
+        keyInp.placeholder = hasSavedForProvider
+          ? `Leave blank to keep ${state.vault.keyMask}`
+          : (isOpenCodeApi ? 'oc_sk_...' : 'sk-or-v1-...');
+      }
+    }
     const customField = form.querySelector('[data-bf-custom-field]');
     if (customField) {
-      customField.hidden = provider === 'opencode';
+      customField.hidden = !needsKey;
       const inp = customField.querySelector('input');
-      if (inp && provider === 'opencode') inp.value = '';
+      if (inp && !needsKey) inp.value = '';
+      if (inp && needsKey) {
+        inp.placeholder = isOpenCodeApi ? 'e.g. glm-5.4 or deepseek-v4-pro' : 'e.g. deepseek/deepseek-chat';
+      }
     }
     const modelSel = form.querySelector('select[name="model"]');
     if (modelSel) {
-      const ids = providerModels(provider).map((m) => m[0]);
+      const ids = providerModels(provider, endpoint).map((m) => m[0]);
       const configured = normalizeModelForProvider(provider, modelSel.value);
       const current = !resetModel && configured ? configured : defaultModelFor(provider);
-      const effective = ids.includes(current) || (provider === 'openrouter' && current) ? current : defaultModelFor(provider);
-      modelSel.innerHTML = modelOptionsHtml(provider, effective);
+      const effective = ids.includes(current) || (needsKey && current) ? current : defaultModelFor(provider);
+      modelSel.innerHTML = modelOptionsHtml(provider, effective, endpoint);
       modelSel.value = effective;
     }
     const label = form.querySelector('[data-bf-model-label]');
-    if (label) label.textContent = provider === 'opencode' ? 'OpenCode Free Model' : 'OpenRouter Model';
+    if (label) {
+      label.textContent = provider === 'opencode'
+        ? 'OpenCode Free Model'
+        : isOpenCodeApi
+          ? 'OpenCode API Model'
+          : 'OpenRouter Model';
+    }
     const hint = form.querySelector('[data-bf-provider-hint]');
     if (hint) hint.textContent = providerHint(provider);
     const saveBtn = form.querySelector('[data-bf-save-btn]');
     if (saveBtn) {
       saveBtn.textContent = form.id === 'bf-ai-setup-form'
-        ? (provider === 'opencode' ? 'Create Encrypted Vault' : 'Create Encrypted Vault & Save Key')
+        ? (!needsKey ? 'Create Encrypted Vault' : 'Create Encrypted Vault & Save Key')
         : 'Save Encrypted Settings';
     }
   }
@@ -1426,13 +1466,17 @@ export function initAiCompanion({ getContext, runAction } = {}) {
               <select id="bf-v-provider" name="provider">${providerOptionsHtml(setupProvider)}</select>
               <small class="bf-ai-provider-hint" data-bf-provider-hint>${esc(providerHint(setupProvider))}</small>
             </div>
+            <div class="bf-ai-field" data-bf-endpoint-field hidden>
+              <label for="bf-v-endpoint">OpenCode Plan / Endpoint</label>
+              <select id="bf-v-endpoint" name="opencodeEndpoint">${endpointOptionsHtml(v.opencodeEndpoint)}</select>
+            </div>
             <div class="bf-ai-field" data-bf-key-field hidden>
               <label for="bf-v-key">OpenRouter API Key</label>
               ${pwInputHtml({ id: 'bf-v-key', name: 'apiKey', placeholder: 'sk-or-v1-...' })}
             </div>
             <div class="bf-ai-field">
-              <label for="bf-v-model" data-bf-model-label>${setupProvider === 'opencode' ? 'OpenCode Free Model' : 'OpenRouter Model'}</label>
-              <select id="bf-v-model" name="model">${modelOptionsHtml(setupProvider, defaultModelFor(setupProvider))}</select>
+              <label for="bf-v-model" data-bf-model-label>${setupProvider === 'opencode' ? 'OpenCode Free Model' : setupProvider === 'opencode-api' ? 'OpenCode API Model' : 'OpenRouter Model'}</label>
+              <select id="bf-v-model" name="model">${modelOptionsHtml(setupProvider, defaultModelFor(setupProvider), v.opencodeEndpoint)}</select>
             </div>
             <div class="bf-ai-field">
               <label for="bf-v-lang">Language Style</label>
@@ -1480,12 +1524,15 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       `;
     }
 
+    const isOpenCodeApi = provider === 'opencode-api';
+    const curEndpoint = normalizeOpenCodeEndpoint(v.opencodeEndpoint);
+    const needsKey = providerRequiresKey(provider);
     return `
       <div class="bf-ai-body">
         <div class="bf-ai-vault-box">
           <strong>${ICON_LOCK} Vault Unlocked</strong>
-          <small>${isOpenCode ? 'OpenCode · No API key needed · free local models' : `Key: ${esc(v.keyMask || 'Not set')}`} · ${v.messageCount} msgs · ${v.notesCount} notes</small>
-          <small>Encrypted in ai-vault.enc · stays unlocked on this IP</small>
+          <small>${isOpenCode ? 'OpenCode · No API key needed · free local models' : isOpenCodeApi ? `OpenCode API (${curEndpoint === 'go' ? 'Go' : 'Console'}) · Key: ${esc(v.keyMask || 'Not set')}` : `Key: ${esc(v.keyMask || 'Not set')}`} · ${v.messageCount} msgs · ${v.notesCount} notes</small>
+          <small>${state.serverOk ? 'Encrypted in ai-vault.enc · stays unlocked on this IP' : 'Encrypted in browser vault · AES-256-GCM + PBKDF2'}</small>
         </div>
         <form class="bf-ai-vform" id="bf-ai-update-form">
           <div class="bf-ai-field">
@@ -1493,17 +1540,21 @@ export function initAiCompanion({ getContext, runAction } = {}) {
             <select id="bf-v-upd-provider" name="provider">${providerOptionsHtml(provider)}</select>
             <small class="bf-ai-provider-hint" data-bf-provider-hint>${esc(providerHint(provider))}</small>
           </div>
-          <div class="bf-ai-field" data-bf-key-field ${isOpenCode ? 'hidden' : ''}>
-            <label for="bf-v-upd-key">${v.hasKey ? 'Replace OpenRouter API Key' : 'Add OpenRouter API Key'}</label>
-            ${pwInputHtml({ id: 'bf-v-upd-key', name: 'apiKey', placeholder: v.hasKey ? `Leave blank to keep ${v.keyMask}` : 'sk-or-v1-...' })}
+          <div class="bf-ai-field" data-bf-endpoint-field ${isOpenCodeApi ? '' : 'hidden'}>
+            <label for="bf-v-upd-endpoint">OpenCode Plan / Endpoint</label>
+            <select id="bf-v-upd-endpoint" name="opencodeEndpoint">${endpointOptionsHtml(curEndpoint)}</select>
+          </div>
+          <div class="bf-ai-field" data-bf-key-field ${!needsKey ? 'hidden' : ''}>
+            <label for="bf-v-upd-key">${isOpenCodeApi ? (v.hasKey ? 'Replace OpenCode API Key' : 'OpenCode API Key (Console / Go)') : (v.hasKey ? 'Replace OpenRouter API Key' : 'Add OpenRouter API Key')}</label>
+            ${pwInputHtml({ id: 'bf-v-upd-key', name: 'apiKey', placeholder: v.hasKey ? `Leave blank to keep ${v.keyMask}` : (isOpenCodeApi ? 'oc_sk_...' : 'sk-or-v1-...') })}
           </div>
           <div class="bf-ai-field">
-            <label for="bf-v-upd-model" data-bf-model-label>${isOpenCode ? 'OpenCode Free Model' : 'OpenRouter Model'}</label>
-            <select id="bf-v-upd-model" name="model">${modelOptionsHtml(provider, v.model)}</select>
+            <label for="bf-v-upd-model" data-bf-model-label>${isOpenCode ? 'OpenCode Free Model' : isOpenCodeApi ? 'OpenCode API Model' : 'OpenRouter Model'}</label>
+            <select id="bf-v-upd-model" name="model">${modelOptionsHtml(provider, v.model, curEndpoint)}</select>
           </div>
-          <div class="bf-ai-field" data-bf-custom-field ${isOpenCode ? 'hidden' : ''}>
+          <div class="bf-ai-field" data-bf-custom-field ${!needsKey ? 'hidden' : ''}>
             <label for="bf-v-upd-custom">Or Custom Model ID (optional)</label>
-            <input id="bf-v-upd-custom" name="customModel" placeholder="e.g. deepseek/deepseek-chat">
+            <input id="bf-v-upd-custom" name="customModel" placeholder="${isOpenCodeApi ? 'e.g. glm-5.4 or deepseek-v4-pro' : 'e.g. deepseek/deepseek-chat'}">
           </div>
           <div class="bf-ai-field">
             <label for="bf-v-upd-name">Your Name</label>
@@ -1521,7 +1572,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         </form>
         ${msgHtml}
         <div class="bf-ai-btn-grid">
-          ${v.hasKey ? `<button type="button" class="bf-ai-btn-ghost danger" id="bf-ai-remove-key">Remove Key</button>` : `<label class="bf-ai-btn-ghost" style="cursor:pointer;">Import .enc<input type="file" id="bf-ai-import" accept=".enc,.json" hidden></label>`}
+          ${v.hasKey && needsKey ? `<button type="button" class="bf-ai-btn-ghost danger" id="bf-ai-remove-key">Remove Key</button>` : `<label class="bf-ai-btn-ghost" style="cursor:pointer;">Import .enc<input type="file" id="bf-ai-import" accept=".enc,.json" hidden></label>`}
           <button type="button" class="bf-ai-btn-ghost" id="bf-ai-clear-chat">Clear Chat</button>
           <button type="button" class="bf-ai-btn-ghost" id="bf-ai-export">Export .enc</button>
           <button type="button" class="bf-ai-btn-ghost danger" id="bf-ai-lock">Lock Vault</button>
@@ -1772,14 +1823,22 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     const setupForm = panelEl.querySelector('#bf-ai-setup-form');
     if (setupForm) {
       setupForm.querySelector('select[name="provider"]')?.addEventListener('change', () => syncCompanionProviderUi(setupForm, { resetModel: true }));
+      setupForm.querySelector('select[name="opencodeEndpoint"]')?.addEventListener('change', () => syncCompanionProviderUi(setupForm, { resetModel: true }));
       syncCompanionProviderUi(setupForm, { resetModel: false });
       setupForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const fd = new FormData(e.currentTarget);
         const provider = normalizeProvider(fd.get('provider'));
+        const needsKey = providerRequiresKey(provider);
         const apiKey = String(fd.get('apiKey') || '').trim();
-        if (provider === 'openrouter' && !apiKey) {
-          setVaultMsg('Enter your OpenRouter API key, or choose OpenCode for keyless free models.', 'err');
+        const opencodeEndpoint = normalizeOpenCodeEndpoint(fd.get('opencodeEndpoint'));
+        if (needsKey && !apiKey) {
+          setVaultMsg(
+            provider === 'opencode-api'
+              ? 'Enter your OpenCode Console or Go API key (oc_sk_...).'
+              : 'Enter your OpenRouter API key, or choose OpenCode API / OpenCode CLI.',
+            'err',
+          );
           return;
         }
         try {
@@ -1789,7 +1848,8 @@ export function initAiCompanion({ getContext, runAction } = {}) {
               traderName: String(fd.get('traderName') || ''),
               passcode: String(fd.get('passcode') || ''),
               provider,
-              apiKey: provider === 'openrouter' ? apiKey : '',
+              opencodeEndpoint,
+              apiKey: needsKey ? apiKey : '',
               model: normalizeModelForProvider(provider, fd.get('model')),
               language: String(fd.get('language') || 'en'),
             },
@@ -1799,7 +1859,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
           state.notes = res.notes || [];
           state.vaultMsg = res.status?.storageMode === 'browser'
             ? (normalizeProvider(res.status?.provider) === 'opencode'
-              ? 'Browser vault created, but OpenCode free models need the local server (node server.mjs).'
+              ? 'Browser vault created, but OpenCode CLI free models need the local server (npm start). Switch to OpenCode API (oc_sk_...) on phone.'
               : 'Encrypted browser vault created!')
             : 'Encrypted ai-vault.enc created!';
           state.vaultMsgKind = normalizeProvider(res.status?.provider) === 'opencode' && res.status?.storageMode === 'browser' ? 'err' : 'ok';
@@ -1834,19 +1894,23 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     const updateForm = panelEl.querySelector('#bf-ai-update-form');
     if (updateForm) {
       updateForm.querySelector('select[name="provider"]')?.addEventListener('change', () => syncCompanionProviderUi(updateForm, { resetModel: true }));
+      updateForm.querySelector('select[name="opencodeEndpoint"]')?.addEventListener('change', () => syncCompanionProviderUi(updateForm, { resetModel: true }));
       syncCompanionProviderUi(updateForm, { resetModel: false });
       updateForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const fd = new FormData(e.currentTarget);
         const provider = normalizeProvider(fd.get('provider'));
-        const custom = provider === 'openrouter' ? String(fd.get('customModel') || '').trim() : '';
+        const needsKey = providerRequiresKey(provider);
+        const opencodeEndpoint = normalizeOpenCodeEndpoint(fd.get('opencodeEndpoint'));
+        const custom = needsKey ? String(fd.get('customModel') || '').trim() : '';
         const model = normalizeModelForProvider(provider, custom || String(fd.get('model') || ''));
-        const apiKey = provider === 'openrouter' ? String(fd.get('apiKey') || '').trim() : '';
+        const apiKey = needsKey ? String(fd.get('apiKey') || '').trim() : '';
         try {
           const res = await apiFetch('vault/update', {
             method: 'POST',
             body: {
               provider,
+              opencodeEndpoint,
               ...(apiKey ? { apiKey } : {}),
               model,
               traderName: String(fd.get('traderName') || ''),
@@ -1855,7 +1919,9 @@ export function initAiCompanion({ getContext, runAction } = {}) {
           });
           state.vault = res.status;
           state.notes = res.notes || state.notes;
-          state.vaultMsg = 'Saved & re-encrypted into ai-vault.enc.';
+          state.vaultMsg = res.status?.storageMode === 'browser'
+            ? 'Saved & re-encrypted in browser vault.'
+            : 'Saved & re-encrypted into ai-vault.enc.';
           state.vaultMsgKind = 'ok';
           updateDot();
           renderPanel();
