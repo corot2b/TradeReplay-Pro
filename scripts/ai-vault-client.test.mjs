@@ -4,9 +4,17 @@ import {
   LOCAL_AI_VAULT_KEY,
   aiVaultFetch,
   createLocalAiVaultController,
+  stripStreamingDisplayText,
 } from '../public/js/ai-vault-client.js';
 import {
+  buildClientCompanionPrompt,
+  formatAppContext,
+  parseInstantCommand,
+} from '../public/js/ai-companion-shared.js';
+import {
+  CEREBRAS_MODELS,
   DEFAULT_OPENCODE_API_MODEL,
+  GROQ_MODELS,
   OPENCODE_CONSOLE_MODELS,
   OPENCODE_GO_MODELS,
   normalizeOpenCodeApiModel,
@@ -14,6 +22,7 @@ import {
   normalizeProvider,
   providerModels,
   providerRequiresKey,
+  providerSupportsDirectStream,
 } from '../public/js/ai-models.js';
 import { createAIVault } from '../lib/ai-vault.mjs';
 
@@ -286,4 +295,133 @@ test('Node AI vault keeps opencode-api and openrouter keys separate and masks oc
   const backOc = vault.update({ provider: 'opencode-api' });
   assert.equal(backOc.keyMask, 'oc_sk_••••5678');
   assert.equal(backOc.opencodeEndpoint, 'go');
+});
+
+test('parseInstantCommand routes deterministic commands locally and skips questions', () => {
+  assert.deepEqual(parseInstantCommand('15m').actions, [{ type: 'set_timeframe', tf: '15m' }]);
+  assert.deepEqual(parseInstantCommand('play').actions, [{ type: 'replay_control', command: 'play' }]);
+  assert.deepEqual(parseInstantCommand('journal kholo').actions, [{ type: 'open_view', view: 'journal' }]);
+  assert.deepEqual(parseInstantCommand('clear ai drawings').actions, [{ type: 'clear_ai_drawings' }]);
+  assert.deepEqual(parseInstantCommand('add rsi').actions, [{ type: 'add_indicator', indicator: 'rsi' }]);
+  assert.deepEqual(parseInstantCommand('xauusd').actions, [{ type: 'set_symbol', symbol: 'XAUUSD' }]);
+  assert.deepEqual(parseInstantCommand('15m and clear ai drawings').actions, [
+    { type: 'set_timeframe', tf: '15m' },
+    { type: 'clear_ai_drawings' },
+  ]);
+  const ord = parseInstantCommand('buy 0.1 sl 2640 tp 2670');
+  assert.equal(ord.actions[0].type, 'place_order');
+  assert.equal(ord.actions[0].side, 'buy');
+  assert.equal(ord.actions[0].qty, 0.1);
+  assert.equal(ord.actions[0].sl, 2640);
+  assert.equal(ord.actions[0].tp, 2670);
+  assert.equal(parseInstantCommand('remember: wait for sweep').actions[0].type, 'remember_note');
+  // Must pass analytical or questioning messages through to the AI model.
+  assert.equal(parseInstantCommand('why should I buy xauusd?'), null);
+  assert.equal(parseInstantCommand('audit my levels'), null);
+  assert.equal(parseInstantCommand('what is my bias on 15m'), null);
+});
+
+test('stripStreamingDisplayText hides think blocks and incomplete ACTION tags', () => {
+  assert.equal(stripStreamingDisplayText('<think>secret reasoning</think>Bias bullish'), 'Bias bullish');
+  assert.equal(stripStreamingDisplayText('Checking chart <think>still thinking'), 'Checking chart');
+  assert.equal(stripStreamingDisplayText('Marked demand [[ACTION:{"type":"draw_hline"'), 'Marked demand');
+  assert.equal(stripStreamingDisplayText('Done [[ACTION:{"type":"clear_ai_drawings"}]] now clean'), 'Done  now clean');
+});
+
+test('compact prompt mode is much smaller than verbose mode', () => {
+  const ctx = {
+    view: 'chart',
+    chart: {
+      symbol: 'EXNESS:XAUUSD',
+      tf: '15m',
+      lastBar: { open: 2650, high: 2652, low: 2649, close: 2651 },
+      range: { high: 2660, low: 2640 },
+      atr: 3.2,
+      recentBars: Array.from({ length: 12 }, (_, i) => ({ barsBack: 11 - i, open: 2650, high: 2652, low: 2649, close: 2651 })),
+      drawings: Array.from({ length: 14 }, (_, i) => ({ type: 'hline', price: 2640 + i, label: `L${i}`, wickTouches: 2 })),
+    },
+    sessions: [{ id: 's1', name: 'Test', symbol: 'XAUUSD', tf: '15m', balance: 10000, netPnl: 120, tradesCount: 4 }],
+  };
+  const compactCtx = formatAppContext(ctx, { compact: true });
+  const fullCtx = formatAppContext(ctx, { compact: false });
+  assert.ok(compactCtx.length < fullCtx.length);
+  const compactPrompt = buildClientCompanionPrompt({ ctxText: compactCtx, compact: true });
+  const fullPrompt = buildClientCompanionPrompt({ ctxText: fullCtx, compact: false });
+  assert.ok(compactPrompt.length < fullPrompt.length * 0.65);
+});
+
+test('Cerebras and Groq free-tier providers keep isolated keys, mask properly, and stream SSE tokens', async () => {
+  assert.equal(normalizeProvider('cerebras'), 'cerebras');
+  assert.equal(normalizeProvider('groq'), 'groq');
+  assert.equal(providerSupportsDirectStream('cerebras'), true);
+  assert.equal(providerSupportsDirectStream('groq'), true);
+  assert.equal(providerSupportsDirectStream('openrouter'), true);
+  assert.equal(providerSupportsDirectStream('opencode-api'), false);
+  assert.equal(providerModels('cerebras'), CEREBRAS_MODELS);
+  assert.equal(providerModels('groq'), GROQ_MODELS);
+
+  const storage = makeMemoryStorage();
+  const vault = createLocalAiVaultController({ storage });
+  const setup = await vault.request('vault/setup', {
+    method: 'POST',
+    body: {
+      passcode: 'fastpass123',
+      provider: 'cerebras',
+      apiKey: 'csk-testcerebras9988',
+      model: 'gpt-oss-120b',
+    },
+  });
+  assert.equal(setup.status.provider, 'cerebras');
+  assert.equal(setup.status.keyMask, 'csk-••••9988');
+  assert.equal(setup.status.hasCerebrasKey, true);
+
+  const updGroq = await vault.request('vault/update', {
+    method: 'POST',
+    body: { provider: 'groq', apiKey: 'gsk_testgroq7766', model: 'openai/gpt-oss-20b' },
+  });
+  assert.equal(updGroq.status.provider, 'groq');
+  assert.equal(updGroq.status.keyMask, 'gsk_••••7766');
+  assert.equal(updGroq.status.hasCerebrasKey, true);
+  assert.equal(updGroq.status.hasGroqKey, true);
+
+  const prevFetch = globalThis.fetch;
+  const seenTokens = [];
+  let sentBody = null;
+  globalThis.fetch = async (_url, init) => {
+    sentBody = JSON.parse(init.body);
+    const enc = new TextEncoder();
+    const stream = new ReadableStream({
+      start(ctrl) {
+        ctrl.enqueue(enc.encode('data: {"model":"openai/gpt-oss-20b","choices":[{"delta":{"content":"<think>plan</think>Bias "}}]}\n\n'));
+        ctrl.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"bullish [[ACTION:{\\"type\\":\\"clear_ai_drawings\\"}]]"}}]}\n\n'));
+        ctrl.enqueue(enc.encode('data: [DONE]\n\n'));
+        ctrl.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  };
+  try {
+    const out = await vault.request('companion/chat', {
+      method: 'POST',
+      body: { message: 'Check setup' },
+      onToken: (partial) => seenTokens.push(partial),
+    });
+    assert.equal(sentBody.stream, true);
+    assert.equal(out.text, 'Bias bullish');
+    assert.equal(out.actions.length, 1);
+    assert.equal(out.actions[0].type, 'clear_ai_drawings');
+    assert.ok(seenTokens.some((t) => t.includes('Bias')));
+    assert.ok(seenTokens.every((t) => !t.includes('<think>') && !t.includes('[[ACTION')));
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  // Node AIVault parity
+  const nodeVault = createAIVault();
+  const n1 = nodeVault.setup({ passcode: 'nodepass123', provider: 'cerebras', apiKey: 'csk-node1122', model: 'gpt-oss-120b' });
+  assert.equal(n1.keyMask, 'csk-••••1122');
+  const n2 = nodeVault.update({ provider: 'groq', apiKey: 'gsk_node3344', model: 'openai/gpt-oss-20b' });
+  assert.equal(n2.keyMask, 'gsk_••••3344');
+  assert.equal(n2.hasCerebrasKey, true);
+  assert.equal(n2.hasGroqKey, true);
 });

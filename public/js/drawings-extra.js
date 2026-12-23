@@ -248,15 +248,15 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
     case 'circle': {
       if (x1 == null || y1 == null || x2 == null || y2 == null) break;
       const r = Math.max(12, Math.hypot(x2 - x1, y2 - y1));
-      ctx.fillStyle = rgba(fillCol, d.aiAdded ? 0.10 : 0.14);
-      ctx.lineWidth = d.aiAdded ? Math.max(2, stroke.width) : stroke.width;
+      ctx.fillStyle = rgba(fillCol, d.aiAdded ? 0.06 : 0.14);
+      ctx.lineWidth = d.aiAdded ? 1.5 : stroke.width;
       ctx.beginPath();
       ctx.arc(x1, y1, r, 0, Math.PI * 2);
       ctx.fill(); if (showBorder) ctx.stroke();
       if (showBorder && d.aiAdded) {
         ctx.save();
-        ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = rgba(c, 0.55);
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = rgba(c, 0.38);
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.arc(x1, y1, r + 5, 0, Math.PI * 2);
@@ -265,20 +265,25 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       }
       if (d.text) {
         ctx.save();
-        ctx.font = '600 11px "IBM Plex Sans", system-ui, sans-serif';
-        const tw = ctx.measureText(d.text).width;
-        const lx = x1 - tw / 2 - 6;
-        const ly = y1 - r - 22;
-        ctx.fillStyle = rgba('#0B0E15', 0.88);
-        ctx.strokeStyle = rgba(c, 0.8);
+        const tag = d.aiAdded ? `AI · ${String(d.text).toUpperCase()}` : d.text;
+        ctx.font = d.aiAdded
+          ? '600 9.5px "IBM Plex Mono", ui-monospace, monospace'
+          : '600 11px "IBM Plex Sans", system-ui, sans-serif';
+        const tw = ctx.measureText(tag).width;
+        const padX = d.aiAdded ? 7 : 6;
+        const bh = d.aiAdded ? 18 : 18;
+        const lx = x1 - tw / 2 - padX;
+        const ly = y1 - r - 24;
+        ctx.fillStyle = d.aiAdded ? rgba('#0C0C0E', 0.92) : rgba('#0B0E15', 0.88);
+        ctx.strokeStyle = d.aiAdded ? rgba('#FFFFFF', 0.20) : rgba(c, 0.8);
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.roundRect ? ctx.roundRect(lx, ly, tw + 12, 18, 4) : ctx.rect(lx, ly, tw + 12, 18);
+        ctx.roundRect ? ctx.roundRect(lx, ly, tw + padX * 2, bh, 4) : ctx.rect(lx, ly, tw + padX * 2, bh);
         ctx.fill(); if (showBorder) ctx.stroke();
-        ctx.fillStyle = d.textColor || '#F8FAFC';
+        ctx.fillStyle = d.textColor || '#FAFAFA';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(d.text, x1, ly + 9);
+        ctx.fillText(tag, x1, ly + bh / 2 + 0.5);
         ctx.restore();
       }
       break;
@@ -288,37 +293,41 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       const s = Math.max(9, Math.min(18, Number(d.size) || 11));
       ctx.save();
       ctx.lineCap = 'round';
-      // Backing circle for high contrast over candles
-      ctx.fillStyle = rgba('#0B0E15', 0.85);
-      ctx.strokeStyle = rgba(c, 0.9);
-      ctx.lineWidth = 1.5;
+      // Backing circle for crisp contrast over candles
+      ctx.fillStyle = d.aiAdded ? rgba('#0C0C0E', 0.92) : rgba('#0B0E15', 0.85);
+      ctx.strokeStyle = d.aiAdded ? rgba(c, 0.72) : rgba(c, 0.9);
+      ctx.lineWidth = d.aiAdded ? 1.25 : 1.5;
       ctx.beginPath();
-      ctx.arc(x1, y1, s + 5, 0, Math.PI * 2);
+      ctx.arc(x1, y1, s + 4, 0, Math.PI * 2);
       ctx.fill(); if (showBorder) ctx.stroke();
-      // Bold crisp X mark
+      // Crisp X mark
       ctx.strokeStyle = c;
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = d.aiAdded ? 2.1 : 2.6;
       ctx.beginPath();
-      ctx.moveTo(x1 - s * 0.55, y1 - s * 0.55);
-      ctx.lineTo(x1 + s * 0.55, y1 + s * 0.55);
-      ctx.moveTo(x1 + s * 0.55, y1 - s * 0.55);
-      ctx.lineTo(x1 - s * 0.55, y1 + s * 0.55);
+      ctx.moveTo(x1 - s * 0.52, y1 - s * 0.52);
+      ctx.lineTo(x1 + s * 0.52, y1 + s * 0.52);
+      ctx.moveTo(x1 + s * 0.52, y1 - s * 0.52);
+      ctx.lineTo(x1 - s * 0.52, y1 + s * 0.52);
       ctx.stroke();
       if (d.text) {
-        ctx.font = '600 11px "IBM Plex Sans", system-ui, sans-serif';
-        const tw = ctx.measureText(d.text).width;
-        const lx = x1 - tw / 2 - 6;
+        const tag = d.aiAdded ? `AI · ${String(d.text).toUpperCase()}` : d.text;
+        ctx.font = d.aiAdded
+          ? '600 9.5px "IBM Plex Mono", ui-monospace, monospace'
+          : '600 11px "IBM Plex Sans", system-ui, sans-serif';
+        const tw = ctx.measureText(tag).width;
+        const padX = d.aiAdded ? 7 : 6;
+        const lx = x1 - tw / 2 - padX;
         const ly = y1 + s + 9;
-        ctx.fillStyle = rgba('#0B0E15', 0.9);
-        ctx.strokeStyle = rgba(c, 0.78);
+        ctx.fillStyle = d.aiAdded ? rgba('#0C0C0E', 0.92) : rgba('#0B0E15', 0.9);
+        ctx.strokeStyle = d.aiAdded ? rgba('#FFFFFF', 0.20) : rgba(c, 0.78);
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.roundRect ? ctx.roundRect(lx, ly, tw + 12, 18, 4) : ctx.rect(lx, ly, tw + 12, 18);
+        ctx.roundRect ? ctx.roundRect(lx, ly, tw + padX * 2, 18, 4) : ctx.rect(lx, ly, tw + padX * 2, 18);
         ctx.fill(); ctx.stroke();
-        ctx.fillStyle = '#F8FAFC';
+        ctx.fillStyle = '#FAFAFA';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(d.text, x1, ly + 9);
+        ctx.fillText(tag, x1, ly + 9.5);
       }
       ctx.restore();
       break;
@@ -566,16 +575,50 @@ export function drawExtraTool(ctx, size, d, bars, xOf, yOf, rgba, theme, fixed) 
       const left = d.extendLeft ? 0 : Math.min(x1, x2);
       const right = d.extendRight === false ? Math.max(x1, x2) : size.width;
       const w = Math.max(0, right - left);
-      ctx.fillStyle = rgba(fillCol, 0.16);
-      ctx.fillRect(left, top, w, bot - top);
-      if (showBorder) ctx.strokeRect(left, top, w, bot - top);
-      if (d.midline) {
-        ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = d.midColor || c; ctx.lineWidth = 1;
-        line(left, (top + bot) / 2, right, (top + bot) / 2); ctx.restore();
+      if (d.aiAdded) {
+        ctx.save();
+        ctx.fillStyle = rgba(fillCol, 0.08);
+        ctx.fillRect(left, top, w, bot - top);
+        if (showBorder) {
+          ctx.strokeStyle = rgba(c, 0.45);
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(left, top); ctx.lineTo(right, top);
+          ctx.moveTo(left, bot); ctx.lineTo(right, bot);
+          ctx.stroke();
+        }
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = rgba(c, 0.25);
+        ctx.lineWidth = 1;
+        line(left, (top + bot) / 2, right, (top + bot) / 2);
+        ctx.setLineDash([]);
+        const tag = `AI · ${String(d.text || d.label || 'ZONE').toUpperCase()}`;
+        ctx.font = '600 9.5px "IBM Plex Mono", ui-monospace, monospace';
+        const tw = ctx.measureText(tag).width;
+        const bx = left + 8;
+        const by = top + 6;
+        ctx.fillStyle = rgba('#0C0C0E', 0.90);
+        ctx.strokeStyle = rgba('#FFFFFF', 0.16);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect ? ctx.roundRect(bx, by, tw + 12, 17, 4) : ctx.rect(bx, by, tw + 12, 17);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#FAFAFA';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tag, bx + 6, by + 9);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = rgba(fillCol, 0.16);
+        ctx.fillRect(left, top, w, bot - top);
+        if (showBorder) ctx.strokeRect(left, top, w, bot - top);
+        if (d.midline) {
+          ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = d.midColor || c; ctx.lineWidth = 1;
+          line(left, (top + bot) / 2, right, (top + bot) / 2); ctx.restore();
+        }
+        ctx.fillStyle = d.textColor || c;
+        ctx.font = '600 10.5px "IBM Plex Sans", system-ui, sans-serif';
+        ctx.fillText(d.text || d.label || d.type.toUpperCase(), left + 7, top + 13);
       }
-      ctx.fillStyle = d.textColor || c;
-      ctx.font = '600 10.5px "IBM Plex Sans", system-ui, sans-serif';
-      ctx.fillText(d.text || d.label || d.type.toUpperCase(), left + 7, top + 13);
       break;
     }
     case 'forecast':

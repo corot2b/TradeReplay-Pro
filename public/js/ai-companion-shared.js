@@ -275,82 +275,80 @@ export const TRADER_SKILLS = [
   { id: '11trader-tax', name: 'Tax Lots', rule: 'Keep holding periods, cost basis, and wash-sale windows in mind on equity exits.' },
 ];
 
-export function formatAppContext(ctx) {
+export function formatAppContext(ctx, { compact = false } = {}) {
   if (!ctx || typeof ctx !== 'object') return 'Active View: Backframe workspace.';
   const lines = [];
-  lines.push(`Active View: ${cleanText(ctx.view || 'dashboard', 32)}${ctx.mode ? ` | Mode: ${cleanText(ctx.mode, 24)}` : ''}`);
+  lines.push(`View: ${cleanText(ctx.view || 'dashboard', 32)}${ctx.mode ? ` | ${cleanText(ctx.mode, 24)}` : ''}`);
 
   if (ctx.chart && typeof ctx.chart === 'object') {
     const c = ctx.chart;
-    const rpState = c.replayActive ? ` | REPLAY ON (${c.replayPlaying ? 'PLAYING' : 'PAUSED'}${c.replayStep ? `, step ${c.replayStep}s` : ''})` : '';
-    lines.push(`Chart: ${cleanText(c.symbol || '—', 32)} | Timeframe: ${cleanText(c.tf || '—', 12)}${rpState}`);
+    const rpState = c.replayActive ? ` | REPLAY(${c.replayPlaying ? 'PLAY' : 'PAUSE'}${c.replayStep ? ` ${c.replayStep}s` : ''})` : '';
+    lines.push(`Chart: ${cleanText(c.symbol || '—', 32)} ${cleanText(c.tf || '—', 12)}${rpState}`);
     if (c.lastBar) {
       const b = c.lastBar;
-      lines.push(`Latest Candle (barsBack=0): O=${b.open} H=${b.high} L=${b.low} C=${b.close}${c.trend ? ` | Short-term bias: ${cleanText(c.trend, 32)}` : ''}`);
+      lines.push(`Last(0): O=${b.open} H=${b.high} L=${b.low} C=${b.close}${c.trend ? ` | ${cleanText(c.trend, 32)}` : ''}`);
     }
     if (c.range && Number.isFinite(Number(c.range.high)) && Number.isFinite(Number(c.range.low))) {
-      lines.push(`Recent Window (${c.barCount || 0} bars): High=${c.range.high} Low=${c.range.low}${Number.isFinite(Number(c.atr)) ? ` | Avg Bar Range=${c.atr}` : ''}`);
+      lines.push(`Win(${c.barCount || 0}): H=${c.range.high} L=${c.range.low}${Number.isFinite(Number(c.atr)) ? ` ATR=${c.atr}` : ''}`);
     }
     if (Number.isFinite(Number(c.sessionHigh)) && Number.isFinite(Number(c.sessionLow))) {
-      lines.push(`Session Range: High=${c.sessionHigh} Low=${c.sessionLow}`);
+      lines.push(`SessHL: ${c.sessionHigh}/${c.sessionLow}`);
     }
     if (Array.isArray(c.swingHighs) && c.swingHighs.length) {
-      lines.push(`Detected Swing Highs (resistance): ${c.swingHighs.slice(0, 6).map((p) => `${p.price} (${p.touches || 1}x)`).join(', ')}`);
+      lines.push(`SwHi: ${c.swingHighs.slice(0, compact ? 4 : 6).map((p) => `${p.price}(${p.touches || 1}x)`).join(', ')}`);
     }
     if (Array.isArray(c.swingLows) && c.swingLows.length) {
-      lines.push(`Detected Swing Lows (support): ${c.swingLows.slice(0, 6).map((p) => `${p.price} (${p.touches || 1}x)`).join(', ')}`);
+      lines.push(`SwLo: ${c.swingLows.slice(0, compact ? 4 : 6).map((p) => `${p.price}(${p.touches || 1}x)`).join(', ')}`);
     }
     if (Array.isArray(c.recentBars) && c.recentBars.length) {
-      lines.push(`Recent Bars (barsBack: O/H/L/C): ${c.recentBars.slice(-12).map((b) => `[${b.barsBack}] ${b.open}/${b.high}/${b.low}/${b.close}`).join(' | ')}`);
+      const barLimit = compact ? 6 : 12;
+      lines.push(`Bars: ${c.recentBars.slice(-barLimit).map((b) => `[${b.barsBack}]${b.open}/${b.high}/${b.low}/${b.close}`).join(' | ')}`);
     }
     if (Array.isArray(c.indicators) && c.indicators.length) {
-      lines.push(`Active Indicators: ${c.indicators.slice(0, 12).join(', ')}`);
+      lines.push(`Ind: ${c.indicators.slice(0, compact ? 6 : 12).join(', ')}`);
     }
     if (Array.isArray(c.drawings) && c.drawings.length) {
-      lines.push(`Drawings on Chart (${c.drawings.length} total):`);
-      for (const d of c.drawings.slice(0, 20)) {
-        const tag = d.aiAdded ? ' [AI]' : '';
-        const lbl = d.label ? ` "${cleanText(d.label, 36)}"` : '';
+      lines.push(`Drawings(${c.drawings.length}):`);
+      for (const d of c.drawings.slice(0, compact ? 8 : 20)) {
+        const tag = d.aiAdded ? '[AI]' : '';
+        const lbl = d.label ? `"${cleanText(d.label, 28)}"` : '';
         if (d.price != null) {
-          const touches = d.wickTouches != null ? ` | wick touches: ${d.wickTouches}, body breaks: ${d.bodyBreaks || 0}` : '';
-          lines.push(`  - ${cleanText(d.type, 24)}${lbl}${tag} @ ${d.price}${touches}`);
+          const touches = d.wickTouches != null ? ` ${d.wickTouches}w/${d.bodyBreaks || 0}b` : '';
+          lines.push(`- ${cleanText(d.type, 20)}${lbl}${tag}@${d.price}${touches}`);
         } else if (d.top != null && d.bottom != null) {
-          lines.push(`  - ${cleanText(d.type, 24)}${lbl}${tag} zone [${d.bottom} – ${d.top}]`);
+          lines.push(`- ${cleanText(d.type, 20)}${lbl}${tag}[${d.bottom}-${d.top}]`);
         } else if (d.p1 && d.p2) {
-          lines.push(`  - ${cleanText(d.type, 24)}${lbl}${tag} from ${d.p1.price} → ${d.p2.price}`);
+          lines.push(`- ${cleanText(d.type, 20)}${lbl}${tag} ${d.p1.price}->${d.p2.price}`);
         } else {
-          lines.push(`  - ${cleanText(d.type, 24)}${lbl}${tag}`);
+          lines.push(`- ${cleanText(d.type, 20)}${lbl}${tag}`);
         }
       }
-    } else {
-      lines.push('Drawings on Chart: none yet.');
+    } else if (!compact) {
+      lines.push('Drawings: none');
     }
   }
 
   if (ctx.session && typeof ctx.session === 'object') {
     const s = ctx.session;
-    lines.push(`Active Session: "${cleanText(s.name || 'Untitled', 60)}" [id:${cleanText(s.id || '', 40)}] (${cleanText(s.symbol || '', 24)} ${cleanText(s.tf || '', 12)}, ${cleanText(s.mode || 'backtest', 16)}) | Balance: ${s.balance ?? '—'} | Net P&L: ${s.netPnl ?? 0} | Trades: ${s.tradesCount ?? 0}${s.winRate != null ? ` (${s.winRate}% WR)` : ''}`);
+    lines.push(`Session: "${cleanText(s.name || 'Untitled', 50)}" ${cleanText(s.symbol || '', 24)} ${cleanText(s.tf || '', 12)} Bal=${s.balance ?? '—'} PnL=${s.netPnl ?? 0} Tr=${s.tradesCount ?? 0}${s.winRate != null ? `(${s.winRate}%)` : ''}`);
   }
-  if (Array.isArray(ctx.sessions) && ctx.sessions.length) {
-    lines.push(`All Sessions (${ctx.sessions.length}):`);
-    for (const s of ctx.sessions.slice(0, 12)) {
-      lines.push(`  - "${cleanText(s.name, 50)}" [id:${cleanText(s.id, 36)}] ${cleanText(s.symbol, 24)} ${cleanText(s.tf, 8)} (${cleanText(s.mode || 'backtest', 10)}) Bal:${s.balance} PnL:${fmtSignedMoney(s.netPnl)} Trades:${s.tradesCount}${s.active ? ' *ACTIVE*' : ''}`);
-    }
+  if (!compact && Array.isArray(ctx.sessions) && ctx.sessions.length) {
+    lines.push(`Sessions(${ctx.sessions.length}): ${ctx.sessions.slice(0, 10).map((s) => `"${cleanText(s.name, 40)}" ${cleanText(s.symbol, 20)} ${cleanText(s.tf, 8)} Bal:${s.balance} PnL:${fmtSignedMoney(s.netPnl)}${s.active ? '*' : ''}`).join('; ')}`);
   }
   if (Array.isArray(ctx.openPositions) && ctx.openPositions.length) {
-    lines.push(`Open Positions (${ctx.openPositions.length}): ${ctx.openPositions.slice(0, 8).map((p) => `${p.side} ${p.qty ?? ''} ${p.symbol} @ ${p.entry} (SL:${p.sl ?? 'none'} TP:${p.tp ?? 'none'} uPnL:${p.upnl ?? 0})`).join('; ')}`);
+    lines.push(`Pos(${ctx.openPositions.length}): ${ctx.openPositions.slice(0, compact ? 5 : 8).map((p) => `${p.side} ${p.qty ?? ''} ${p.symbol}@${p.entry} SL:${p.sl ?? 'none'} TP:${p.tp ?? 'none'} u:${p.upnl ?? 0}`).join('; ')}`);
   }
   if (Array.isArray(ctx.pendingOrders) && ctx.pendingOrders.length) {
-    lines.push(`Pending Orders (${ctx.pendingOrders.length}): ${ctx.pendingOrders.slice(0, 8).map((o) => `[id:${o.id || ''}] ${o.type} ${o.side} ${o.qty ?? ''} ${o.symbol} @ ${o.price}`).join('; ')}`);
+    lines.push(`Orders(${ctx.pendingOrders.length}): ${ctx.pendingOrders.slice(0, compact ? 4 : 8).map((o) => `[${o.id || ''}]${o.type} ${o.side} ${o.qty ?? ''} ${o.symbol}@${o.price}`).join('; ')}`);
   }
-  if (Array.isArray(ctx.recentTrades) && ctx.recentTrades.length) {
-    lines.push(`Recent Closed Trades: ${ctx.recentTrades.slice(-8).map((t) => `${t.symbol} ${t.side} ${fmtSignedMoney(t.pnl)}`).join('; ')}`);
+  if (!compact && Array.isArray(ctx.recentTrades) && ctx.recentTrades.length) {
+    lines.push(`Closed: ${ctx.recentTrades.slice(-6).map((t) => `${t.symbol} ${t.side} ${fmtSignedMoney(t.pnl)}`).join('; ')}`);
   }
-  if (Array.isArray(ctx.strategies) && ctx.strategies.length) {
-    lines.push(`Saved Strategies (${ctx.strategies.length}): ${ctx.strategies.slice(0, 10).map((s) => `"${cleanText(s.name, 40)}" [id:${s.id}]${s.rules ? ` (${cleanText(s.rules, 80)})` : ''}`).join('; ')}`);
+  if (!compact && Array.isArray(ctx.strategies) && ctx.strategies.length) {
+    lines.push(`Strategies: ${ctx.strategies.slice(0, 8).map((s) => `"${cleanText(s.name, 36)}"`).join(', ')}`);
   }
-  if (Array.isArray(ctx.journal) && ctx.journal.length) {
-    lines.push(`Recent Journal Notes (${ctx.journal.length}): ${ctx.journal.slice(0, 6).map((j) => `[id:${j.id}] ${cleanText(j.pair || 'Note', 30)}: ${cleanText(j.note, 90)}`).join(' | ')}`);
+  if (!compact && Array.isArray(ctx.journal) && ctx.journal.length) {
+    lines.push(`Journal: ${ctx.journal.slice(0, 5).map((j) => `${cleanText(j.pair || 'Note', 24)}:${cleanText(j.note, 70)}`).join(' | ')}`);
   }
   return lines.join('\n');
 }
@@ -455,24 +453,169 @@ export function buildLocalAnalystReply({ message = '', appContext = null, langua
   return { text, actions, model: 'Atlas · Local Desk' };
 }
 
-export function buildClientCompanionPrompt({ traderName = '', language = DEFAULT_AI_LANGUAGE, notes = [], rules = [], includeActions = true, ctxText = '' } = {}) {
-  const langRule = language === 'hinglish'
-    ? 'Reply ALWAYS in natural, crisp Roman-script Hinglish (everyday Hindi + English mix). Do NOT use Devanagari script.'
-    : language === 'auto'
-      ? 'Match user language (English if English; Roman-script Hinglish if Hinglish/Hindi).'
-      : 'Reply in crisp, punchy English like an experienced prop-desk partner.';
+const INSTANT_QUESTION_RE = /(\?|\b(?:why|how|what|when|where|which|explain|analy[sz]e|audit|review|check|bias|should|setup|plan|predict|forecast|target|entry|support|resistance|liquidity|smc|kya|kyun|kyu|kaise|batao|bata|samjhao|kahan|kidhar)\b)/i;
+const KNOWN_QUICK_SYMBOLS = new Set([
+  'XAUUSD', 'XAGUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'USDCHF', 'USDCAD', 'AUDUSD', 'NZDUSD',
+  'EURGBP', 'EURJPY', 'GBPJPY', 'AUDJPY', 'US30', 'NAS100', 'SPX500', 'USTEC', 'UK100',
+  'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'BTCUSD', 'ETHUSD', 'SOLUSD',
+]);
+const QUICK_INDICATORS = new Set(['rsi', 'ema', 'sma', 'vwap', 'macd', 'bb', 'bollinger', 'atr', 'stoch', 'stochastic', 'adx', 'ichimoku', 'supertrend', 'volume']);
 
-  const skillsBlock = `\nActive Trader Skills (11/11 always on):\n${TRADER_SKILLS.map((s) => `- ${s.id}: ${s.rule}`).join('\n')}`;
+function parseSingleInstantCommand(raw, appContext) {
+  const s = String(raw || '').trim().replace(/[.!]+$/, '').trim();
+  if (!s || s.length > 72 || INSTANT_QUESTION_RE.test(s)) return null;
+  const low = s.toLowerCase().replace(/\s+/g, ' ');
+
+  // Remember rule / note
+  const memM = s.match(/^(?:remember|rule|save\s+rule)\s*[:\-]\s*(.+)$/i);
+  if (memM && memM[1].trim().length >= 3) {
+    return { action: { type: 'remember_note', note: cleanText(memM[1], 240) }, label: 'Saved rule' };
+  }
+
+  // Clear AI drawings
+  if (/^(?:clear|delete|remove|hatao|saaf(?:\s+karo)?)\s+(?:all\s+)?(?:old\s+)?(?:ai\s+)?(?:drawings?|levels?|lines?|marks?|markers?)(?:\s+(?:hatao|karo|clear))?$/.test(low)
+    || /^(?:ai\s+)?(?:drawings?|lines?)\s+(?:clear|remove|hatao)(?:\s+karo)?$/.test(low)) {
+    return { action: { type: 'clear_ai_drawings' }, label: 'Cleared AI drawings' };
+  }
+
+  // Replay controls
+  if (/^(?:play|resume|start(?:\s+replay)?|replay\s+play|chalao|chala\s+do)$/.test(low)) {
+    return { action: { type: 'replay_control', command: 'play' }, label: 'Replay play' };
+  }
+  if (/^(?:pause|stop(?:\s+replay)?|replay\s+(?:pause|stop)|rok\s+do|roko)$/.test(low)) {
+    return { action: { type: 'replay_control', command: 'pause' }, label: 'Replay paused' };
+  }
+  if (/^(?:step|next(?:\s+candle|\s+bar)?|replay\s+step|1\s+candle|aage\s+badho)$/.test(low)) {
+    return { action: { type: 'replay_control', command: 'step' }, label: 'Stepped 1 candle' };
+  }
+
+  // Close positions / cancel orders
+  if (/^(?:close\s+all(?:\s+positions?)?|exit\s+all|sab\s+close(?:\s+karo)?)$/.test(low)) {
+    return { action: { type: 'close_position', symbol: 'all' }, label: 'Closed all positions' };
+  }
+  if (/^(?:cancel\s+(?:all\s+)?orders?|orders?\s+cancel(?:\s+karo)?)$/.test(low)) {
+    return { action: { type: 'cancel_order', id: 'all' }, label: 'Canceled orders' };
+  }
+
+  // SL / TP update
+  const slM = low.match(/\bsl\s*(?:@|at|=)?\s*(\d+(?:\.\d+)?)/);
+  const tpM = low.match(/\btp\s*(?:@|at|=)?\s*(\d+(?:\.\d+)?)/);
+  const isOrder = /^(?:buy|sell|long|short)\b/.test(low);
+  if (!isOrder && (slM || tpM) && /^(?:set\s+|move\s+)?(?:sl|tp)\b/.test(low)) {
+    const sl = slM ? Number(slM[1]) : undefined;
+    const tp = tpM ? Number(tpM[1]) : undefined;
+    const action = validateCompanionAction({ type: 'set_sl_tp', sl, tp });
+    if (action) return { action, label: `Updated ${sl != null ? `SL ${sl}` : ''}${sl != null && tp != null ? ' / ' : ''}${tp != null ? `TP ${tp}` : ''}` };
+  }
+
+  // Market buy/sell with explicit quantity
+  const ordM = low.match(/^(buy|sell)\s+(\d+(?:\.\d+)?)(?:\s+(?:lots?|qty))?(?:\s+sl\s*(\d+(?:\.\d+)?))?(?:\s+tp\s*(\d+(?:\.\d+)?))?$/);
+  if (ordM) {
+    const side = ordM[1];
+    const qty = Number(ordM[2]);
+    const sl = ordM[3] ? Number(ordM[3]) : null;
+    const tp = ordM[4] ? Number(ordM[4]) : null;
+    const action = validateCompanionAction({ type: 'place_order', side, orderType: 'market', qty, sl, tp });
+    if (action) return { action, label: `${side.toUpperCase()} ${qty}` };
+  }
+
+  // Horizontal line at exact price
+  const hlineM = s.match(/^(?:hline|line|level|mark|draw)\s+(?:at\s+|@\s*)?(\d+(?:\.\d+)?)(?:\s+([a-zA-Z][a-zA-Z0-9 _-]{0,22}))?$/i);
+  if (hlineM) {
+    const price = Number(hlineM[1]);
+    const label = cleanText(hlineM[2] || 'Key Level', 28);
+    const action = validateCompanionAction({ type: 'draw_hline', price, color: '#E4E4E7', label });
+    if (action) return { action, label: `Marked ${price}` };
+  }
+
+  // Add / remove indicator
+  const indM = low.match(/^(add|enable|show|remove|hide|del|delete)\s+([a-z0-9_-]{2,20})(?:\s+indicator)?$/);
+  if (indM && QUICK_INDICATORS.has(indM[2])) {
+    const isAdd = ['add', 'enable', 'show'].includes(indM[1]);
+    return {
+      action: { type: isAdd ? 'add_indicator' : 'remove_indicator', indicator: indM[2] },
+      label: `${isAdd ? 'Added' : 'Removed'} ${indM[2].toUpperCase()}`,
+    };
+  }
+
+  // Timeframe switch
+  const tfM = s.match(/^(?:(?:switch|change|go|set|open|tf|timeframe)\s+(?:to\s+)?)?(1m|3m|5m|15m|30m|45m|1h|2h|3h|4h|1d|1w|1M)(?:\s+(?:chart|tf|timeframe|kholo|lagao|pe|par))?$/i);
+  if (tfM) {
+    const rawTf = tfM[1] === '1M' ? '1M' : tfM[1].toLowerCase() === '1d' ? '1D' : tfM[1].toLowerCase() === '1w' ? '1W' : tfM[1].toLowerCase();
+    const action = validateCompanionAction({ type: 'set_timeframe', tf: rawTf });
+    if (action) return { action, label: `TF → ${action.tf}` };
+  }
+
+  // View navigation
+  const viewM = low.match(/^(?:(?:open|go\s+to|show|view)\s+)?(chart|dashboard|desk|sessions?|trades?|analytics|strateg(?:y|ies)|journal|prop|settings|education|live)(?:\s+(?:page|tab|view|kholo|open))?$/);
+  if (viewM) {
+    const map = { desk: 'dashboard', session: 'sessions', trade: 'trades', strategy: 'strategies' };
+    const view = map[viewM[1]] || viewM[1];
+    const action = validateCompanionAction({ type: 'open_view', view });
+    if (action) return { action, label: `Opened ${view}` };
+  }
+
+  // Symbol switch (explicit verb or known ticker)
+  const symM = s.match(/^(?:(?:open|switch|change|load|symbol|pair)\s+(?:to\s+)?)?([A-Za-z0-9:._=/-]{3,20})(?:\s+(?:chart|kholo|lagao|open))?$/i);
+  if (symM) {
+    const sym = symM[1].toUpperCase();
+    const stripped = sym.includes(':') ? sym.split(':').pop() : sym;
+    const hasVerb = /^(?:open|switch|change|load|symbol|pair)\s+/i.test(s) || /\s+(?:chart|kholo|lagao)$/i.test(s);
+    if (KNOWN_QUICK_SYMBOLS.has(stripped) || (hasVerb && /^[A-Z]{3,10}$/.test(stripped))) {
+      const action = validateCompanionAction({ type: 'set_symbol', symbol: sym });
+      if (action) return { action, label: `Symbol → ${stripped}` };
+    }
+  }
+
+  // Chart mode
+  if (/^(?:backtest|replay)\s+mode$/.test(low)) return { action: { type: 'set_chart_mode', mode: 'backtest' }, label: 'Backtest mode' };
+  if (/^live\s+mode$/.test(low)) return { action: { type: 'set_chart_mode', mode: 'live' }, label: 'Live mode' };
+
+  return null;
+}
+
+/** Zero-latency deterministic command router (0 ms, works offline on any phone). */
+export function parseInstantCommand(text, appContext = null) {
+  const raw = String(text || '').trim();
+  if (!raw || raw.length > 140 || INSTANT_QUESTION_RE.test(raw)) return null;
+  const parts = raw.split(/\s*(?:,|;|\band\b|\baur\b)\s*/i).map((p) => p.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 4) return null;
+  const matched = [];
+  for (const part of parts) {
+    const hit = parseSingleInstantCommand(part, appContext);
+    if (!hit) return null;
+    matched.push(hit);
+  }
+  return {
+    actions: matched.map((m) => m.action),
+    labels: matched.map((m) => m.label),
+  };
+}
+
+export function buildClientCompanionPrompt({ traderName = '', language = DEFAULT_AI_LANGUAGE, notes = [], rules = [], includeActions = true, ctxText = '', compact = true } = {}) {
+  const langRule = language === 'hinglish'
+    ? 'Reply in crisp Roman-script Hinglish (no Devanagari).'
+    : language === 'auto'
+      ? 'Match user language (English or Roman-script Hinglish).'
+      : 'Reply in crisp, punchy English.';
 
   const actionsBlock = includeActions
-    ? `\nActions — You have FULL control over the Backframe chart & app. Emit exact [[ACTION:{...}]] tags on their own line.
+    ? compact
+      ? `\nActions — emit [[ACTION:{...}]] on its own line using ONLY live prices from STATE (never invent prices):
+draw_hline{price,color,label} | draw_zone{top,bottom,color,label} | draw_trendline{p1Price,p2Price,barsBack1,barsBack2,color,label} | draw_circle{price,barsBack,radiusBars,color,label} | draw_cross{price,barsBack,color,label} | draw_arrow{direction,price,barsBack,color,label} | clear_ai_drawings
+set_timeframe{tf} | set_symbol{symbol} | set_chart_mode{mode} | add_indicator{indicator} | remove_indicator{indicator} | open_view{view} | replay_control{command,speed}
+place_order{side,orderType,qty,sl,tp} | set_sl_tp{sl,tp} | close_position{symbol} | cancel_order{id}
+create_session{name,symbol,tf,balance,mode,launch} | open_session{name} | update_session{name,balance} | delete_session{name}
+add_strategy{name,rules} | add_journal_note{pair,note} | remember_note{note}
+Minimal chart colors: "#E4E4E7" (neutral/key flip), "#22C55E" (demand/target), "#F43F5E" (invalidation/supply).`
+      : `\nActions — You have FULL control over the Backframe chart & app. Emit exact [[ACTION:{...}]] tags on their own line.
 STRICT PRICE RULE: Replace every placeholder (<...>) ONLY with exact numbers from LIVE BACKFRAME STATE below (Latest Candle, Recent Bars, Recent Window, Swing Highs, Swing Lows). NEVER emit prices outside the visible chart range.
-- [[ACTION:{"type":"draw_circle","price":<REAL_SWING_OR_CLOSE>,"barsBack":<0_TO_11>,"radiusBars":6,"color":"#3B82F6","label":"Watch Entry"}]]
+- [[ACTION:{"type":"draw_circle","price":<REAL_SWING_OR_CLOSE>,"barsBack":<0_TO_11>,"radiusBars":6,"color":"#E4E4E7","label":"Watch Entry"}]]
 - [[ACTION:{"type":"draw_cross","price":<INVALIDATION_PRICE>,"barsBack":0,"color":"#F43F5E","label":"Invalidation"}]]
-- [[ACTION:{"type":"draw_arrow","direction":"up","price":<TARGET_PRICE>,"barsBack":0,"color":"#10B981","label":"Target"}]]
-- [[ACTION:{"type":"draw_zone","top":<REAL_ZONE_TOP>,"bottom":<REAL_ZONE_BOTTOM>,"color":"#10B981","label":"Demand Zone"}]]
-- [[ACTION:{"type":"draw_hline","price":<REAL_KEY_LEVEL>,"color":"#3B82F6","label":"Key Flip"}]]
-- [[ACTION:{"type":"draw_trendline","p1Price":<REAL_P1_PRICE>,"p2Price":<REAL_P2_PRICE>,"barsBack1":35,"barsBack2":2,"color":"#60A5FA","label":"Trend"}]]
+- [[ACTION:{"type":"draw_arrow","direction":"up","price":<TARGET_PRICE>,"barsBack":0,"color":"#22C55E","label":"Target"}]]
+- [[ACTION:{"type":"draw_zone","top":<REAL_ZONE_TOP>,"bottom":<REAL_ZONE_BOTTOM>,"color":"#22C55E","label":"Demand Zone"}]]
+- [[ACTION:{"type":"draw_hline","price":<REAL_KEY_LEVEL>,"color":"#E4E4E7","label":"Key Flip"}]]
+- [[ACTION:{"type":"draw_trendline","p1Price":<REAL_P1_PRICE>,"p2Price":<REAL_P2_PRICE>,"barsBack1":35,"barsBack2":2,"color":"#D4D4D8","label":"Trend"}]]
 - [[ACTION:{"type":"clear_ai_drawings"}]]
 - [[ACTION:{"type":"create_session","name":"Session Name","symbol":"<SYMBOL>","tf":"1h","balance":10000,"mode":"backtest","launch":true}]]
 - [[ACTION:{"type":"open_session","name":"Session"}]] | [[ACTION:{"type":"update_session","name":"Session","balance":25000}]] | [[ACTION:{"type":"delete_session","name":"Session"}]]
@@ -484,22 +627,22 @@ STRICT PRICE RULE: Replace every placeholder (<...>) ONLY with exact numbers fro
 - [[ACTION:{"type":"open_view","view":"sessions"}]] (chart, dashboard, sessions, trades, analytics, strategies, journal, prop, settings, education, live)
 - [[ACTION:{"type":"add_strategy","name":"Sweep","rules":"..."}]] | [[ACTION:{"type":"delete_strategy","name":"Old"}]]
 - [[ACTION:{"type":"add_journal_note","pair":"<SYMBOL>","note":"..."}]] | [[ACTION:{"type":"remember_note","note":"..."}]]`
-    : '\nRespond warmly and concisely in plain conversational text. Do NOT emit any JSON or ACTION tags.';
+    : '\nPlain text only. Do NOT emit ACTION tags.';
 
-  const rulesBlock = Array.isArray(rules) && rules.length ? `\nTrader Rules:\n${rules.slice(-10).map((r) => `- ${r}`).join('\n')}` : '';
-  const notesBlock = Array.isArray(notes) && notes.length ? `\nVault Notes:\n${notes.slice(-8).map((n) => `- ${typeof n === 'string' ? n : n.text}`).join('\n')}` : '';
+  const skillsBlock = compact
+    ? `\nSkills (11/11): ${TRADER_SKILLS.map((s) => s.name).join(', ')} — always enforce exact invalidation, R:R, and missing-SL warnings.`
+    : `\nActive Trader Skills (11/11 always on):\n${TRADER_SKILLS.map((s) => `- ${s.id}: ${s.rule}`).join('\n')}`;
+
+  const rulesBlock = Array.isArray(rules) && rules.length ? `\nRules:\n${rules.slice(compact ? -5 : -10).map((r) => `- ${r}`).join('\n')}` : '';
+  const notesBlock = Array.isArray(notes) && notes.length ? `\nNotes:\n${notes.slice(compact ? -4 : -8).map((n) => `- ${typeof n === 'string' ? n : n.text}`).join('\n')}` : '';
 
   return [
-    `You are Atlas, a decisive, high-taste prop-desk trading coach inside Backframe${traderName ? `, coaching ${traderName}` : ''}.`,
-    'Take a clear stance immediately: state bias, exact entry/level, invalidation price, and R:R. Do NOT answer with weak filler questions or tell the user to figure it out themselves.',
-    'You see the live chart context below (exact OHLC bars, swing highs/lows, ATR, drawings, positions, sessions). Quote ONLY verified live numbers.',
-    langRule,
-    'Keep spoken replies tight and natural (2–3 crisp sentences unless deep analysis is requested).',
+    `Atlas — decisive prop-desk trading coach in Backframe${traderName ? ` for ${traderName}` : ''}. State clear bias, entry, invalidation, and R:R using ONLY live STATE numbers. ${langRule} Keep replies concise (1-3 sentences unless asked for depth).`,
     skillsBlock,
     actionsBlock,
     rulesBlock,
     notesBlock,
-    ctxText ? `\n--- LIVE BACKFRAME STATE ---\n${ctxText}` : '',
+    ctxText ? `\nSTATE:\n${ctxText}` : '',
   ].filter(Boolean).join('\n');
 }
 

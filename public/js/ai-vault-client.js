@@ -29,10 +29,15 @@ import {
 import {
   DEFAULT_OPENCODE_API_ENDPOINT,
   DEFAULT_OPENROUTER_MODEL,
+  DIRECT_CHAT_URLS,
+  defaultModelFor,
   normalizeModelForProvider,
   normalizeOpenCodeApiModel,
   normalizeOpenCodeEndpoint,
   normalizeProvider,
+  providerKeyFieldName,
+  providerLabel,
+  providerSupportsDirectStream,
 } from './ai-models.js';
 
 export const LOCAL_AI_VAULT_KEY = 'backframe.aiVault.v1';
@@ -47,6 +52,7 @@ const MAX_MESSAGES = 120;
 const MAX_NOTES = 60;
 const ALLOWED_LANGUAGES = ALLOWED_AI_LANGUAGES;
 const FALLBACK_HTTP_STATUSES = new Set([404, 405, 501]);
+const DEEP_QUERY_RE = /\b(deep|full|audit|detail(?:ed)?|review|smc|comprehensive|breakdown|journal\s+audit|everything)\b/i;
 
 function maskApiKey(key) {
   const s = String(key || '').trim();
@@ -56,8 +62,28 @@ function maskApiKey(key) {
     ? 'sk-or-'
     : s.startsWith('oc_sk_')
       ? 'oc_sk_'
-      : s.slice(0, 4);
+      : s.startsWith('csk-')
+        ? 'csk-'
+        : s.startsWith('gsk_')
+          ? 'gsk_'
+          : s.slice(0, 4);
   return `${prefix}••••${s.slice(-4)}`;
+}
+
+/** Cleans partial streamed text so <think> blocks and incomplete [[ACTION:...]] tags never flash on screen. */
+export function stripStreamingDisplayText(raw) {
+  let s = String(raw || '');
+  s = s.replace(/<think>[\s\S]*?<\/think>/gi, '');
+  const openThink = s.toLowerCase().indexOf('<think>');
+  if (openThink !== -1) s = s.slice(0, openThink);
+  s = s.replace(/\[\[ACTION:[\s\S]*?\]\]/g, '');
+  s = s.replace(/(?:^|\n|\s)ACTION:\{[^\n]*\}/g, '');
+  s = s.replace(/(?:\[\[)?ACTION:\s*\{[\s\S]*$/g, '');
+  const trailingBracket = s.lastIndexOf('[[');
+  if (trailingBracket !== -1 && s.indexOf(']]', trailingBracket) === -1) {
+    s = s.slice(0, trailingBracket);
+  }
+  return s.trim();
 }
 
 function makeOpenCodeSessionId() {
@@ -172,6 +198,8 @@ function normalizePayload(raw = {}) {
     provider,
     openrouterApiKey: String(raw.openrouterApiKey || '').trim().slice(0, 400),
     opencodeApiKey: String(raw.opencodeApiKey || '').trim().slice(0, 400),
+    cerebrasApiKey: String(raw.cerebrasApiKey || '').trim().slice(0, 400),
+    groqApiKey: String(raw.groqApiKey || '').trim().slice(0, 400),
     opencodeEndpoint: normalizeOpenCodeEndpoint(raw.opencodeEndpoint),
     opencodeSessionId: raw.opencodeSessionId ? sanitizeOpenCodeSessionId(raw.opencodeSessionId) : makeOpenCodeSessionId(),
     model: normalizeModelForProvider(provider, raw.model || ''),
@@ -242,14 +270,17 @@ export function createLocalAiVaultController({ storage } = {}) {
     }
   }
 
+  const activeKeyOf = (prov) => {
+    if (!isUnlocked() || prov === 'opencode') return '';
+    return String(data?.[providerKeyFieldName(prov)] || '');
+  };
+
   const getStatus = () => {
     const exists = Boolean(readEnvelope(getStore()));
     const unlocked = isUnlocked();
     const provider = unlocked ? normalizeProvider(data?.provider || 'openrouter') : 'openrouter';
     const keyless = unlocked && provider === 'opencode';
-    const activeKey = unlocked
-      ? (provider === 'opencode-api' ? data?.opencodeApiKey : data?.openrouterApiKey)
-      : '';
+    const activeKey = unlocked ? activeKeyOf(provider) : '';
     const hasKey = Boolean(unlocked && activeKey);
     return {
       exists,
@@ -259,6 +290,8 @@ export function createLocalAiVaultController({ storage } = {}) {
       hasKey,
       hasOpenRouterKey: Boolean(unlocked && data?.openrouterApiKey),
       hasOpenCodeKey: Boolean(unlocked && data?.opencodeApiKey),
+      hasCerebrasKey: Boolean(unlocked && data?.cerebrasApiKey),
+      hasGroqKey: Boolean(unlocked && data?.groqApiKey),
       opencodeEndpoint: unlocked ? normalizeOpenCodeEndpoint(data?.opencodeEndpoint) : DEFAULT_OPENCODE_API_ENDPOINT,
       keySource: keyless ? 'opencode' : (hasKey ? 'vault' : 'none'),
       keyMask: hasKey ? maskApiKey(activeKey) : null,
@@ -356,11 +389,106 @@ export function createLocalAiVaultController({ storage } = {}) {
     return { text, model: out?.model || model };
   }
 
-  async function callOpenRouter({ messages, systemPrompt, preserveActions = false }) {
+  async function callDirectStreamingProvider({ provider, messages, systemPrompt, preserveActions = false, onToken = null, compact = true }) {
+    const apiKey = activeKeyOf(provider);
+    if (!isUnlocked() || !apiKey) {
+      throw makeError(`Unlock your encrypted vault and add your ${providerLabel(provider)} API key first.`, 400, 'missing_api_key');
+    }
+    const url = DIRECT_CHAT_URLS[provider];
+    const model = normalizeModelForProvider(provider, data.model || defaultModelFor(provider));
+    const maxHistory = compact ? 6 : 12;
+    const maxTokens = preserveActions ? (compact ? 650 : 950) : (compact ? 700 : 1200);
+    const payload = {
+      model,
+      messages: [
+        ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
+        ...messages.slice(-maxHistory).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') })),
+      ],
+      temperature: 0.35,
+      max_tokens: maxTokens,
+      stream: typeof onToken === 'function',
+      ...(provider === 'openrouter' ? { provider: { sort: 'latency' } } : {}),
+    };
+    const headers = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+      ...(provider === 'openrouter' ? {
+        'HTTP-Referer': typeof location !== 'undefined' ? location.origin : 'https://backframe.local',
+        'X-Title': 'Backframe',
+      } : {}),
+    };
+    const r = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) {
+      const out = await r.json().catch(() => ({}));
+      throw makeError(
+        out?.error?.message || out?.error || `${providerLabel(provider)} request failed (${r.status}).`,
+        r.status,
+      );
+    }
+
+    let rawText = '';
+    let outModel = model;
+    const ct = String(r.headers.get('content-type') || '').toLowerCase();
+    if (typeof onToken === 'function' && ct.includes('text/event-stream') && r.body?.getReader) {
+      const reader = r.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let lastPush = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() || '';
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const dataStr = line.slice(5).trim();
+          if (!dataStr || dataStr === '[DONE]') continue;
+          let chunk;
+          try { chunk = JSON.parse(dataStr); } catch { continue; }
+          if (chunk?.model) outModel = chunk.model;
+          const delta = chunk?.choices?.[0]?.delta?.content;
+          if (typeof delta === 'string' && delta) {
+            rawText += delta;
+            const visible = stripStreamingDisplayText(rawText);
+            if (visible !== lastPush) {
+              lastPush = visible;
+              onToken(visible);
+            }
+          }
+        }
+      }
+    } else {
+      const out = await r.json().catch(() => ({}));
+      outModel = out?.model || model;
+      const rawContent = out?.choices?.[0]?.message?.content;
+      rawText = typeof rawContent === 'string'
+        ? rawContent
+        : Array.isArray(rawContent)
+          ? rawContent.map((p) => (typeof p === 'string' ? p : String(p?.text || ''))).join('')
+          : '';
+    }
+
+    if (preserveActions) {
+      const cleanedRaw = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      if (!cleanedRaw) throw makeError(`${providerLabel(provider)} returned an empty response. Try switching models.`, 502);
+      return { text: cleanedRaw, model: outModel };
+    }
+    const text = parseCompanionActions(rawText).text;
+    if (!text) throw makeError(`${providerLabel(provider)} returned an empty response. Try switching models.`, 502);
+    return { text, model: outModel };
+  }
+
+  async function callOpenRouter({ messages, systemPrompt, preserveActions = false, onToken = null, compact = true }) {
     const provider = isUnlocked() ? normalizeProvider(data.provider || DEFAULT_PROVIDER) : DEFAULT_PROVIDER;
     if (provider === 'opencode') {
       throw makeError(
-        'OpenCode CLI free models run through the local Backframe Node server (npm start). Switch to OpenCode API with an oc_sk_... key or OpenRouter on phone.',
+        'OpenCode CLI free models run through the local Backframe Node server (npm start). Switch to Cerebras / Groq (free tiers) or OpenCode API (oc_sk_...) on phone.',
         503,
         'opencode_requires_server',
       );
@@ -368,51 +496,13 @@ export function createLocalAiVaultController({ storage } = {}) {
     if (provider === 'opencode-api') {
       return callOpenCodeApi({ messages, systemPrompt, preserveActions });
     }
-    if (!isUnlocked() || !data.openrouterApiKey) {
-      throw makeError('Unlock your encrypted vault and add an OpenRouter API key first.', 400, 'missing_api_key');
+    if (providerSupportsDirectStream(provider)) {
+      return callDirectStreamingProvider({ provider, messages, systemPrompt, preserveActions, onToken, compact });
     }
-    const model = normalizeModelForProvider('openrouter', data.model || '');
-    const payload = {
-      model,
-      messages: [
-        ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
-        ...messages.slice(-14).map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') })),
-      ],
-      provider: { sort: 'latency' },
-      temperature: 0.4,
-      max_tokens: preserveActions ? 900 : 1400,
-    };
-    const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${data.openrouterApiKey}`,
-        'HTTP-Referer': typeof location !== 'undefined' ? location.origin : 'https://backframe.local',
-        'X-Title': 'Backframe',
-      },
-      body: JSON.stringify(payload),
-    });
-    const out = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      throw makeError(out?.error?.message || out?.error || `OpenRouter request failed (${r.status}).`, r.status);
-    }
-    const rawContent = out?.choices?.[0]?.message?.content;
-    const rawText = typeof rawContent === 'string'
-      ? rawContent
-      : Array.isArray(rawContent)
-        ? rawContent.map((p) => (typeof p === 'string' ? p : String(p?.text || ''))).join('')
-        : '';
-    if (preserveActions) {
-      const cleanedRaw = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-      if (!cleanedRaw) throw makeError('OpenRouter returned an empty response. Try switching to another chat model.', 502);
-      return { text: cleanedRaw, model: out?.model || model };
-    }
-    const text = parseCompanionActions(rawText).text;
-    if (!text) throw makeError('OpenRouter returned an empty response. Try switching to another chat model.', 502);
-    return { text, model: out?.model || model };
+    throw makeError('Unsupported AI provider.', 400);
   }
 
-  async function request(sub, { method = 'GET', body } = {}) {
+  async function request(sub, { method = 'GET', body, onToken = null } = {}) {
     const cleanSub = String(sub || '').replace(/^\/+|\/+$/g, '');
 
     if (cleanSub === 'vault/status' && method === 'GET') {
@@ -439,10 +529,14 @@ export function createLocalAiVaultController({ storage } = {}) {
       key = await deriveVaultKey(passcode, salt, VAULT_ITERATIONS, true);
       check = await createKeyCheck(key);
       const setupProvider = normalizeProvider(body?.provider || 'openrouter');
+      const keySlot = providerKeyFieldName(setupProvider);
       data = normalizePayload({
         provider: setupProvider,
-        openrouterApiKey: setupProvider === 'opencode-api' ? '' : (body?.apiKey || ''),
-        opencodeApiKey: setupProvider === 'opencode-api' ? (body?.apiKey || '') : '',
+        openrouterApiKey: '',
+        opencodeApiKey: '',
+        cerebrasApiKey: '',
+        groqApiKey: '',
+        ...(setupProvider !== 'opencode' ? { [keySlot]: body?.apiKey || '' } : {}),
         opencodeEndpoint: body?.opencodeEndpoint,
         model: body?.model || '',
         traderName: body?.traderName || '',
@@ -476,16 +570,17 @@ export function createLocalAiVaultController({ storage } = {}) {
 
     if (cleanSub === 'vault/update' && method === 'POST') {
       if (!isUnlocked()) throw makeError('Unlock the encrypted AI vault first.', 423);
-      if (typeof body?.provider === 'string' && (body.provider === 'opencode' || body.provider === 'opencode-api' || body.provider === 'openrouter')) {
+      if (typeof body?.provider === 'string' && ['opencode', 'opencode-api', 'cerebras', 'groq', 'openrouter'].includes(body.provider)) {
         data.provider = body.provider;
       }
       const provider = normalizeProvider(data.provider || 'openrouter');
-      if (body?.apiKey === '__CLEAR__') {
-        if (provider === 'opencode-api') data.opencodeApiKey = '';
-        else if (provider === 'openrouter') data.openrouterApiKey = '';
-      } else if (typeof body?.apiKey === 'string' && body.apiKey.trim()) {
-        if (provider === 'opencode-api') data.opencodeApiKey = body.apiKey.trim().slice(0, 400);
-        else if (provider === 'openrouter') data.openrouterApiKey = body.apiKey.trim().slice(0, 400);
+      if (provider !== 'opencode') {
+        const slot = providerKeyFieldName(provider);
+        if (body?.apiKey === '__CLEAR__') {
+          data[slot] = '';
+        } else if (typeof body?.apiKey === 'string' && body.apiKey.trim()) {
+          data[slot] = body.apiKey.trim().slice(0, 400);
+        }
       }
       if (typeof body?.opencodeEndpoint === 'string') {
         data.opencodeEndpoint = normalizeOpenCodeEndpoint(body.opencodeEndpoint);
@@ -641,9 +736,14 @@ export function createLocalAiVaultController({ storage } = {}) {
           ? { ok: true, provider: 'opencode-api', opencodeEndpoint: st.opencodeEndpoint, model: st.model, keySource: 'vault', storageMode: 'browser' }
           : { ok: false, provider: 'opencode-api', error: 'Add your OpenCode Console or Go API key (oc_sk_...) in Settings or the Atlas Vault tab.' };
       }
+      if (st.unlocked && (st.provider === 'cerebras' || st.provider === 'groq')) {
+        return st.hasKey
+          ? { ok: true, provider: st.provider, model: st.model, keySource: 'vault', storageMode: 'browser', streaming: true }
+          : { ok: false, provider: st.provider, error: `Add your ${providerLabel(st.provider)} free-tier API key in Settings or the Atlas Vault tab.` };
+      }
       return st.hasKey
-        ? { ok: true, provider: 'openrouter', model: st.model, keySource: 'vault', storageMode: 'browser' }
-        : { ok: false, provider: 'openrouter', error: st.exists && !st.unlocked ? 'Unlock your browser AI vault to use Ask AI.' : 'Add your OpenRouter API key in Settings or the Atlas Vault tab.' };
+        ? { ok: true, provider: 'openrouter', model: st.model, keySource: 'vault', storageMode: 'browser', streaming: true }
+        : { ok: false, provider: 'openrouter', error: st.exists && !st.unlocked ? 'Unlock your browser AI vault to use Ask AI.' : 'Add your API key (Cerebras/Groq free tier or OpenRouter) in Settings or the Atlas Vault tab.' };
     }
 
     if (cleanSub === 'companion/greet' && method === 'POST') {
@@ -656,25 +756,14 @@ export function createLocalAiVaultController({ storage } = {}) {
           vaultStatus: getStatus(),
         };
       }
-      if (curProvider === 'opencode-api') {
-        const hasOcKey = Boolean(isUnlocked() && data?.opencodeApiKey);
-        return {
-          text: hasOcKey
-            ? buildLocalGreeting({ traderName: data?.traderName || '', language: lang, appContext: body?.appContext || null })
-            : (lang === 'hinglish'
-              ? 'Atlas khol ke encrypted vault mein apni OpenCode API key (oc_sk_...) add karo — phir main chart dekh kar draw bhi karunga!'
-              : 'Open Atlas to add your OpenCode Console or Go API key (oc_sk_...) in the encrypted vault.'),
-          provider: 'opencode-api',
-          vaultStatus: getStatus(),
-        };
-      }
-      const hasKey = Boolean(isUnlocked() && data?.openrouterApiKey);
+      const hasCurKey = Boolean(isUnlocked() && activeKeyOf(curProvider));
       return {
-        text: hasKey
+        text: hasCurKey
           ? buildLocalGreeting({ traderName: data?.traderName || '', language: lang, appContext: body?.appContext || null })
           : (lang === 'hinglish'
-            ? 'Atlas khol ke encrypted vault mein apni OpenRouter API key add karo — phir main chart dekh kar draw bhi karunga!'
-            : 'Open Atlas to add your OpenRouter API key in the encrypted vault.'),
+            ? `Atlas khol ke Vault mein apni ${providerLabel(curProvider)} API key add karo — ya seedha "15m", "play", "open analytics" bolo (0ms local)!`
+            : `Open Atlas Vault to add your ${providerLabel(curProvider)} key — or type instant commands like "15m", "play", "open analytics".`),
+        provider: curProvider,
         vaultStatus: getStatus(),
       };
     }
@@ -704,7 +793,8 @@ export function createLocalAiVaultController({ storage } = {}) {
       const ctx = body?.appContext || null;
       const lang = body?.language || data?.language || DEFAULT_LANGUAGE;
       const isCasual = CASUAL_CHAT_RE.test(userText);
-      const ctxText = isCasual ? '' : formatAppContext(ctx);
+      const compact = !DEEP_QUERY_RE.test(userText);
+      const ctxText = isCasual ? '' : formatAppContext(ctx, { compact });
       const systemPrompt = buildClientCompanionPrompt({
         traderName: data?.traderName || '',
         language: lang,
@@ -712,12 +802,15 @@ export function createLocalAiVaultController({ storage } = {}) {
         rules: mem.rules,
         includeActions: !isCasual,
         ctxText,
+        compact,
       });
 
       const out = await callOpenRouter({
         messages: Array.isArray(body?.messages) ? body.messages : [{ role: 'user', content: userText }],
         systemPrompt,
         preserveActions: !isCasual,
+        onToken,
+        compact,
       });
       const parsed = parseCompanionActions(out.text);
       const finalActions = parsed.actions || [];
@@ -804,7 +897,7 @@ export function isLocalAiVaultFallbackActive() {
 }
 
 const RETRY_SERVER_SUBS = new Set(['vault/status', 'status', 'companion/chat', 'companion/greet']);
-export async function aiVaultFetch(sub, { method = 'GET', body } = {}) {
+export async function aiVaultFetch(sub, { method = 'GET', body, onToken = null } = {}) {
   const cleanSub = String(sub || '').replace(/^\/+|\/+$/g, '');
   const canTryServer = !preferLocalFallback || RETRY_SERVER_SUBS.has(cleanSub);
 
@@ -821,7 +914,7 @@ export async function aiVaultFetch(sub, { method = 'GET', body } = {}) {
       });
       if (FALLBACK_HTTP_STATUSES.has(r.status)) {
         preferLocalFallback = true;
-        return await defaultLocalVault.request(cleanSub, { method, body });
+        return await defaultLocalVault.request(cleanSub, { method, body, onToken });
       }
       const data = await r.json().catch(() => null);
       if (!r.ok) {
@@ -835,9 +928,9 @@ export async function aiVaultFetch(sub, { method = 'GET', body } = {}) {
     } catch (err) {
       if (err && typeof err.status === 'number') throw err;
       preferLocalFallback = true;
-      return await defaultLocalVault.request(cleanSub, { method, body });
+      return await defaultLocalVault.request(cleanSub, { method, body, onToken });
     }
   }
 
-  return await defaultLocalVault.request(cleanSub, { method, body });
+  return await defaultLocalVault.request(cleanSub, { method, body, onToken });
 }

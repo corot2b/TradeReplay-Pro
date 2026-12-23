@@ -15,10 +15,13 @@ import {
   normalizeOpenCodeEndpoint,
   normalizeProvider,
   providerHint,
+  providerKeyPlaceholder,
+  providerLabel,
   providerModels,
   providerRequiresKey,
+  providerSupportsDirectStream,
 } from './ai-models.js';
-import { TRADER_SKILLS } from './ai-companion-shared.js';
+import { TRADER_SKILLS, parseInstantCommand } from './ai-companion-shared.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -1064,28 +1067,28 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     const needsSetup = !isReady && !lockedWithVault;
 
     const noticeHtml = lockedWithVault
-      ? `<div class="bf-ai-notice"><span>Encrypted vault is locked. Unlock to load your chats${isOpenCode ? '' : ' &amp; key'}.</span><button type="button" data-jump-vault>Unlock</button></div>`
+      ? `<div class="bf-ai-notice"><span>Vault locked. Unlock to load chats${isOpenCode ? '' : ' &amp; keys'}.</span><button type="button" data-jump-vault>Unlock</button></div>`
       : needsSetup
-        ? `<div class="bf-ai-notice"><span>${isOpenCode ? 'Create or unlock your vault to use OpenCode free models — no API key needed.' : isOpenCodeApi ? 'Add your OpenCode Console or Go API key (oc_sk_...) inside the encrypted vault to chat.' : 'Use OpenCode API (oc_sk_... key), OpenCode CLI (Node server), or an OpenRouter API key inside the encrypted vault to chat.'}</span><button type="button" data-jump-vault>Set up</button></div>`
+        ? `<div class="bf-ai-notice"><span>${isOpenCode ? 'OpenCode CLI needs local Node server. Switch to Cerebras / Groq (free) for phone.' : `Add your ${esc(providerLabel(provider))} key in Vault — or run instant commands like "15m", "play", "open analytics" right now.`}</span><button type="button" data-jump-vault>Vault</button></div>`
         : '';
 
     const list = state.messages.length
       ? state.messages.map((m, idx) => `
           <div class="bf-ai-msg ${esc(m.role)}">
-            <div class="bf-ai-bubble">${renderSafeMd(m.content)}</div>
+            <div class="bf-ai-bubble"${m.streaming ? ' data-streaming-bubble' : ''}>${renderSafeMd(m.content)}${m.streaming ? '<span class="bf-ai-cursor" aria-hidden="true"></span>' : ''}</div>
             ${Array.isArray(m.actions) && m.actions.length ? `
               <div class="bf-ai-actions-row">
                 ${m.actions.map((a) => `<span class="bf-ai-act-chip ${a.ok === false ? 'fail' : ''}">${esc(a.label)}</span>`).join('')}
               </div>` : ''}
             <div class="bf-ai-msg-meta">
               <span>${m.role === 'user' ? 'You' : m.role === 'error' ? 'Error' : esc(m.model || 'Atlas')}</span>
-              ${m.latencyMs ? `<span class="bf-ai-lat">${(m.latencyMs / 1000).toFixed(1)}s</span>` : ''}
+              ${m.latencyMs != null ? `<span class="bf-ai-lat${m.instant ? ' is-instant' : ''}">${m.instant ? `${m.latencyMs}ms` : `${(m.latencyMs / 1000).toFixed(1)}s`}</span>` : ''}
               ${m.ts ? `<span>· ${esc(fmtTime(m.ts))}</span>` : ''}
-              ${m.role === 'assistant' && canSpeak() ? `<button type="button" class="bf-ai-speak-btn" data-speak-idx="${idx}" title="Read aloud" aria-label="Read message aloud">${ICON_SPEAK}</button>` : ''}
+              ${m.role === 'assistant' && !m.streaming && canSpeak() ? `<button type="button" class="bf-ai-speak-btn" data-speak-idx="${idx}" title="Read aloud" aria-label="Read message aloud">${ICON_SPEAK}</button>` : ''}
             </div>
           </div>`).join('')
       : `<div class="bf-ai-msg assistant">
-          <div class="bf-ai-bubble">${renderSafeMd(state.greeting || 'Hey! I\'m Atlas — ask me where price should go, check your support/resistance levels, or say "Hey Atlas" hands-free.')}</div>
+          <div class="bf-ai-bubble">${renderSafeMd(state.greeting || 'Atlas ready. Try instant commands like "15m", "play", "clear ai drawings" (0ms) — or ask for chart analysis.')}</div>
           <div class="bf-ai-msg-meta">
             <span>Atlas</span>
             ${canSpeak() ? `<button type="button" class="bf-ai-speak-btn" data-speak-greet title="Read greeting aloud" aria-label="Read greeting aloud">${ICON_SPEAK}</button>` : ''}
@@ -1093,28 +1096,34 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         </div>`;
 
     const elapsedSec = state.thinkStartedAt ? ((Date.now() - state.thinkStartedAt) / 1000).toFixed(1) : '0.0';
-    const skillsStripHtml = `<div class="bf-ai-skills-bar" title="All 11 Jakeschincariol/trader-skill disciplines active">
-      <span class="bf-ai-skills-badge"><i></i>Skills ${TRADER_SKILLS.length}/${TRADER_SKILLS.length}</span>
+    const modeTag = providerSupportsDirectStream(provider) ? 'STREAM' : isOpenCodeApi ? 'PROXY' : 'CLI';
+    const skillsStripHtml = `<div class="bf-ai-skills-bar" title="Active provider, mode & ${TRADER_SKILLS.length} trader skills">
+      <span class="bf-ai-skills-badge"><i></i>${esc(providerLabel(provider))} · ${modeTag}</span>
       <div class="bf-ai-skills-scroll">
+        <span class="bf-ai-skill-chip bf-ai-skill-meta">0ms router</span>
+        <span class="bf-ai-skill-chip bf-ai-skill-meta">${TRADER_SKILLS.length} skills</span>
         ${TRADER_SKILLS.map((s) => `<span class="bf-ai-skill-chip" title="${esc(s.id)}: ${esc(s.rule)}">${esc(s.name)}</span>`).join('')}
       </div>
     </div>`;
 
+    const hasStreamingMsg = state.messages.some((m) => m.streaming);
     return `
       ${skillsStripHtml}
       <div class="bf-ai-body">
         ${noticeHtml}
         ${list}
-        ${state.busy ? `<div class="bf-ai-thinking"><span class="bf-ai-dots"><i></i><i></i><i></i></span><span>Reading chart…</span><span class="bf-ai-think-timer" id="bf-ai-think-timer">${elapsedSec}s</span></div>` : ''}
+        ${state.busy && !hasStreamingMsg ? `<div class="bf-ai-thinking"><span class="bf-ai-dots"><i></i><i></i><i></i></span><span>Analyzing…</span><span class="bf-ai-think-timer" id="bf-ai-think-timer">${elapsedSec}s</span></div>` : ''}
       </div>
       <div class="bf-ai-chips">
-        <button type="button" class="bf-ai-chip" data-q="Give me your clear bias, exact entry, invalidation, and R:R target right now. Mark it directly on the chart.">Mark setup &amp; R:R</button>
-        <button type="button" class="bf-ai-chip" data-q="Audit my drawings on this chart — quote wick touches and tell me if they sit at real liquidity.">Audit my levels</button>
-        <button type="button" class="bf-ai-chip" data-q="Run the 09trader-risk check on my chart and open positions right now.">Risk gate check</button>
-        <button type="button" class="bf-ai-chip" data-q="Clear old AI drawings and mark only 2 to 4 clean institutional key levels near current price.">Clean key levels</button>
+        <button type="button" class="bf-ai-chip is-instant" data-q="15m">15m</button>
+        <button type="button" class="bf-ai-chip is-instant" data-q="play">Play</button>
+        <button type="button" class="bf-ai-chip is-instant" data-q="clear ai drawings">Clear AI</button>
+        <button type="button" class="bf-ai-chip" data-q="Give me your clear bias, exact entry, invalidation, and R:R target right now. Mark it directly on the chart.">Mark setup</button>
+        <button type="button" class="bf-ai-chip" data-q="Audit my drawings on this chart — quote wick touches and tell me if they sit at real liquidity.">Audit levels</button>
+        <button type="button" class="bf-ai-chip" data-q="Run the 09trader-risk check on my chart and open positions right now.">Risk check</button>
       </div>
       <form class="bf-ai-form" id="bf-ai-chat-form">
-        <textarea class="bf-ai-input" id="bf-ai-input" rows="1" placeholder="${state.wakeOn ? 'Say “Hey Atlas…” or type here…' : 'Ask Atlas or command Backframe…'}" ${state.busy ? 'disabled' : ''}></textarea>
+        <textarea class="bf-ai-input" id="bf-ai-input" rows="1" placeholder="${state.wakeOn ? 'Say “Hey Atlas…” or command…' : 'Type command (15m, play) or ask Atlas…'}" ${state.busy ? 'disabled' : ''}></textarea>
         ${SpeechRecCtor ? `<button type="button" class="bf-ai-mic ${state.listening ? 'is-listening' : ''}" id="bf-ai-mic" aria-label="Speak message" title="Talk to Atlas" ${state.busy ? 'disabled' : ''}>${ICON_MIC}</button>` : ''}
         <button type="submit" class="bf-ai-send" aria-label="Send message" ${state.busy ? 'disabled' : ''}>${ICON_SEND}</button>
       </form>
@@ -1161,14 +1170,14 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       const isUpdate = form.id === 'bf-ai-update-form';
       const hasSavedForProvider = isUpdate && normalizeProvider(state.vault?.provider) === provider && Boolean(state.vault?.hasKey);
       if (keyLbl) {
-        keyLbl.textContent = isOpenCodeApi
-          ? (hasSavedForProvider ? 'Replace OpenCode API Key' : 'OpenCode API Key (Console / Go)')
-          : (hasSavedForProvider ? 'Replace OpenRouter API Key' : 'OpenRouter API Key');
+        keyLbl.textContent = hasSavedForProvider
+          ? `Replace ${providerLabel(provider)} API Key`
+          : `${providerLabel(provider)} API Key${provider === 'cerebras' || provider === 'groq' ? ' (Free tier)' : isOpenCodeApi ? ' (Console / Go)' : ''}`;
       }
       if (keyInp) {
         keyInp.placeholder = hasSavedForProvider
           ? `Leave blank to keep ${state.vault.keyMask}`
-          : (isOpenCodeApi ? 'oc_sk_...' : 'sk-or-v1-...');
+          : providerKeyPlaceholder(provider);
       }
     }
     const customField = form.querySelector('[data-bf-custom-field]');
@@ -1177,7 +1186,13 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       const inp = customField.querySelector('input');
       if (inp && !needsKey) inp.value = '';
       if (inp && needsKey) {
-        inp.placeholder = isOpenCodeApi ? 'e.g. glm-5.4 or deepseek-v4-pro' : 'e.g. deepseek/deepseek-chat';
+        inp.placeholder = isOpenCodeApi
+          ? 'e.g. glm-5.4 or deepseek-v4-pro'
+          : provider === 'cerebras'
+            ? 'e.g. gpt-oss-120b or qwen-3.8-27b'
+            : provider === 'groq'
+              ? 'e.g. openai/gpt-oss-20b'
+              : 'e.g. deepseek/deepseek-chat';
       }
     }
     const modelSel = form.querySelector('select[name="model"]');
@@ -1191,11 +1206,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     }
     const label = form.querySelector('[data-bf-model-label]');
     if (label) {
-      label.textContent = provider === 'opencode'
-        ? 'OpenCode Free Model'
-        : isOpenCodeApi
-          ? 'OpenCode API Model'
-          : 'OpenRouter Model';
+      label.textContent = provider === 'opencode' ? 'OpenCode Free Model' : `${providerLabel(provider)} Model`;
     }
     const hint = form.querySelector('[data-bf-provider-hint]');
     if (hint) hint.textContent = providerHint(provider);
@@ -1531,7 +1542,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       <div class="bf-ai-body">
         <div class="bf-ai-vault-box">
           <strong>${ICON_LOCK} Vault Unlocked</strong>
-          <small>${isOpenCode ? 'OpenCode · No API key needed · free local models' : isOpenCodeApi ? `OpenCode API (${curEndpoint === 'go' ? 'Go' : 'Console'}) · Key: ${esc(v.keyMask || 'Not set')}` : `Key: ${esc(v.keyMask || 'Not set')}`} · ${v.messageCount} msgs · ${v.notesCount} notes</small>
+          <small>${isOpenCode ? 'OpenCode · No API key needed · free local models' : isOpenCodeApi ? `OpenCode API (${curEndpoint === 'go' ? 'Go' : 'Console'}) · Key: ${esc(v.keyMask || 'Not set')}` : `${esc(providerLabel(provider))} · Key: ${esc(v.keyMask || 'Not set')}`} · ${v.messageCount} msgs · ${v.notesCount} notes</small>
           <small>${state.serverOk ? 'Encrypted in ai-vault.enc · stays unlocked on this IP' : 'Encrypted in browser vault · AES-256-GCM + PBKDF2'}</small>
         </div>
         <form class="bf-ai-vform" id="bf-ai-update-form">
@@ -1545,11 +1556,11 @@ export function initAiCompanion({ getContext, runAction } = {}) {
             <select id="bf-v-upd-endpoint" name="opencodeEndpoint">${endpointOptionsHtml(curEndpoint)}</select>
           </div>
           <div class="bf-ai-field" data-bf-key-field ${!needsKey ? 'hidden' : ''}>
-            <label for="bf-v-upd-key">${isOpenCodeApi ? (v.hasKey ? 'Replace OpenCode API Key' : 'OpenCode API Key (Console / Go)') : (v.hasKey ? 'Replace OpenRouter API Key' : 'Add OpenRouter API Key')}</label>
-            ${pwInputHtml({ id: 'bf-v-upd-key', name: 'apiKey', placeholder: v.hasKey ? `Leave blank to keep ${v.keyMask}` : (isOpenCodeApi ? 'oc_sk_...' : 'sk-or-v1-...') })}
+            <label for="bf-v-upd-key">${v.hasKey ? `Replace ${providerLabel(provider)} API Key` : `${providerLabel(provider)} API Key`}</label>
+            ${pwInputHtml({ id: 'bf-v-upd-key', name: 'apiKey', placeholder: v.hasKey ? `Leave blank to keep ${v.keyMask}` : providerKeyPlaceholder(provider) })}
           </div>
           <div class="bf-ai-field">
-            <label for="bf-v-upd-model" data-bf-model-label>${isOpenCode ? 'OpenCode Free Model' : isOpenCodeApi ? 'OpenCode API Model' : 'OpenRouter Model'}</label>
+            <label for="bf-v-upd-model" data-bf-model-label>${isOpenCode ? 'OpenCode Free Model' : `${providerLabel(provider)} Model`}</label>
             <select id="bf-v-upd-model" name="model">${modelOptionsHtml(provider, v.model, curEndpoint)}</select>
           </div>
           <div class="bf-ai-field" data-bf-custom-field ${!needsKey ? 'hidden' : ''}>
@@ -1834,9 +1845,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
         const opencodeEndpoint = normalizeOpenCodeEndpoint(fd.get('opencodeEndpoint'));
         if (needsKey && !apiKey) {
           setVaultMsg(
-            provider === 'opencode-api'
-              ? 'Enter your OpenCode Console or Go API key (oc_sk_...).'
-              : 'Enter your OpenRouter API key, or choose OpenCode API / OpenCode CLI.',
+            `Enter your ${providerLabel(provider)} API key (${providerKeyPlaceholder(provider)}).`,
             'err',
           );
           return;
@@ -2098,7 +2107,45 @@ export function initAiCompanion({ getContext, runAction } = {}) {
 
   async function sendChat(text) {
     lastCheckInAt = Date.now();
+    const t0 = performance.now();
+    const appContext = safeContext();
     state.messages.push({ role: 'user', content: text, ts: Date.now() });
+
+    // 1. Zero-latency local command router (0-5ms, works offline without touching any API).
+    const instant = parseInstantCommand(text, appContext);
+    if (instant && instant.actions.length) {
+      const actionResults = [];
+      for (let i = 0; i < instant.actions.length; i++) {
+        const act = instant.actions[i];
+        if (act.type === 'remember_note') {
+          await apiFetch('memory/rule', { method: 'POST', body: { text: act.note } }).catch(() => null);
+          actionResults.push({ label: 'Saved rule', ok: true });
+          continue;
+        }
+        if (typeof runAction === 'function') {
+          const out = await runAction(act);
+          actionResults.push({ label: out?.label || instant.labels[i] || act.type.replace(/_/g, ' '), ok: out?.ok !== false });
+        }
+      }
+      const okLabels = actionResults.filter((a) => a.ok).map((a) => a.label);
+      const replyText = okLabels.length ? `Done — ${okLabels.join(' · ')}.` : (actionResults[0]?.label || 'Command did not apply.');
+      const latencyMs = Math.max(1, Math.round(performance.now() - t0));
+      state.messages.push({
+        role: 'assistant',
+        content: replyText,
+        model: 'Atlas · Local',
+        latencyMs,
+        instant: true,
+        ts: Date.now(),
+        actions: actionResults,
+      });
+      updateDot();
+      renderPanel();
+      if (state.voiceOn) setTimeout(() => { void speakText(replyText); }, 0);
+      return;
+    }
+
+    // 2. Cloud AI path with live SSE streaming bubble updates (zero full-panel churn per token).
     state.busy = true;
     state.thinkStartedAt = Date.now();
     clearInterval(thinkTimer);
@@ -2109,15 +2156,36 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       }
     }, 200);
     renderPanel();
-    const t0 = performance.now();
+    let streamMsg = null;
     try {
-      const appContext = safeContext();
       const res = await apiFetch('companion/chat', {
         method: 'POST',
         body: {
           message: text,
-          messages: state.messages.slice(-12).map((m) => ({ role: m.role, content: m.content })),
+          messages: state.messages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
           appContext,
+        },
+        onToken: (partial) => {
+          if (!partial) return;
+          if (!streamMsg) {
+            streamMsg = {
+              role: 'assistant',
+              content: partial,
+              model: providerLabel(state.vault.provider),
+              ts: Date.now(),
+              streaming: true,
+            };
+            state.messages.push(streamMsg);
+            renderPanel();
+          } else {
+            streamMsg.content = partial;
+            const bubble = panelEl.querySelector('[data-streaming-bubble]');
+            if (bubble) {
+              bubble.innerHTML = `${renderSafeMd(partial)}<span class="bf-ai-cursor" aria-hidden="true"></span>`;
+              const body = panelEl.querySelector('.bf-ai-body');
+              if (body) body.scrollTop = body.scrollHeight;
+            }
+          }
         },
       });
       const latencyMs = Math.round(performance.now() - t0);
@@ -2132,14 +2200,22 @@ export function initAiCompanion({ getContext, runAction } = {}) {
           actionResults.push({ label: out?.label || act.type.replace(/_/g, ' '), ok: out?.ok !== false });
         }
       }
-      state.messages.push({
-        role: 'assistant',
-        content: res.text,
-        model: res.model,
-        latencyMs,
-        ts: Date.now(),
-        actions: actionResults,
-      });
+      if (streamMsg) {
+        streamMsg.content = res.text;
+        streamMsg.model = res.model;
+        streamMsg.latencyMs = latencyMs;
+        streamMsg.actions = actionResults;
+        streamMsg.streaming = false;
+      } else {
+        state.messages.push({
+          role: 'assistant',
+          content: res.text,
+          model: res.model,
+          latencyMs,
+          ts: Date.now(),
+          actions: actionResults,
+        });
+      }
       if (res.vaultStatus) state.vault = res.vaultStatus;
       if (Array.isArray(res.notes)) state.notes = res.notes;
       if (res.memory) state.memory = res.memory;
@@ -2157,6 +2233,10 @@ export function initAiCompanion({ getContext, runAction } = {}) {
       scheduleAutoHide(5000);
       return;
     } catch (err) {
+      if (streamMsg) {
+        const idx = state.messages.indexOf(streamMsg);
+        if (idx >= 0) state.messages.splice(idx, 1);
+      }
       state.messages.push({ role: 'error', content: err.message || 'Could not reach Atlas.', ts: Date.now() });
       if (err.code === 'missing_api_key') state.tab = 'vault';
     } finally {

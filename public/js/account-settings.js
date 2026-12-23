@@ -17,6 +17,8 @@ import {
   normalizeOpenCodeEndpoint,
   normalizeProvider,
   providerHint,
+  providerKeyPlaceholder,
+  providerLabel,
   providerModels,
   providerRequiresKey,
 } from './ai-models.js';
@@ -591,25 +593,21 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
         const isUpdate = form.id === 'fxr-ai-st-update';
         const hasSavedForProvider = isUpdate && normalizeProvider(lastVaultStatus?.provider) === provider && Boolean(lastVaultStatus?.hasKey);
         if (keyLbl) {
-          keyLbl.textContent = isOpenCodeApi
-            ? (hasSavedForProvider ? `Replace OpenCode API Key (${lastVaultStatus.keyMask || 'saved'})` : 'OpenCode API Key (Console / Go)')
-            : (hasSavedForProvider ? `Replace OpenRouter API Key (${lastVaultStatus.keyMask || 'saved'})` : 'OpenRouter API Key');
+          keyLbl.textContent = hasSavedForProvider
+            ? `Replace ${providerLabel(provider)} API Key (${lastVaultStatus.keyMask || 'saved'})`
+            : `${providerLabel(provider)} API Key${provider === 'cerebras' || provider === 'groq' ? ' (Free tier)' : isOpenCodeApi ? ' (Console / Go)' : ''}`;
         }
         if (keyInp) {
           keyInp.placeholder = hasSavedForProvider
-            ? (isOpenCodeApi ? 'Paste new oc_sk_... key to replace' : 'Paste new sk-or-... key to replace')
-            : (isOpenCodeApi ? 'oc_sk_...' : 'sk-or-v1-...');
+            ? `Paste new ${providerKeyPlaceholder(provider)} key to replace`
+            : providerKeyPlaceholder(provider);
         }
       }
       const hintEl = form.querySelector('[data-ai-provider-hint]');
       if (hintEl) hintEl.textContent = providerHint(provider);
       const labelEl = form.querySelector('[data-ai-model-label]');
       if (labelEl) {
-        labelEl.textContent = provider === 'opencode'
-          ? 'OpenCode Free Model'
-          : isOpenCodeApi
-            ? 'OpenCode API Model'
-            : 'OpenRouter Model';
+        labelEl.textContent = provider === 'opencode' ? 'OpenCode Free Model' : `${providerLabel(provider)} Model`;
       }
       const modelSel = form.querySelector('select[name="model"]');
       if (modelSel) {
@@ -651,8 +649,7 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
         if (!st.exists) { pillEl.textContent = 'Not set up'; pillEl.className = 'fxr-ai-badge-pill'; }
         else if (!st.unlocked) { pillEl.textContent = `Locked · ${vaultLabel}`; pillEl.className = 'fxr-ai-badge-pill warn'; }
         else if (st.provider === 'opencode' || st.keyless) { pillEl.textContent = 'Unlocked · OpenCode (Free)'; pillEl.className = 'fxr-ai-badge-pill ok'; }
-        else if (st.provider === 'opencode-api' && st.hasKey) { pillEl.textContent = `Unlocked · OpenCode API · ${st.keyMask || 'Ready'}`; pillEl.className = 'fxr-ai-badge-pill ok'; }
-        else if (st.hasKey) { pillEl.textContent = `Unlocked · ${st.keyMask || 'Ready'}`; pillEl.className = 'fxr-ai-badge-pill ok'; }
+        else if (st.hasKey) { pillEl.textContent = `Unlocked · ${providerLabel(st.provider)} · ${st.keyMask || 'Ready'}`; pillEl.className = 'fxr-ai-badge-pill ok'; }
         else { pillEl.textContent = 'Unlocked · No API key'; pillEl.className = 'fxr-ai-badge-pill warn'; }
       }
       if (!bodyEl) return;
@@ -718,9 +715,7 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
           if (needsKey && !apiKey) {
             setMsg(
               msgEl,
-              provider === 'opencode-api'
-                ? 'Enter your OpenCode Console or Go API key (oc_sk_...).'
-                : 'Enter your OpenRouter API key, or choose OpenCode API / OpenCode CLI.',
+              `Enter your ${providerLabel(provider)} API key (${providerKeyPlaceholder(provider)}).`,
               'err',
             );
             return;
@@ -738,11 +733,7 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
               },
             });
             const modeLabel = res.status?.storageMode === 'browser' ? 'browser vault' : 'ai-vault.enc';
-            const provName = normalizeProvider(res.status?.provider) === 'opencode'
-              ? 'OpenCode free models'
-              : normalizeProvider(res.status?.provider) === 'opencode-api'
-                ? 'OpenCode API'
-                : 'OpenRouter';
+            const provName = providerLabel(res.status?.provider);
             setMsg(msgEl, `Encrypted ${modeLabel} created and unlocked (${provName}).`, 'ok');
             renderVaultState(res.status);
             notifyCompanion();
@@ -817,7 +808,7 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
               <select name="provider">${providerOpts(curProvider)}</select>
             </label>
             <label class="dash-field">
-              <span data-ai-model-label>${curIsOpenCode ? 'OpenCode Free Model' : curIsOpenCodeApi ? 'OpenCode API Model' : 'OpenRouter Model'}</span>
+              <span data-ai-model-label>${curIsOpenCode ? 'OpenCode Free Model' : `${esc(providerLabel(curProvider))} Model`}</span>
               <select name="model">${modelOptsFor(curProvider, st.model, curEndpoint)}</select>
             </label>
           </div>
@@ -827,9 +818,9 @@ export function bindAccountSettingsEvents(main, { dashboard, onProfileUpdated })
               <select name="opencodeEndpoint">${endpointOpts(curEndpoint)}</select>
             </label>
             <label class="dash-field" data-ai-key-field ${!curNeedsKey ? 'hidden' : ''}>
-              <span>${curIsOpenCodeApi ? (st.hasKey ? `Replace OpenCode API Key (${esc(st.keyMask || 'saved')})` : 'OpenCode API Key (Console / Go)') : (st.hasKey ? `Replace OpenRouter API Key (${esc(st.keyMask || 'saved')})` : 'Add OpenRouter API Key')}</span>
+              <span>${st.hasKey ? `Replace ${esc(providerLabel(curProvider))} API Key (${esc(st.keyMask || 'saved')})` : `${esc(providerLabel(curProvider))} API Key`}</span>
               <div class="fxr-pw-row">
-                <input name="apiKey" type="password" placeholder="${st.hasKey ? (curIsOpenCodeApi ? 'Paste new oc_sk_... key to replace' : 'Paste new sk-or-... key to replace') : (curIsOpenCodeApi ? 'oc_sk_...' : 'sk-or-v1-...')}" autocomplete="off">
+                <input name="apiKey" type="password" placeholder="${st.hasKey ? `Paste new ${esc(providerKeyPlaceholder(curProvider))} key to replace` : esc(providerKeyPlaceholder(curProvider))}" autocomplete="off">
                 <button type="button" class="auth-pw-toggle" data-ai-pw-toggle>Show</button>
               </div>
             </label>

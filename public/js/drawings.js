@@ -1830,7 +1830,36 @@ export class DrawingLayer {
     const line = (ax, ay, bx, by) => { ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); };
 
     switch (d.type) {
-      case 'hline': line(0, y1, size.width, y1); break;
+      case 'hline':
+        if (d.aiAdded) {
+          ctx.save();
+          ctx.setLineDash([5, 4]);
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = d.color || '#E4E4E7';
+          line(0, y1, size.width, y1);
+          if (d.text) {
+            ctx.setLineDash([]);
+            const tag = `AI · ${String(d.text).toUpperCase()}`;
+            ctx.font = '600 9.5px "IBM Plex Mono", ui-monospace, monospace';
+            const tw = ctx.measureText(tag).width;
+            const bx = 10;
+            const by = y1 - 21;
+            ctx.fillStyle = 'rgba(12, 12, 14, 0.92)';
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.roundRect ? ctx.roundRect(bx, by, tw + 12, 17, 4) : ctx.rect(bx, by, tw + 12, 17);
+            ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#FAFAFA';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(tag, bx + 6, by + 9);
+          }
+          ctx.restore();
+        } else {
+          line(0, y1, size.width, y1);
+        }
+        break;
       case 'hray': if (x1 != null) line(x1, y1, size.width, y1); break;
       case 'avwap': {
         // The line from the anchor bar to the newest one, drawn only where it's on screen.

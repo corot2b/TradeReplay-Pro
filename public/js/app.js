@@ -3125,8 +3125,8 @@ if (!POPOUT) {
           type: 'hline',
           p1: p,
           p2: { ...p },
-          color: act.color || '#3B82F6',
-          text: act.label || 'AI Level',
+          color: act.color || '#E4E4E7',
+          text: act.label || 'Key Level',
           aiAdded: true,
         };
         activeView.drawings.items.push(item);
@@ -3147,7 +3147,7 @@ if (!POPOUT) {
           type: 'srZone',
           p1: { time: t1, price: Math.max(zTop, zBot) },
           p2: { time: t2, price: Math.min(zTop, zBot) },
-          color: act.color || '#10B981',
+          color: act.color || '#22C55E',
           text: act.label || 'AI Zone',
           aiAdded: true,
         };
@@ -3167,7 +3167,7 @@ if (!POPOUT) {
           type: 'trendline',
           p1: { time: bars[i1].time, price: snapAiPrice(act.p1Price, bars) },
           p2: { time: bars[i2].time, price: snapAiPrice(act.p2Price, bars) },
-          color: act.color || '#60A5FA',
+          color: act.color || '#D4D4D8',
           text: act.label || 'AI Trendline',
           aiAdded: true,
         };
@@ -3193,7 +3193,7 @@ if (!POPOUT) {
           type: 'circle',
           p1: { time: centerTime, price: px },
           p2: { time: centerTime + barStep * radBars, price: px + Math.max(avgRange * 0.9, px * 0.002) },
-          color: act.color || '#3B82F6',
+          color: act.color || '#E4E4E7',
           text: act.label || 'Watch Area',
           aiAdded: true,
         };
@@ -3238,7 +3238,7 @@ if (!POPOUT) {
           p1: { time: bars[idx].time, price: px },
           p2: { time: bars[idx].time, price: px },
           size: 13,
-          color: act.color || (isUp ? '#10B981' : '#F43F5E'),
+          color: act.color || (isUp ? '#22C55E' : '#F43F5E'),
           text: act.label || (isUp ? 'Long Bias' : 'Short Bias'),
           aiAdded: true,
         };
