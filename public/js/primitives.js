@@ -3,6 +3,7 @@
 import { t } from './i18n.js';
 import { multiEnd } from './timeframes.js';
 import { dateParts } from './chart-settings.js';
+import { isRolloverMarket } from './future-times.js';
 import { tzOffset as zoneOffset } from './tz.js';
 
 const DAY = 86400;
@@ -436,21 +437,6 @@ function sessionGapThreshold(tfSec) {
   // - 30m/1h/etc.: >=1.5x bar step (catches a 1-hour rollover gap on 30m and 1h charts)
   // - <=15m: >=2x bar step and >=25m (catches 30m/45m/60m rollovers without flagging brief missing ticks)
   return s >= 1800 ? s * 1.5 : Math.max(s * 2, 1500);
-}
-
-const ROLLOVER_RE = /(?:^|[:/])(?:XAU|XAG|XPT|XPD|GOLD|SILVER|EURUSD|GBPUSD|USDJPY|USDCHF|USDCAD|AUDUSD|NZDUSD|EURGBP|EURJPY|GBPJPY|AUDJPY|CADJPY|CHFJPY|EURAUD|EURCAD|EURCHF|EURNZD|GBPAUD|GBPCAD|GBPCHF|GBPNZD|AUDCAD|AUDCHF|AUDNZD|NZDCAD|NZDCHF|CADCHF|USDSEK|USDNOK|USDMXN|USDZAR|USDSGD|USDHKD|USDCNH|USDTRY|GC=F|SI=F|HG=F|PL=F|PA=F|CL=F|NG=F|ES=F|NQ=F|YM=F|RTY=F|ZB=F|ZN=F|ZF=F|6E=F|6B=F|6J=F|6A=F|6C=F|6S=F|XAU_USD|XAG_USD)/i;
-const CRYPTO_TICKER_RE = /(?:^|[:/])(?:BTC|ETH|SOL|XRP|BNB|DOGE|ADA|LTC|AVAX|LINK|MATIC|DOT|SHIB|SUI|PEPE|ARB|OP)/i;
-
-function isRolloverMarket({ isCrypto = false, symbol = '', type = '' } = {}) {
-  if (isCrypto) return false;
-  const ty = String(type || '').toLowerCase();
-  if (ty.includes('crypto')) return false;
-  if (ty === 'currency' || ty === 'forex' || ty === 'future' || ty === 'futures' || ty === 'spot metal' || ty.includes('metal') || ty.includes('fx')) return true;
-  const s = String(symbol || '');
-  if (/=X$/i.test(s) || /=F$/i.test(s)) return true;
-  if (/^OANDA:/i.test(s)) return true;
-  if (/^EXNESS:/i.test(s) && !CRYPTO_TICKER_RE.test(s)) return true;
-  return ROLLOVER_RE.test(s);
 }
 
 function nyTimeInfo(chartTimeSec, tzOffsetSec) {

@@ -6,10 +6,80 @@
 // Times are chart times (the exchange's wall clock written as UTC), so weekdays and times of day
 // are read with the UTC getters, like the rest of the chart code.
 
+import { offsetAt } from './tz.js';
+
 const DAY = 86400;
+const NY_TZ = 'America/New_York';
+const NY_FALLBACK = -18000;
+const NY_CLOSE_TOD = 17 * 3600;
+const NY_OPEN_TOD = 18 * 3600;
 export const FUTURE_BARS_DEFAULT = 10;
 export const FUTURE_BARS_MAX = 500;
 const SAMPLE = 3000; // the newest bars read to learn the market's weekdays and session hours
+
+const ROLLOVER_RE = /(?:^|[:/])(?:XAU|XAG|XPT|XPD|GOLD|SILVER|EURUSD|GBPUSD|USDJPY|USDCHF|USDCAD|AUDUSD|NZDUSD|EURGBP|EURJPY|GBPJPY|AUDJPY|CADJPY|CHFJPY|EURAUD|EURCAD|EURCHF|EURNZD|GBPAUD|GBPCAD|GBPCHF|GBPNZD|AUDCAD|AUDCHF|AUDNZD|NZDCAD|NZDCHF|CADCHF|USDSEK|USDNOK|USDMXN|USDZAR|USDSGD|USDHKD|USDCNH|USDTRY|GC=F|SI=F|HG=F|PL=F|PA=F|CL=F|NG=F|ES=F|NQ=F|YM=F|RTY=F|ZB=F|ZN=F|ZF=F|6E=F|6B=F|6J=F|6A=F|6C=F|6S=F|XAU_USD|XAG_USD)/i;
+const CRYPTO_TICKER_RE = /(?:^|[:/])(?:BTC|ETH|SOL|XRP|BNB|DOGE|ADA|LTC|AVAX|LINK|MATIC|DOT|SHIB|SUI|PEPE|ARB|OP)/i;
+
+/**
+ * True for FX, spot metals (XAUUSD/XAGUSD) and futures that follow the standard
+ * 17:00–18:00 America/New_York daily rollover and Friday 17:00 -> Sunday 18:00 NY weekend close.
+ */
+export function isRolloverMarket({ crypto = false, isCrypto = false, symbol = '', type = '' } = {}) {
+  if (crypto || isCrypto) return false;
+  const ty = String(type || '').toLowerCase();
+  if (ty.includes('crypto')) return false;
+  if (ty === 'currency' || ty === 'forex' || ty === 'future' || ty === 'futures' || ty === 'spot metal' || ty.includes('metal') || ty.includes('fx')) return true;
+  const s = String(symbol || '');
+  if (/=X$/i.test(s) || /=F$/i.test(s)) return true;
+  if (/^OANDA:/i.test(s)) return true;
+  if (/^EXNESS:/i.test(s) && !CRYPTO_TICKER_RE.test(s)) return true;
+  return ROLLOVER_RE.test(s);
+}
+
+/** Converts an America/New_York wall-clock second (stored as UTC) back to a real UTC instant. */
+function nyWallToUtc(nySec) {
+  const utc0 = nySec - offsetAt(NY_TZ, nySec - NY_FALLBACK, NY_FALLBACK);
+  return nySec - offsetAt(NY_TZ, utc0, NY_FALLBACK);
+}
+
+/**
+ * If chart time `t` falls inside a NY daily rollover (Mon–Thu 17:00–18:00 NY) or weekend closure
+ * (Fri 17:00 NY through Sun 18:00 NY), advances it to the next reopen instant in chart time.
+ */
+export function skipRolloverClosure(t, tzOffset = 0, sec = 60) {
+  const utc = t - (tzOffset || 0);
+  const nyOff = offsetAt(NY_TZ, utc, NY_FALLBACK);
+  const ny = utc + nyOff;
+  const day = Math.floor(ny / DAY);
+  const dow = ((day + 4) % 7 + 7) % 7; // 0 Sun .. 6 Sat
+  const tod = ny - day * DAY;
+  let reopenDay = null;
+  if (dow === 6) {
+    reopenDay = day + 1;
+  } else if (dow === 0 && tod < NY_OPEN_TOD) {
+    reopenDay = day;
+  } else if (dow === 5 && tod >= NY_CLOSE_TOD) {
+    reopenDay = day + 2;
+  } else if (dow >= 1 && dow <= 4 && tod >= NY_CLOSE_TOD && tod < NY_OPEN_TOD) {
+    reopenDay = day;
+  }
+  if (reopenDay == null) return t;
+  const reopenUtc = nyWallToUtc(reopenDay * DAY + NY_OPEN_TOD);
+  let nextUtc = reopenUtc;
+  // For multi-hour timeframes (e.g. 4h), keep bar starts aligned to the UTC bar grid after reopen.
+  if (sec > 3600 && DAY % sec === 0) {
+    const rem = ((nextUtc % sec) + sec) % sec;
+    if (rem) nextUtc += sec - rem;
+  }
+  return nextUtc + (tzOffset || 0);
+}
+
+/** Advances chart time by one intraday bar of `sec` seconds on the NY rollover market schedule. */
+function nextRolloverBar(t, sec, tzOffset = 0) {
+  const raw = t + sec;
+  const jumped = skipRolloverClosure(raw, tzOffset, sec);
+  return jumped > t ? jumped : t + sec;
+}
 
 /** The saved "empty bars right of the last candle" setting as a whole number 0-500 (0: off). */
 export function futureBarsSetting(v) {
@@ -77,7 +147,7 @@ const nextAtTod = (t, tod) => {
  * Minutes and hours step by the timeframe within the market's hours, days step over closed weekend
  * days, weeks by 7 days and months by calendar month (same day of the month, or its last day).
  */
-export function futureTimes(bars, tf, count, { crypto = false } = {}) {
+export function futureTimes(bars, tf, count, { crypto = false, symbol = '', type = '', tzOffset = 0 } = {}) {
   const n = bars?.length || 0;
   count = Math.floor(Number(count) || 0);
   if (!n || count <= 0 || !tf) return [];
@@ -98,7 +168,8 @@ export function futureTimes(bars, tf, count, { crypto = false } = {}) {
     for (let k = 1; k <= count; k++) out.push(t + k * 7 * tf.n * DAY);
     return out;
   }
-  const closed = closedDays(bars, crypto);
+  const rollover = isRolloverMarket({ crypto, symbol, type });
+  const closed = rollover ? new Set([0, 6]) : closedDays(bars, crypto);
   const open = (x) => !closed.has(weekday(x));
   if (tf.unit === 'D') {
     for (let k = 0; k < count; k++) {
@@ -107,7 +178,15 @@ export function futureTimes(bars, tf, count, { crypto = false } = {}) {
     }
     return out;
   }
-  const sec = tf.sec, gap = sessionGap(bars, sec), even = DAY % sec === 0;
+  const sec = tf.sec;
+  if (rollover) {
+    for (let k = 0; k < count; k++) {
+      t = nextRolloverBar(t, sec, tzOffset);
+      out.push(t);
+    }
+    return out;
+  }
+  const gap = sessionGap(bars, sec), even = DAY % sec === 0;
   for (let k = 0; k < count; k++) {
     let next = t + sec;
     // Sizes that don't divide a day (25m, 7m) restart their grid each day: at midnight around the
@@ -122,13 +201,81 @@ export function futureTimes(bars, tf, count, { crypto = false } = {}) {
 }
 
 /**
- * A time's logical index past the last bar, when `future` holds the empty points after it. Between
- * two of them it interpolates; past the last one it goes on at one bar per tfSec.
+ * Extrapolates `deltaLogical` (> 0) bars past `lastTime` without stepping into closed weekends or
+ * the 17:00–18:00 America/New_York daily rollover on FX/metals/futures (used past `futureBars` and
+ * during replay, where `futureSeries` is empty). Never looks at future candles.
  */
-export function futureLogical(lastIndex, lastTime, future, t, tfSec) {
+export function extrapolateFutureTime(lastTime, deltaLogical, tf, { crypto = false, symbol = '', type = '', tzOffset = 0 } = {}) {
+  if (!Number.isFinite(lastTime) || !Number.isFinite(deltaLogical) || !tf) return lastTime;
+  if (deltaLogical <= 0) return Math.round(lastTime + deltaLogical * (tf.sec || 60));
+  const sec = tf.sec || 60;
+  if (!isRolloverMarket({ crypto, symbol, type }) || tf.unit === 'W' || tf.unit === 'M') {
+    return Math.round(lastTime + deltaLogical * sec);
+  }
+  const whole = Math.floor(deltaLogical);
+  const frac = deltaLogical - whole;
+  const maxSteps = Math.min(whole, 2000);
+  let t = lastTime;
+  if (tf.unit === 'D') {
+    const isWeekday = (x) => { const wd = weekday(x); return wd !== 0 && wd !== 6; };
+    for (let k = 0; k < maxSteps; k++) {
+      for (let left = tf.n; left > 0;) { t += DAY; if (isWeekday(t)) left--; }
+    }
+    if (whole > maxSteps) t += (whole - maxSteps) * sec;
+    return Math.round(t + frac * sec);
+  }
+  for (let k = 0; k < maxSteps; k++) t = nextRolloverBar(t, sec, tzOffset);
+  if (whole > maxSteps) t += (whole - maxSteps) * sec;
+  return Math.round(t + frac * sec);
+}
+
+/**
+ * Inverse of `extrapolateFutureTime`: bars past `baseTime` for a future timestamp `targetTime` (> baseTime),
+ * stepping cleanly over weekends and daily rollovers in O(k) time.
+ */
+export function extrapolateFutureLogical(baseTime, targetTime, tf, { crypto = false, symbol = '', type = '', tzOffset = 0 } = {}) {
+  if (!Number.isFinite(baseTime) || !Number.isFinite(targetTime) || !tf) return 0;
+  const sec = tf.sec || 60;
+  if (targetTime <= baseTime) return (targetTime - baseTime) / sec;
+  if (!isRolloverMarket({ crypto, symbol, type }) || tf.unit === 'W' || tf.unit === 'M') {
+    return (targetTime - baseTime) / sec;
+  }
+  let t = baseTime;
+  let k = 0;
+  const maxSteps = 2000;
+  if (tf.unit === 'D') {
+    const isWeekday = (x) => { const wd = weekday(x); return wd !== 0 && wd !== 6; };
+    while (k < maxSteps) {
+      let next = t;
+      for (let left = tf.n; left > 0;) { next += DAY; if (isWeekday(next)) left--; }
+      if (next > targetTime) return k + (targetTime - t) / (next - t);
+      t = next;
+      k++;
+      if (t === targetTime) return k;
+    }
+    return k + (targetTime - t) / sec;
+  }
+  while (k < maxSteps) {
+    const next = nextRolloverBar(t, sec, tzOffset);
+    if (next > targetTime) return k + (targetTime - t) / (next - t);
+    t = next;
+    k++;
+    if (t === targetTime) return k;
+  }
+  return k + (targetTime - t) / sec;
+}
+
+/**
+ * A time's logical index past the last bar, when `future` holds the empty points after it. Between
+ * two of them it interpolates; past the last one it uses `toFutureLogical` if supplied, else tfSec.
+ */
+export function futureLogical(lastIndex, lastTime, future, t, tfSec, toFutureLogical = null) {
   const f = future?.length || 0;
-  if (!f || t <= lastTime) return lastIndex + (t - lastTime) / tfSec;
-  if (t >= future[f - 1]) return lastIndex + f + (t - future[f - 1]) / tfSec;
+  if (t <= lastTime) return lastIndex + (t - lastTime) / tfSec;
+  if (!f) return lastIndex + (toFutureLogical ? toFutureLogical(lastTime, t) : (t - lastTime) / tfSec);
+  if (t >= future[f - 1]) {
+    return lastIndex + f + (toFutureLogical ? toFutureLogical(future[f - 1], t) : (t - future[f - 1]) / tfSec);
+  }
   let lo = -1, hi = f - 1; // lo: -1 stands for the last bar
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1;
@@ -139,10 +286,11 @@ export function futureLogical(lastIndex, lastTime, future, t, tfSec) {
 }
 
 /** The time at a logical index past the last bar (the inverse of futureLogical). */
-export function futureTime(lastIndex, lastTime, future, l, tfSec) {
+export function futureTime(lastIndex, lastTime, future, l, tfSec, extrapolate = null) {
   const f = future?.length || 0, k = l - lastIndex;
-  if (!f || k <= 0) return Math.round(lastTime + k * tfSec);
-  if (k >= f) return Math.round(future[f - 1] + (k - f) * tfSec);
+  if (k <= 0) return Math.round(lastTime + k * tfSec);
+  if (!f) return extrapolate ? extrapolate(lastTime, k) : Math.round(lastTime + k * tfSec);
+  if (k >= f) return extrapolate ? extrapolate(future[f - 1], k - f) : Math.round(future[f - 1] + (k - f) * tfSec);
   const i = Math.floor(k), frac = k - i;
   const a = i === 0 ? lastTime : future[i - 1];
   return Math.round(a + frac * (future[i] - a));

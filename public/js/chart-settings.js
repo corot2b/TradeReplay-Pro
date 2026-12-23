@@ -325,8 +325,8 @@ export function chartTickLabel(chartTimeSec, tickMarkType, tzOffsetSec, settings
   const pad = (n) => String(n).padStart(2, '0');
   // 0=Year, 1=Month, 2=DayOfMonth, 3=Time, 4=TimeWithSeconds
   if (tickMarkType === 0) return String(p.y);
-  if (tickMarkType === 1) return `${MONTHS[p.m - 1]} '${String(p.y).slice(-2)}`;
-  if (tickMarkType === 2) {
+  if (tickMarkType === 1 && daily) return `${MONTHS[p.m - 1]} '${String(p.y).slice(-2)}`;
+  if (tickMarkType === 1 || tickMarkType === 2) {
     if (settings.scalesAndLines.dateFormat === 'yyyy-MM-dd') return `${pad(p.m)}-${pad(p.d)}`;
     if (settings.scalesAndLines.dateFormat === 'MM/dd/yyyy') return `${pad(p.m)}/${pad(p.d)}`;
     return `${p.d} ${MONTHS[p.m - 1]}`;

@@ -303,8 +303,11 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const POINT_KEYS = ['p1', 'p2', 'p3'];
 
 export class DrawingLayer {
-  constructor({ formatPrice, onToolChange, onSelect, onHistoryChange, theme, styleFor }) {
+  constructor({ formatPrice, formatTime, onToolChange, onSelect, onHistoryChange, theme, styleFor }) {
     this.formatPrice = formatPrice;
+    this.formatTime = formatTime || null;
+    this.extrapolate = null;
+    this.toFutureLogical = null;
     this.onToolChange = onToolChange;
     this.onSelect = onSelect;
     this.onHistoryChange = onHistoryChange;
@@ -376,9 +379,10 @@ export class DrawingLayer {
   priceAxisViews() { return this._axisViews; }
   timeAxisViews() {
     const active = this.pending || this.selected;
-    if (!active || !this.chart) return [];
+    if (!active || !this.chart || active.type === 'hline') return [];
     const fmtCorner = (t) => {
       if (!Number.isFinite(t)) return '';
+      if (this.formatTime) return this.formatTime(t);
       const d = new Date(t * 1000);
       const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
       const mons = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -387,21 +391,24 @@ export class DrawingLayer {
       const hh = d.getUTCHours();
       const mm = String(d.getUTCMinutes()).padStart(2, '0');
       const ampm = hh >= 12 ? 'PM' : 'AM';
-      const h12 = String(hh % 12 || 12).padStart(2, '0');
+      const h12 = hh % 12 || 12;
       const isDaily = (this.tfSec || 0) >= 86400;
       return isDaily
         ? `${days[d.getUTCDay()]} ${dd} ${mons[d.getUTCMonth()]} '${yy}`
-        : `${days[d.getUTCDay()]} ${dd} ${mons[d.getUTCMonth()]} '${yy}  ${h12}:${mm} ${ampm}`;
+        : `${days[d.getUTCDay()]} ${dd} ${mons[d.getUTCMonth()]} '${yy} ${h12}:${mm} ${ampm}`;
     };
     const views = [];
     const seen = [];
     const pushPoint = (pt) => {
       if (!pt || !Number.isFinite(pt.time)) return;
-      const x = this._x(pt.time);
+      // Snap legacy fractional anchors to the nearest candle or valid future bar so the pill
+      // never displays fabricated timestamps inside a closed weekend or daily rollover gap.
+      const displayTime = this.snapTime(pt.time);
+      const x = this._x(displayTime);
       if (x == null || !Number.isFinite(x)) return;
       if (seen.some((sx) => Math.abs(sx - x) < 4)) return;
       seen.push(x);
-      const label = fmtCorner(pt.time);
+      const label = fmtCorner(displayTime);
       if (!label) return;
       views.push({
         coordinate: () => x,
@@ -436,6 +443,11 @@ export class DrawingLayer {
   setBars(bars, tickSize) { this.bars = bars; if (tickSize != null) this.tickSize = tickSize; this._request?.(); }
   /** The empty time points right of the last bar (issue #31): drawings there keep those exact times. */
   setFuture(times) { this.future = times || []; this._request?.(); }
+  /** Market-schedule extrapolator for times past `future` (or during replay when `future` is empty). */
+  setExtrapolator(fn, inverseFn = null) {
+    this.extrapolate = typeof fn === 'function' ? fn : null;
+    this.toFutureLogical = typeof inverseFn === 'function' ? inverseFn : null;
+  }
   setTheme(theme) { this.theme = theme; this._request?.(); }
 
   setTool(tool) {
@@ -822,7 +834,7 @@ export class DrawingLayer {
     const b = this.bars, n = b.length;
     if (!n) return 0;
     if (t <= b[0].time) return (t - b[0].time) / this.tfSec;
-    if (t >= b[n - 1].time) return futureLogical(n - 1, b[n - 1].time, this.future, t, this.tfSec);
+    if (t >= b[n - 1].time) return futureLogical(n - 1, b[n - 1].time, this.future, t, this.tfSec, this.toFutureLogical);
     let lo = 0, hi = n - 1;
     while (hi - lo > 1) {
       const mid = (lo + hi) >> 1;
@@ -831,11 +843,18 @@ export class DrawingLayer {
     return lo + (t - b[lo].time) / (b[hi].time - b[lo].time);
   }
 
+  snapTime(t) {
+    if (!Number.isFinite(t) || !this.bars.length) return t;
+    const idx = Math.round(this.logicalFromTime(t));
+    if (idx >= 0 && idx < this.bars.length) return this.bars[idx].time;
+    return this.timeFromLogical(idx);
+  }
+
   timeFromLogical(l) {
     const b = this.bars, n = b.length;
     if (!n) return 0;
     if (l <= 0) return Math.round(b[0].time + l * this.tfSec);
-    if (l >= n - 1) return futureTime(n - 1, b[n - 1].time, this.future, l, this.tfSec);
+    if (l >= n - 1) return futureTime(n - 1, b[n - 1].time, this.future, l, this.tfSec, this.extrapolate);
     const i = Math.floor(l), f = l - i;
     return Math.round(b[i].time + f * (b[i + 1].time - b[i].time));
   }
@@ -1134,15 +1153,15 @@ export class DrawingLayer {
     const { item, orig } = d;
     const isPos = item.type === 'long' || item.type === 'short';
     if (d.handle === 'body') {
-      const dl = pt.logical - d.start.logical;
+      const dl = Math.round(pt.logical) - Math.round(d.start.logical);
       const dp = pt.price - d.start.price;
       for (const k of POINT_KEYS) {
         if (!orig[k]) continue;
-        item[k] = { time: this.timeFromLogical(this.logicalFromTime(orig[k].time) + dl), price: orig[k].price + dp };
+        item[k] = { time: this.timeFromLogical(Math.round(this.logicalFromTime(orig[k].time)) + dl), price: orig[k].price + dp };
       }
     } else if (isPos) {
       const gap = this._posMinGap(item.p1.price, this._y(item.p1.price));
-      const pTime = this.timeFromLogical(pt.snapped ? Math.round(pt.logical) : pt.logical);
+      const pTime = this.timeFromLogical(Math.round(pt.logical));
       if (d.handle === 'p2') {
         const price = this._clampPosPrice(item.type, 'tp', item.p1.price, pt.price, gap);
         item.p2 = { time: this._minPosRightTime(item.p1.time, pTime), price };
@@ -1167,17 +1186,17 @@ export class DrawingLayer {
         this._setHint(pt.snapped && price === pt.price ? item.p1 : null);
       }
     } else if (d.handle === 'p12') {
-      const time = this.timeFromLogical(pt.snapped ? Math.round(pt.logical) : pt.logical);
+      const time = this.timeFromLogical(Math.round(pt.logical));
       item.p2 = { ...item.p2, time };
       item.p1 = { ...item.p1, price: pt.price };
       this._setHint(pt.snapped ? { time, price: pt.price } : null);
     } else if (d.handle === 'p21') {
-      const time = this.timeFromLogical(pt.snapped ? Math.round(pt.logical) : pt.logical);
+      const time = this.timeFromLogical(Math.round(pt.logical));
       item.p1 = { ...item.p1, time };
       item.p2 = { ...item.p2, price: pt.price };
       this._setHint(pt.snapped ? { time, price: pt.price } : null);
     } else {
-      const p = { time: this.timeFromLogical(pt.snapped ? Math.round(pt.logical) : pt.logical), price: pt.price };
+      const p = { time: this.timeFromLogical(Math.round(pt.logical)), price: pt.price };
       // Shift: keep the dragged end level with the other end (a 0° line).
       const other = d.handle === 'p1' ? item.p2 : d.handle === 'p2' ? item.p1 : null;
       item[d.handle] = this._flat(item.type, other, p, this.shift);
@@ -1547,7 +1566,7 @@ export class DrawingLayer {
           const xs = [];
           for (const pt of [d.p1, d.p2, d.p3]) {
             if (!pt || !Number.isFinite(pt.time)) continue;
-            const px = this._x(pt.time);
+            const px = this._x(this.snapTime(pt.time));
             if (px != null && Number.isFinite(px) && !xs.some((ox) => Math.abs(ox - px) < 2)) xs.push(px);
           }
           if (xs.length) {

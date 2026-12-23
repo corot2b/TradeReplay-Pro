@@ -40,9 +40,9 @@ import {
 import { planFromPositionDrawing } from './order-drawer.js';
 import { formingReplayBar } from './replay-execution.js';
 export { formingReplayBar } from './replay-execution.js';
-import { chosenZone, clockSeconds, chartSeconds, crosshairText, tickText } from './time-display.js';
+import { chosenZone, clockSeconds, chartSeconds } from './time-display.js';
 import { settings as appSettings } from './env.js';
-import { futureTimes } from './future-times.js';
+import { futureTimes, extrapolateFutureTime, extrapolateFutureLogical } from './future-times.js';
 import { VolumeProfileLayer } from './volume-profile-layer.js';
 
 const DAY = 86400;
@@ -151,9 +151,19 @@ function uiFontFamily() {
   return f || "'TeX Gyre Adventor', 'Avant Garde', -apple-system, BlinkMacSystemFont, sans-serif";
 }
 
+function effectiveChartSettings(cs, view) {
+  const symTz = cs?.symbol?.timezone;
+  if ((!symTz || symTz === 'exchange') && view?.tzZone) {
+    const tz = view.tzZone === 'utc' ? 'UTC' : view.tzZone;
+    return { ...cs, symbol: { ...cs.symbol, timezone: tz } };
+  }
+  return cs;
+}
+
 function chartOptions(themeName, view = null) {
   const t = THEMES[themeName];
   const cs = getChartSettings();
+  const effCs = effectiveChartSettings(cs, view);
   const col = resolvedSettingColors(cs);
   const styles = { solid: LWC.LineStyle.Solid, dashed: LWC.LineStyle.Dashed, dotted: LWC.LineStyle.SparseDotted };
   const bg = cs.canvas.bgType === 'gradient'
@@ -187,16 +197,34 @@ function chartOptions(themeName, view = null) {
       dateFormat: cs.scalesAndLines.dateFormat || "dd MMM 'yy",
       timeFormatter: (time) => {
         if (typeof time !== 'number') return '';
-        return chartCrosshairTimeLabel(time, view?.meta?.tzOffset || 0, cs, !view?.tf?.daily, view ? view.tf.sec < 60 : false);
+        return chartCrosshairTimeLabel(time, view?.meta?.tzOffset || 0, effCs, !view?.tf?.daily, view ? view.tf.sec < 60 : false);
       },
     },
     timeScale: {
       borderColor: col.scaleLineColor,
       rightOffset: cs.canvas.marginRight,
       minBarSpacing: cs.scalesAndLines.allowExtendedZoomOut ? 0.05 : 0.5,
+      extrapolateTime: (lastTime, deltaLogical) => (view?.tf
+        ? extrapolateFutureTime(lastTime, deltaLogical, view.tf, view.marketScheduleOpts())
+        : Math.round(lastTime + deltaLogical * 60)),
+      timeToFutureLogical: (lastTime, targetTime) => (view?.tf
+        ? extrapolateFutureLogical(lastTime, targetTime, view.tf, view.marketScheduleOpts())
+        : (targetTime - lastTime) / 60),
+      tickTypeAt: (time, prev, timeVisible, secondsVisible) => {
+        if (prev == null) return 2;
+        const daily = !!view?.tf?.daily;
+        const tzOff = view?.meta?.tzOffset || 0;
+        const tzSet = daily ? 'exchange' : effCs.symbol.timezone;
+        const cur = dateParts(time, tzOff, tzSet);
+        const prv = dateParts(prev, tzOff, tzSet);
+        if (cur.y !== prv.y) return 0;
+        if (cur.m !== prv.m) return 1;
+        if (cur.d !== prv.d || !timeVisible) return 2;
+        return secondsVisible ? 4 : 3;
+      },
       tickMarkFormatter: (time, tickMarkType) => {
         if (typeof time !== 'number') return null;
-        return chartTickLabel(time, tickMarkType, view?.meta?.tzOffset || 0, cs, !!view?.tf?.daily);
+        return chartTickLabel(time, tickMarkType, view?.meta?.tzOffset || 0, effCs, !!view?.tf?.daily);
       },
     },
   };
@@ -551,9 +579,9 @@ export class ChartView {
       autoSize: true,
       // Month names and the crosshair's date in the UI language ('23 Nov '26'; 2026-11-23 in zh/ja).
       localization: {
+        ...initOpts.localization,
         locale,
         ...(lang === 'en' ? {} : { dateFormat: 'yyyy-MM-dd' }),
-        ...(this.tzZone ? { timeFormatter: (t) => crosshairText(this.meta, t, this.tzZone, this.tf?.daily, lang) } : {}),
       },
       timeScale: { ...initOpts.timeScale, rightOffset: this.futureBars || 10, barSpacing: 8, timeVisible: true, secondsVisible: false },
     });
@@ -615,6 +643,13 @@ export class ChartView {
 
     this.drawings = new DrawingLayer({
       formatPrice: (v) => this.formatPrice(v),
+      formatTime: (time) => chartCrosshairTimeLabel(
+        time,
+        this.meta?.tzOffset || 0,
+        effectiveChartSettings(getChartSettings(), this),
+        !this.tf?.daily,
+        this.tf ? this.tf.sec < 60 : false,
+      ),
       onToolChange: (t) => this.hooks.onToolChange?.(this, t),
       onSelect: (d) => this.showDrawBar(d),
       onHistoryChange: () => this.hooks.onDrawingHistory?.(this),
@@ -3151,7 +3186,7 @@ export class ChartView {
     this.syncFuture();
     this.sessionBreaks?.requestUpdate();
     this.chart.barInterval = this.tf.sec;
-    this.chart.applyOptions({ timeScale: { timeVisible: !this.tf.daily } });
+    this.chart.applyOptions({ timeScale: { timeVisible: !this.tf.daily, secondsVisible: this.tf.sec < 60 } });
     if (resetView && this.bars.length && !this.restoreTimeframeRange()) this.resetView();
     this.applyAuxLines();
     this.applyWatermark();
@@ -3212,6 +3247,15 @@ export class ChartView {
     requestAnimationFrame(() => { if (this.viewResetPending === mark) this.viewResetPending = null; });
   }
 
+  marketScheduleOpts() {
+    return {
+      crypto: this.isCrypto,
+      symbol: this.state?.symbol || '',
+      type: this.meta?.type || '',
+      tzOffset: this.meta?.tzOffset || 0,
+    };
+  }
+
   /**
    * Keeps `futureBars` empty time points after the last bar (issue #31), none while replaying (the
    * replay must not show what comes next). Only a new last bar changes them: when it lands on the
@@ -3219,14 +3263,23 @@ export class ChartView {
    */
   syncFuture() {
     if (!this.futureSeries) return;
+    const sched = this.marketScheduleOpts();
+    this.drawings.setExtrapolator(
+      (baseTime, delta) => extrapolateFutureTime(baseTime, delta, this.tf, sched),
+      (baseTime, targetTime) => extrapolateFutureLogical(baseTime, targetTime, this.tf, sched),
+    );
     const count = this.replay ? 0 : this.futureBars;
     const last = this.bars[this.bars.length - 1];
-    const key = count && last ? `${this.tf.id}|${count}|${last.time}` : '';
-    if (key === this.futureKey) return;
+    const key = count && last ? `${this.state.symbol}|${this.tf.id}|${count}|${last.time}|${sched.tzOffset}` : '';
+    if (key === this.futureKey) {
+      this.chart.futureStartTime = this.future.length ? this.future[0] : (last ? extrapolateFutureTime(last.time, 1, this.tf, sched) : null);
+      return;
+    }
     const prev = this.future;
-    const next = key ? futureTimes(this.bars, this.tf, count, { crypto: this.isCrypto }) : [];
+    const next = key ? futureTimes(this.bars, this.tf, count, sched) : [];
     this.futureKey = key;
     this.future = next;
+    this.chart.futureStartTime = next.length ? next[0] : (last ? extrapolateFutureTime(last.time, 1, this.tf, sched) : null);
     const shifted = next.length > 0 && next.length === prev.length && last.time === prev[0]
       && next.every((t, i) => i === next.length - 1 || t === prev[i + 1]);
     try {
@@ -3244,6 +3297,7 @@ export class ChartView {
     if (!this.futureSeries || (!this.futureKey && !this.future.length)) return;
     this.futureKey = '';
     this.future = [];
+    this.chart.futureStartTime = null;
     this.futureSeries.setData([]);
     this.drawings.setFuture([]);
   }

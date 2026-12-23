@@ -151,7 +151,11 @@ class TimeScale {
     const index = lowerBound(times, t);
     const step = this.chart.barInterval > 0 ? this.chart.barInterval : (this.chart.barStep || 60);
     if (index === 0) return (t - times[0]) / step;
-    if (index === n) return n - 1 + (t - times[n - 1]) / step;
+    if (index === n) {
+      const toLog = this.options().timeToFutureLogical;
+      if (toLog) return n - 1 + toLog(times[n - 1], t);
+      return n - 1 + (t - times[n - 1]) / step;
+    }
     if (times[index] === t) return index;
     return index - 1 + (t - times[index - 1]) / (times[index] - times[index - 1]);
   }
@@ -161,7 +165,11 @@ class TimeScale {
     if (!n || logical == null) return null;
     const step = this.chart.barInterval > 0 ? this.chart.barInterval : (this.chart.barStep || 60);
     if (logical < 0) return times[0] + logical * step;
-    if (logical >= n - 1) return times[n - 1] + (logical - n + 1) * step;
+    if (logical >= n - 1) {
+      const extrap = this.options().extrapolateTime;
+      if (extrap && logical > n - 1) return extrap(times[n - 1], logical - (n - 1));
+      return times[n - 1] + (logical - n + 1) * step;
+    }
     const i = Math.floor(logical);
     return times[i] + (logical - i) * (times[i + 1] - times[i]);
   }
@@ -733,7 +741,7 @@ class Chart {
   paintTime() {
     const ctx = this.context(this.timeCanvas, 28); this.background(ctx, 28);
     const range = this.time.getVisibleLogicalRange(); if (!range) return;
-    ctx.fillStyle = this.config.layout.textColor; ctx.textAlign = 'center';
+    ctx.fillStyle = this.config.layout.textColor; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.strokeStyle = this.config.timeScale.borderColor || '#292d34'; ctx.beginPath(); ctx.moveTo(0, 0.5); ctx.lineTo(this.width, 0.5); ctx.stroke();
     const step = Math.max(1, Math.ceil(105 / this.time.spacing()));
     const n = this.times.length;
@@ -743,29 +751,55 @@ class Chart {
     const timeVisible = this.config.timeScale.timeVisible;
     const secondsVisible = this.config.timeScale.secondsVisible;
     const tickFmt = this.config.timeScale.tickMarkFormatter;
-    const minX = this.leftWidth() + 24;
-    const maxX = this.width - this.rightWidth() - 24;
+    const tickTypeAt = this.config.timeScale.tickTypeAt;
+    const futureStart = this.futureStartTime;
+    const minAxisX = this.leftWidth();
+    const maxAxisX = this.width - this.rightWidth();
+    const minX = minAxisX + 24;
+    const maxX = maxAxisX - 24;
     if (n > 0) {
+      const placed = [];
+      const ticks = [];
       for (let i = startIdx; i <= endIdx; i += step) {
         const time = timeAt(i);
         if (!finite(time)) continue;
         const previous = timeAt(i - step);
         const date = new Date(time * 1000);
         const prevDate = finite(previous) ? new Date(previous * 1000) : date;
-        const tickType = !finite(previous) ? 2 : date.getUTCFullYear() !== prevDate.getUTCFullYear() ? 0 : date.getUTCMonth() !== prevDate.getUTCMonth() ? 1 : date.getUTCDate() !== prevDate.getUTCDate() || !timeVisible ? 2 : secondsVisible ? 4 : 3;
+        const tickType = tickTypeAt
+          ? tickTypeAt(time, finite(previous) ? previous : null, timeVisible, secondsVisible)
+          : (!finite(previous) ? 2 : date.getUTCFullYear() !== prevDate.getUTCFullYear() ? 0 : date.getUTCMonth() !== prevDate.getUTCMonth() ? 1 : date.getUTCDate() !== prevDate.getUTCDate() || !timeVisible ? 2 : secondsVisible ? 4 : 3);
         const label = tickFmt?.(time, tickType) || (timeVisible ? date.toISOString().slice(11, secondsVisible ? 19 : 16) : date.toISOString().slice(0, 10));
-        const x = this.leftWidth() + this.time.logicalToCoordinate(i);
+        const x = minAxisX + this.time.logicalToCoordinate(i);
         if (x > minX && x < maxX) {
-          const isFuture = i >= n;
-          if (isFuture) ctx.globalAlpha = 0.68;
-          ctx.fillText(label, x, 14);
-          if (isFuture) ctx.globalAlpha = 1;
+          const w = ctx.measureText(label).width;
+          ticks.push({ i, x, label, tickType, half: w / 2 + 5, isFuture: futureStart != null ? time >= futureStart : i >= n });
         }
       }
+      // Prefer date/month/year boundary ticks if adjacent labels would collide.
+      const ordered = ticks.slice().sort((a, b) => (a.tickType < 3 ? 0 : 1) - (b.tickType < 3 ? 0 : 1) || a.x - b.x);
+      for (const tk of ordered) {
+        const l = tk.x - tk.half, r = tk.x + tk.half;
+        if (placed.some(([pl, pr]) => l < pr && r > pl)) continue;
+        placed.push([l, r]);
+        if (tk.isFuture) ctx.globalAlpha = 0.68;
+        ctx.fillText(tk.label, tk.x, 14);
+        if (tk.isFuture) ctx.globalAlpha = 1;
+      }
     }
-    // Blue date/time pills for selected drawings' corner anchors (Corner A / Corner B)
-    const minAxisX = this.leftWidth();
-    const maxAxisX = this.width - this.rightWidth();
+    // Date/time pills for selected drawings' corner anchors (Corner A / Corner B)
+    const pillBoxes = [];
+    const cross = this.crosshair;
+    const crossText = cross?.time != null && cross.point != null && this.config.crosshair.vertLine.labelVisible !== false
+      && finite(minAxisX + cross.point.x) && (minAxisX + cross.point.x) >= minAxisX && (minAxisX + cross.point.x) <= maxAxisX
+      ? (this.config.localization.timeFormatter ? this.config.localization.timeFormatter(cross.time) : new Date(cross.time * 1000).toISOString().slice(0, 16).replace('T', ' '))
+      : null;
+    if (crossText) {
+      ctx.font = `${this.config.layout.fontSize}px ${this.config.layout.fontFamily}`;
+      const cw = Math.min(this.time.width(), ctx.measureText(crossText).width + 14);
+      const cl = clamp(minAxisX + cross.point.x - cw / 2, minAxisX, Math.max(minAxisX, maxAxisX - cw));
+      pillBoxes.push([cl - 2, cl + cw + 2]);
+    }
     for (const series of this.series) {
       if (series.config.visible === false) continue;
       for (const primitive of series.primitives) {
@@ -780,6 +814,9 @@ class Chart {
           ctx.font = '600 10.5px -apple-system, "Segoe UI", Roboto, sans-serif';
           const boxWidth = Math.min(Math.max(40, this.time.width()), ctx.measureText(text).width + 14);
           const left = clamp(x - boxWidth / 2, minAxisX, Math.max(minAxisX, maxAxisX - boxWidth));
+          const right = left + boxWidth;
+          if (pillBoxes.some(([pl, pr]) => left < pr && right > pl)) continue;
+          pillBoxes.push([left - 2, right + 2]);
           ctx.fillStyle = view.backColor?.() || '#2962FF';
           const r = 4, y = 2, h = 23;
           ctx.beginPath();
@@ -793,18 +830,13 @@ class Chart {
       }
     }
     ctx.font = `${this.config.layout.fontSize}px ${this.config.layout.fontFamily}`;
-    const cross = this.crosshair;
-    if (cross?.time != null && this.config.crosshair.vertLine.labelVisible !== false) {
-      const x = this.leftWidth() + cross.point.x;
-      if (finite(x) && x >= this.leftWidth() && x <= this.width - this.rightWidth()) {
-        const formatter = this.config.localization.timeFormatter;
-        const text = formatter ? formatter(cross.time) : new Date(cross.time * 1000).toISOString().slice(0, 16).replace('T', ' ');
-        const boxWidth = Math.min(this.time.width(), ctx.measureText(text).width + 14);
-        const left = clamp(x - boxWidth / 2, this.leftWidth(), this.width - this.rightWidth() - boxWidth);
-        ctx.fillStyle = this.config.crosshair.vertLine.labelBackgroundColor || '#343944';
-        ctx.fillRect(left, 1, boxWidth, 26);
-        ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(text, left + boxWidth / 2, 14);
-      }
+    if (crossText) {
+      const x = minAxisX + cross.point.x;
+      const boxWidth = Math.min(this.time.width(), ctx.measureText(crossText).width + 14);
+      const left = clamp(x - boxWidth / 2, minAxisX, Math.max(minAxisX, maxAxisX - boxWidth));
+      ctx.fillStyle = this.config.crosshair.vertLine.labelBackgroundColor || '#343944';
+      ctx.fillRect(left, 1, boxWidth, 26);
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(crossText, left + boxWidth / 2, 14);
     }
   }
   crosshairParam(event) {
