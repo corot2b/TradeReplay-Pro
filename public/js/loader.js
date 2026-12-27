@@ -117,7 +117,7 @@ export function createLoaderController({
     setStage(1, 'Ready');
     const waitMs = immediate ? 0 : computeLoaderDelay({ elapsedMs: now() - startedAt, minDisplayMs, skip });
     if (waitMs === 0) {
-      if (immediate && skip) removeNow();
+      if (immediate) removeNow();
       else beginExit();
       return;
     }

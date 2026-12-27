@@ -29,56 +29,6 @@ const STRATEGIES_KEY = 'tradereplay.strategies';
 const JOURNAL_KEY = 'tradereplay.journal';
 const ACCOUNTS_KEY = 'tradereplay.mt5Accounts';
 
-const _daysAgoLocal = (days) => {
-  const d = new Date(Date.now() - days * 86400000);
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T00:00`;
-};
-
-const DEFAULT_SESSIONS = [
-  {
-    id: 'default-xau',
-    name: 'GC CHART - NY Replay',
-    symbol: 'YAHOO:GC=F',
-    tf: '15m',
-    balance: 50000,
-    mode: 'backtest',
-    endMode: 'automatic',
-    startDate: _daysAgoLocal(5),
-    strategy: 'Pre Asia liquidity',
-    description: 'Testing liquidity sweeps & FVG continuation on 15m/5m.',
-    createdAt: Date.now() - 86400000 * 3,
-  },
-  {
-    id: 'default-eurusd',
-    name: 'EUR/USD Prop Challenge',
-    symbol: 'YAHOO:EURUSD=X',
-    tf: '15m',
-    balance: 100000,
-    mode: 'prop',
-    endMode: 'automatic',
-    startDate: _daysAgoLocal(5),
-    targetPct: 8,
-    maxDrawdownPct: 10,
-    strategy: 'London Breakout',
-    description: 'Phase 1 Prop Firm rules: 8% target, 10% max drawdown.',
-    createdAt: Date.now() - 86400000 * 2,
-  },
-  {
-    id: 'default-btc',
-    name: 'BTC/USDT Swing Replay',
-    symbol: 'BINANCE:BTCUSDT',
-    tf: '1h',
-    balance: 25000,
-    mode: 'backtest',
-    endMode: 'automatic',
-    startDate: _daysAgoLocal(14),
-    strategy: 'AVWAP + BOS',
-    description: 'High timeframe anchored VWAP trend continuation.',
-    createdAt: Date.now() - 3600000 * 6,
-  },
-];
-
 const DEFAULT_STRATEGIES = [
   { id: 's1', name: 'Pre Asia Liquidity + FVG', rules: 'Sweep of Asia H/L -> 5m CHoCH -> FVG entry with 1:3 RR.' },
   { id: 's2', name: 'AVWAP + Market Structure', rules: 'Anchor VWAP on key swing -> Enter retest on volume spike.' },
@@ -170,7 +120,7 @@ export class BacktestDashboard {
     this.aiStatus = null;
     this.aiMessages = [];
     this.aiBusy = false;
-    this.sessions = loadList(SESSIONS_KEY, DEFAULT_SESSIONS);
+    this.sessions = loadList(SESSIONS_KEY, []);
     this.sessions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     this.reconcileAllSessions();
     this._onCheckpoint = () => this.checkpoint();

@@ -29,7 +29,9 @@ try {
   await bootstrapWorkspaceStorage();
 
   loader.setStage(0.48, 'Checking session');
-  await bootstrapBackend();
+  await bootstrapBackend({
+    onNeedAuth: () => loader.finish({ immediate: true }),
+  });
 
   loader.setStage(0.78, 'Loading charts');
   await importAppWithRetry();

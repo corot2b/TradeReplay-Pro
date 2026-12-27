@@ -349,7 +349,7 @@ const LAYER_ICONS = {
 const LOCK_ICON = '<svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2.5" y="6.2" width="9" height="6" rx="1.4"/><path d="M4.5 6.2V4.5a2.5 2.5 0 0 1 5 0v1.7"/></svg>';
 const RESET_ICON = '<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5a4.5 4.5 0 1 1 1 3.3M2.5 3.5v3h3"/></svg>';
 const PALETTE_GRADIENTS = {
-  thermal: 'linear-gradient(90deg, #0b1620 0%, #0d5e5f 28%, #34b566 54%, #eec424 80%, #f04824 100%)',
+  thermal: 'linear-gradient(90deg, #040914 0%, #0c5c96 28%, #26b2e0 48%, #caf0ff 64%, #ffe048 78%, #ff7614 90%, #cc1212 100%)',
   plasma:  'linear-gradient(90deg, #160926 0%, #4e1f7d 30%, #b82f8a 62%, #f0923e 86%, #ffe88a 100%)',
   arctic:  'linear-gradient(90deg, #091326 0%, #155898 34%, #28c8de 66%, #ffd658 100%)',
 };

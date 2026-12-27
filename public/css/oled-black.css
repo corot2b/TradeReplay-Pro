@@ -1071,12 +1071,15 @@ html:not([data-theme="light"]) .auth-overlay {
   justify-content: flex-end;
   border-right: 1px solid #1F242D;
 }
-.auth-video-canvas {
+.auth-video-canvas,
+.auth-video-el {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   display: block;
+  object-fit: cover;
+  object-position: center;
 }
 .auth-media-scrim {
   position: absolute;
@@ -1183,6 +1186,7 @@ html:not([data-theme="light"]) .auth-overlay {
     border-bottom: 1px solid #1F242D;
   }
   .auth-media-copy { padding: 14px 16px; }
+  .auth-media-top { right: 54px; }
   .auth-media-copy h3 { font-size: 16px; }
   .auth-media-copy p { font-size: 12px; }
   .auth-pane { padding: 20px 18px 20px; }

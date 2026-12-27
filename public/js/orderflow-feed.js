@@ -830,7 +830,7 @@ export class OrderFlowFeed {
     const restBase = isFutures ? BINANCEF_REST : BINANCE_REST;
     const depthPath = isFutures
       ? `/fapi/v1/depth?symbol=${encodeURIComponent(sym)}&limit=1000`
-      : `/api/v3/depth?symbol=${encodeURIComponent(sym)}&limit=1000`;
+      : `/api/v3/depth?symbol=${encodeURIComponent(sym)}&limit=5000`;
 
     const book = { bids: new Map(), asks: new Map(), ctVal: 1, lastUpdateId: 0, ok: false };
     this.books.binance = book;

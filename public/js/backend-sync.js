@@ -3,7 +3,6 @@
 
 import { apiUrl, dataMode, effectiveApiBase, isRemoteServer, reprobeDataMode, settings } from './env.js';
 import { esc, runFlushHooks } from './util.js';
-import { mountAuthVideo } from './auth-video.js';
 
 const AUTH_TOKEN_KEY = 'tradereplay.authToken';
 const AUTH_BASE_KEY = 'tradereplay.authBase';
@@ -448,7 +447,10 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
       if (closed) return;
       closed = true;
       document.removeEventListener('keydown', onEsc);
-      try { videoCtrl?.destroy(); } catch {}
+      try {
+        videoCtrl?.pause?.();
+        if (videoCtrl) { videoCtrl.removeAttribute('src'); videoCtrl.load?.(); }
+      } catch {}
       videoCtrl = null;
       wrap.remove();
       resolve(result);
@@ -466,14 +468,25 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
     });
 
     const mountVideoPanel = () => {
-      try { videoCtrl?.destroy(); } catch {}
-      const canvas = wrap.querySelector('.auth-video-canvas');
-      if (!canvas) return;
-      videoCtrl = mountAuthVideo(canvas, mode);
+      try { videoCtrl?.pause?.(); } catch {}
+      const video = wrap.querySelector('.auth-video-el');
+      if (!video) return;
+      videoCtrl = video;
+      video.muted = true;
+      const playPromise = video.play?.();
+      if (playPromise && typeof playPromise.catch === 'function') playPromise.catch(() => {});
       const toggleBtn = wrap.querySelector('.auth-video-toggle');
+      const syncLabel = () => { if (toggleBtn) toggleBtn.textContent = video.paused ? 'Play' : 'Pause'; };
+      video.addEventListener('play', syncLabel);
+      video.addEventListener('pause', syncLabel);
       toggleBtn?.addEventListener('click', () => {
-        const isPlaying = videoCtrl?.togglePlay();
-        toggleBtn.textContent = isPlaying ? 'Pause' : 'Play';
+        if (video.paused) {
+          const p = video.play?.();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } else {
+          video.pause();
+        }
+        syncLabel();
       });
     };
 
@@ -483,14 +496,14 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
       const mediaSub = isSignup
         ? 'Create your profile to save sessions, replay charts, analytics, and journal entries across every visit.'
         : 'Sign in to access your synced backtesting sessions, drawings, performance metrics, and trade journal.';
-      const badgeText = isSignup ? 'NEW PROFILE · ANIMATED PREVIEW' : 'SECURE SIGN IN · LIVE PREVIEW';
+      const badgeText = isSignup ? 'NEW PROFILE' : 'SECURE SIGN IN';
 
       if (offline) {
         wrap.innerHTML = `
           <div class="auth-card auth-split-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
             <button type="button" class="auth-close-x" data-auth-close aria-label="Close">×</button>
             <div class="auth-media">
-              <canvas class="auth-video-canvas" aria-hidden="true"></canvas>
+              <video class="auth-video-el" src="assets/videos/auth-bg.mp4" autoplay muted loop playsinline preload="auto" aria-hidden="true"></video>
               <div class="auth-media-scrim" aria-hidden="true"></div>
               <div class="auth-media-top">
                 <span class="auth-live-badge"><span class="auth-live-dot"></span><span>${badgeText}</span></span>
@@ -577,7 +590,7 @@ function showAuthGate({ remoteServer = false, baseUrl = '', serverOffline = fals
         <div class="auth-card auth-split-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
           <button type="button" class="auth-close-x" data-auth-close aria-label="Close">×</button>
           <div class="auth-media">
-            <canvas class="auth-video-canvas" aria-hidden="true"></canvas>
+            <video class="auth-video-el" src="assets/videos/auth-bg.mp4" autoplay muted loop playsinline preload="auto" aria-hidden="true"></video>
             <div class="auth-media-scrim" aria-hidden="true"></div>
             <div class="auth-media-top">
               <span class="auth-live-badge"><span class="auth-live-dot ${isSignup ? 'signup' : ''}"></span><span>${badgeText}</span></span>
@@ -714,7 +727,7 @@ function attachQuitFlushListeners() {
   window.addEventListener('beforeunload', () => flushBackendSync({ beacon: true }));
 }
 
-export async function bootstrapBackend() {
+export async function bootstrapBackend({ onNeedAuth } = {}) {
   if (initialized) return currentUser;
   initialized = true;
   const mode = await dataMode();
@@ -726,8 +739,29 @@ export async function bootstrapBackend() {
   const me = await jsonReq('api/auth/me');
   if (!me.ok || !me.data?.authenticated) {
     if (readAuthToken()) saveAuthToken('');
-    serverEnabled = false;
-    return null;
+    let skipped = false;
+    try { skipped = sessionStorage.getItem(SKIP_AUTH_KEY) === '1'; } catch {}
+    if (skipped) {
+      serverEnabled = false;
+      return null;
+    }
+    // Dismiss the boot splash before displaying the login/signup gate (loader z-index is higher than auth overlay).
+    try { onNeedAuth?.(); } catch {}
+    let hadAccount = false;
+    try { hadAccount = Boolean(localStorage.getItem('tradereplay.hadAccount')); } catch {}
+    const user = await showAuthGate({
+      remoteServer: remote,
+      baseUrl,
+      serverOffline: false,
+      initialMode: hadAccount ? 'login' : 'signup',
+    });
+    if (!user) {
+      try { sessionStorage.setItem(SKIP_AUTH_KEY, '1'); } catch {}
+      serverEnabled = false;
+      return null;
+    }
+    currentUser = user;
+    serverEnabled = true;
   } else {
     currentUser = me.data.user;
   }

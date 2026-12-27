@@ -66,6 +66,7 @@ const MIME = {
   '.ttf': 'font/ttf',
   '.wasm': 'application/wasm',
   '.wav': 'audio/wav',
+  '.mp4': 'video/mp4',
 };
 
 export const SCRIPT_WORKER_CSP = "default-src 'none'; script-src 'self' 'unsafe-eval'";
@@ -1694,7 +1695,7 @@ async function serveFile(filePath, res, req = null) {
     const s = await stat(filePath);
     if (!s.isFile()) throw new Error('not a file');
     const ext = path.extname(filePath).toLowerCase();
-    const isMedia = ext === '.jpg' || ext === '.jpeg' || ext === '.webp' || ext === '.png' || ext === '.woff2' || ext === '.woff';
+    const isMedia = ext === '.jpg' || ext === '.jpeg' || ext === '.webp' || ext === '.png' || ext === '.woff2' || ext === '.woff' || ext === '.mp4';
     const isAsset = ext === '.js' || ext === '.mjs' || ext === '.css' || ext === '.svg' || ext === '.ico';
     const etag = `W/"${s.size.toString(16)}-${Math.floor(s.mtimeMs).toString(16)}"`;
     const cacheControl = isMedia
