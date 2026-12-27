@@ -71,19 +71,19 @@ Watch a 23-second walkthrough of **Backframe** — redesigned **Dark & Light Tra
 Click the **Heatmap** button right beside the dual-candlestick chart-type selector to toggle institutional order-flow overlays directly on the chart—without leaving the workspace or needing any API keys.
 
 <div align="center">
-  <img src="docs/assets/heatmap-orderflow-replay.jpg" alt="Backframe Bar Replay on EXNESS:XAUUSD 5m showing Bookmap-style thermal liquidity heatmap bands, whale trade bubbles, stop-hunt levels, and DOM Replay Est ladder" width="100%" />
-  <br /><sub><b>XAUUSD 5m Bar Replay (Combo Preset)</b> — causal Bookmap-style liquidity bands, whale trade bubbles, stop-hunt levels, and floating <code>DOM · REPLAY EST</code> ladder</sub>
+  <img src="docs/assets/heatmap-orderflow-replay.jpg" alt="Backframe Bar Replay on XAUUSDT.P 1H showing thermal liquidity heatmap bands, whale trade bubbles, stop-hunt pools, real historical delta strip, depth bars, and matte DOM Replay est. ladder" width="100%" />
+  <br /><sub><b>XAUUSDT.P 1H Bar Replay (All Preset)</b> — causal Bookmap-style thermal bands, translucent trade bubbles, <code>BSL</code>/<code>SSL</code>/<code>EQL</code> stop pools, real historical <code>DELTA · REAL</code> strip, right-edge depth bars, and matte <code>DOM · Replay est.</code> ladder</sub>
 </div>
 
 <br />
 
 <div align="center">
-  <img src="docs/assets/heatmap-orderflow-menu.jpg" alt="Backframe Heatmap and Order Flow dropdown menu showing ZERO-LOOKAHEAD Anti-Cheat Locked status, presets, layer toggles, Binance/Bybit/OKX venues, palettes, and live OI/CVD metrics" width="100%" />
-  <br /><sub><b>Heatmap &amp; Order Flow Popover</b> — <code>ZERO-LOOKAHEAD</code> Anti-Cheat lock, 1-click presets, layer toggles, venue counts, palette/opacity/contrast controls, and OI / L&amp;S / CVD metrics</sub>
+  <img src="docs/assets/heatmap-orderflow-menu.jpg" alt="Backframe monochrome Heatmap popover showing Bar 1946 Real Delta lock chip, segmented presets, layer toggles, gradient palette swatches, venue counts, hairline sliders, and Bid/Ask imbalance bar" width="100%" />
+  <br /><sub><b>Heatmap Popover (Monochrome OLED)</b> — segmented <code>Off</code> / <code>Depth</code> / <code>Liq</code> / <code>Flow</code> / <code>All</code> presets, quiet <code>Bar 1946 · Real Δ</code> lock chip, gradient palette swatches, venue counts, hairline sliders, and Bid/Ask imbalance bar</sub>
 </div>
 
 ### Overlays & Controls
-- **1-click presets:** `Off`, `Liquidity`, `Liquidation`, `Order Flow`, `Combo`.
+- **Segmented presets:** `Off`, `Depth`, `Liq`, `Flow`, `All`.
 - **Independent layers:**
   - **Liquidity Heatmap** — horizontal Bookmap-style resting bid/ask walls rendered behind candles (`Thermal`, `Plasma`, and `Arctic` palettes) with optional right-edge **Depth Bars**.
   - **Liquidation Heatmap** — isolated-margin (`5x`–`100x`) liquidation clusters weighted by Open Interest, Long/Short ratios, and funding, plus live forced-liquidation print markers (`!forceOrder@arr`).
@@ -106,7 +106,7 @@ Entering **Bar Replay** automatically enables **Anti-Cheat Lock** so backtesting
 - **Live feeds hard-stopped:** all live exchange WebSockets shut down immediately while replaying.
 - **Strict causal firewall (`enforceCausalBars`):** every heatmap column, swept wall, liquidation cluster, bubble, delta bar, and DOM snapshot only reads candles with `time <= currentReplayBar`. Walls cut off cleanly on the exact candle that sweeps them.
 - **Clipped real history:** when the symbol and replay date exist on Binance Futures, historical taker buy/sell delta (`kline[9]`) and Open Interest (`openInterestHist`) are fetched with `endTime <= replay.clock` and hard-filtered so no future or incomplete closing candles enter the chart.
-- **Visible audit badge:** displays the **Anti-Cheat Locked** (`ZERO-LOOKAHEAD`) status banner inside the **Heatmap** menu.
+- **Visible audit badge:** displays the quiet `Bar N · Real Δ` / `Causal` lock chip inside the **Heatmap** popover (hover for the full blocked-record count).
 
 > **Data note:** Free centralized order books do not exist for OTC spot gold/FX banks or multi-year historical L2 archives. Live spot/FX heatmaps use real crypto-perpetual liquidity (`XAUUSDT`, `EURUSDUSDC`, etc.) as a basis-aligned proxy, and replay resting depth walls/DOM ladders are causal reconstructions derived strictly from bars `<= currentBar`.
 

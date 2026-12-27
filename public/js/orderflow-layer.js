@@ -27,14 +27,14 @@ function buildLut(stops) {
 }
 
 export const HEAT_PALETTES = {
-  // Matches reference Image 2: deep slate/teal -> bright emerald/lime -> gold -> orange -> blazing red
+  // Bookmap-style thermal ramp with clean near-black floor so empty levels keep candles razor-sharp
   thermal: buildLut([
-    [0.00, 10,  22,  32],
-    [0.20, 10,  78,  86],
-    [0.42, 34, 178,  96],
-    [0.64, 184, 232, 44],
-    [0.82, 255, 194, 24],
-    [1.00, 255,  72, 24],
+    [0.00, 6,   10,  16],
+    [0.24, 10,  64,  72],
+    [0.48, 30, 166,  92],
+    [0.72, 206, 208, 38],
+    [0.88, 248, 152, 28],
+    [1.00, 240,  64, 34],
   ]),
   // Matches reference Image 3 (Flowdepth): obsidian violet -> plum -> magenta -> gold
   plasma: buildLut([
@@ -361,11 +361,20 @@ export class OrderFlowLayer {
       for (const [p, usd] of cols[0].asks) if (p + step >= bounds.lo && p - step <= bounds.hi) paintRect(0, firstX + 1, p, usd, 0.55);
     }
 
-    // Extend CURRENT replay bar's resting book across the right side up to the depth histogram
+    // Extend CURRENT replay bar's resting book softly right up to the depth histogram
     if (plotW > lastRightX + 1) {
       const extW = plotW - lastRightX;
-      for (const r of latest.bids) if (r.p + step >= bounds.lo && r.p - step <= bounds.hi) paintRect(lastRightX, extW, r.p, r.usd, 0.95);
-      for (const r of latest.asks) if (r.p + step >= bounds.lo && r.p - step <= bounds.hi) paintRect(lastRightX, extW, r.p, r.usd, 0.95);
+      for (const r of latest.bids) if (r.p + step >= bounds.lo && r.p - step <= bounds.hi) paintRect(lastRightX, extW, r.p, r.usd, 0.56);
+      for (const r of latest.asks) if (r.p + step >= bounds.lo && r.p - step <= bounds.hi) paintRect(lastRightX, extW, r.p, r.usd, 0.56);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(Math.round(lastRightX) + 0.5, 0);
+      ctx.lineTo(Math.round(lastRightX) + 0.5, mediaSize.height);
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -658,28 +667,28 @@ export class OrderFlowLayer {
       const y = this._priceCoord(tr.chartPrice);
       if (y == null) continue;
 
-      const ratio = Math.min(1.6, Math.sqrt((tr.usd - minShow) / (p98 - minShow)));
-      const r = 4 + ratio * 15;
-      const grad = ctx.createRadialGradient(x - r * 0.28, y - r * 0.28, r * 0.1, x, y, r);
+      const ratio = Math.min(1.5, Math.sqrt((tr.usd - minShow) / (p98 - minShow)));
+      const r = 4 + ratio * 13;
+      const grad = ctx.createRadialGradient(x - r * 0.25, y - r * 0.25, r * 0.1, x, y, r);
       if (tr.isBuy) {
-        grad.addColorStop(0, 'rgba(134, 239, 172, 0.88)');
-        grad.addColorStop(0.55, 'rgba(16, 185, 129, 0.62)');
-        grad.addColorStop(1, 'rgba(6, 78, 59, 0.26)');
+        grad.addColorStop(0, 'rgba(74, 222, 128, 0.58)');
+        grad.addColorStop(0.65, 'rgba(16, 185, 129, 0.42)');
+        grad.addColorStop(1, 'rgba(6, 78, 59, 0.18)');
       } else {
-        grad.addColorStop(0, 'rgba(253, 164, 175, 0.88)');
-        grad.addColorStop(0.55, 'rgba(244, 63, 94, 0.62)');
-        grad.addColorStop(1, 'rgba(136, 19, 55, 0.26)');
+        grad.addColorStop(0, 'rgba(251, 113, 133, 0.58)');
+        grad.addColorStop(0.65, 'rgba(244, 63, 94, 0.42)');
+        grad.addColorStop(1, 'rgba(136, 19, 55, 0.18)');
       }
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fillStyle = grad;
       ctx.fill();
-      ctx.strokeStyle = tr.isBuy ? 'rgba(52, 211, 153, 0.9)' : 'rgba(251, 113, 133, 0.9)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = tr.isBuy ? 'rgba(74, 222, 128, 0.72)' : 'rgba(251, 113, 133, 0.72)';
+      ctx.lineWidth = 0.9;
       ctx.stroke();
 
-      if (r >= 13) {
-        ctx.fillStyle = '#F8FAFC';
+      if (r >= 12) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
         ctx.fillText(fmtUsdCompact(tr.usd), x, y);
       }
     }

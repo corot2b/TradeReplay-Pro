@@ -305,7 +305,7 @@ export class OrderFlowController {
     const prec = this.view.effectivePrecision?.() ?? this.view.meta?.precision ?? 2;
 
     const rowHtml = (r, side) => {
-      const pct = Math.max(3, Math.round((r.usd / maxUsd) * 100));
+      const pct = Math.max(2, Math.round((r.usd / maxUsd) * 100));
       return `<div class="of-dom-row is-${side}">
         <span class="of-dom-bar" style="width:${pct}%"></span>
         <span class="of-dom-p">${fixed(r.p, prec)}</span>
@@ -314,14 +314,15 @@ export class OrderFlowController {
     };
 
     const spread = (book.asks[0]?.p && book.bids[0]?.p) ? fixed(Math.max(0, book.asks[0].p - book.bids[0].p), prec) : '—';
-    const title = inReplay ? 'DOM · REPLAY EST' : `DOM · ${esc(this.feed.target.label)}`;
+    const title = inReplay ? 'DOM · Replay est.' : `DOM · ${esc(this.feed.target.label)}`;
     el.innerHTML = `
       <div class="of-dom-hdr">
         <span>${title}</span>
         <button type="button" data-of-dom-close aria-label="Close DOM">×</button>
       </div>
+      <div class="of-dom-cols"><span>Price</span><span>Size</span></div>
       <div class="of-dom-list">${asks.map((r) => rowHtml(r, 'ask')).join('')}</div>
-      <div class="of-dom-mid">${fixed(book.mid, prec)} <span>spr ${spread}</span></div>
+      <div class="of-dom-mid">${fixed(book.mid, prec)} <span>${spread}</span></div>
       <div class="of-dom-list">${bids.map((r) => rowHtml(r, 'bid')).join('')}</div>
     `;
   }
@@ -337,6 +338,21 @@ export class OrderFlowController {
     this._domEl = null;
   }
 }
+
+const LAYER_ICONS = {
+  liquidity:   '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 4h12M2 8h8M2 12h10"/></svg>',
+  liquidation: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8l1-5.5z"/></svg>',
+  bubbles:     '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.5" cy="9.5" r="3"/><circle cx="11" cy="5.5" r="2"/></svg>',
+  delta:       '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3 8v4M6.5 5v3M10 8v5M13 3.5V8M1.5 8h13"/></svg>',
+  zones:       '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 4.5h12M2 11.5h12" stroke-dasharray="2.5 2"/><rect x="3" y="6.5" width="10" height="3" rx="0.6" opacity="0.45" fill="currentColor" stroke="none"/></svg>',
+};
+const LOCK_ICON = '<svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2.5" y="6.2" width="9" height="6" rx="1.4"/><path d="M4.5 6.2V4.5a2.5 2.5 0 0 1 5 0v1.7"/></svg>';
+const RESET_ICON = '<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5a4.5 4.5 0 1 1 1 3.3M2.5 3.5v3h3"/></svg>';
+const PALETTE_GRADIENTS = {
+  thermal: 'linear-gradient(90deg, #0b1620 0%, #0d5e5f 28%, #34b566 54%, #eec424 80%, #f04824 100%)',
+  plasma:  'linear-gradient(90deg, #160926 0%, #4e1f7d 30%, #b82f8a 62%, #f0923e 86%, #ffe88a 100%)',
+  arctic:  'linear-gradient(90deg, #091326 0%, #155898 34%, #28c8de 66%, #ffd658 100%)',
+};
 
 // ---------------- Topbar Dropdown Popover Controller ----------------
 
@@ -364,39 +380,36 @@ export function initOrderFlowMenu({ button, menu, getView }) {
     const s = ctrl.summary();
     const vm = ctrl.feed.venueMeta;
 
-    const statusBadge = s.inReplay
-      ? '<span class="of-pill is-shield">ZERO-LOOKAHEAD</span>'
+    const statusTip = s.inReplay
+      ? `Zero-lookahead lock active · Live feeds stopped · ${s.usesRealDelta ? 'Real historical delta' : 'Causal bar estimate'}${s.usesRealOi ? ' + real OI' : ''} · ${s.leaksBlocked} future records blocked`
       : s.status === 'live'
-        ? `<span class="of-pill is-live">LIVE · ${esc(s.target.label)}${s.target.isProxy ? ' (proxy)' : ''}</span>`
+        ? `Live public order book · ${s.target.label}${s.target.isProxy ? ' (proxy)' : ''}${s.basisDisplay ? ` · basis ${s.basisDisplay}` : ''}`
+        : 'Chart-derived structural liquidity';
+
+    const statusBadge = s.inReplay
+      ? `<span class="of-pill is-replay" title="${esc(statusTip)}">${LOCK_ICON}<span>Bar ${s.replayBar} · ${s.usesRealDelta ? 'Real Δ' : 'Causal'}</span></span>`
+      : s.status === 'live'
+        ? `<span class="of-pill is-live" title="${esc(statusTip)}"><i class="of-dot is-live"></i><span>${esc(s.target.label)}</span></span>`
         : s.status === 'connecting'
-          ? '<span class="of-pill is-busy">Connecting…</span>'
-          : '<span class="of-pill is-est">Structural (Chart)</span>';
+          ? '<span class="of-pill is-busy"><i class="of-dot is-busy"></i><span>Connecting</span></span>'
+          : `<span class="of-pill" title="${esc(statusTip)}"><span>Chart</span></span>`;
 
-    const antiCheatBanner = s.inReplay
-      ? `<div class="of-anticheat-banner">
-          <b>Anti-Cheat Locked · Bar #${s.replayBar}</b>
-          <span>Live feeds stopped. Every wall, bubble, delta &amp; liquidation only sees candles &le; current replay bar (${s.usesRealDelta ? 'REAL historical Δ' : 'causal estimate'}${s.usesRealOi ? ' + REAL OI' : ''}, ${s.leaksBlocked} future records blocked).</span>
-        </div>`
-      : '';
-
-    const toggleRow = (key, title, desc) => `
-      <button type="button" class="of-toggle-row ${cfg[key] ? 'on' : ''}" data-of-toggle="${key}" role="switch" aria-checked="${cfg[key]}">
-        <div class="of-toggle-copy">
-          <b>${title}</b>
-          <span>${desc}</span>
-        </div>
+    const toggleRow = (key, label, tip) => `
+      <button type="button" class="of-toggle-row ${cfg[key] ? 'on' : ''}" data-of-toggle="${key}" role="switch" aria-checked="${cfg[key]}" title="${esc(tip)}">
+        <span class="of-row-icon">${LAYER_ICONS[key] || ''}</span>
+        <span class="of-row-label">${label}</span>
         <span class="of-switch"><i></i></span>
       </button>`;
 
     const presetBtn = (id, label, isOn) =>
-      `<button type="button" class="of-chip ${isOn ? 'on' : ''}" data-of-preset="${id}">${label}</button>`;
+      `<button type="button" class="of-seg-btn ${isOn ? 'on' : ''}" data-of-preset="${id}">${label}</button>`;
 
-    const venueChip = (key, label) => {
+    const venueChip = (key, shortName) => {
       const m = vm[key];
       const dot = m?.ok ? 'is-live' : cfg.venues[key] && s.target.venues?.[key] ? 'is-busy' : '';
       const sub = m?.ok ? `${m.levels}` : '';
-      return `<button type="button" class="of-chip of-venue-chip ${cfg.venues[key] ? 'on' : ''}" data-of-venue="${key}">
-        <span class="of-dot ${dot}"></span>${label}${sub ? ` <small>${sub}</small>` : ''}
+      return `<button type="button" class="of-chip of-venue-chip ${cfg.venues[key] ? 'on' : ''}" data-of-venue="${key}" title="${key}">
+        <i class="of-dot ${dot}"></i><span>${shortName}</span>${sub ? `<small>${sub}</small>` : ''}
       </button>`;
     };
 
@@ -405,79 +418,96 @@ export function initOrderFlowMenu({ button, menu, getView }) {
     const isFlow = cfg.liquidity && !cfg.liquidation && cfg.bubbles && cfg.delta && !cfg.zones;
     const isCombo = cfg.liquidity && cfg.liquidation && cfg.bubbles && cfg.delta && cfg.zones;
 
+    const bidPct = s.imbal;
+    const askPct = 100 - s.imbal;
+
     menu.innerHTML = `
       <div class="of-pop-hdr">
-        <div class="of-pop-title">Heatmap &amp; Order Flow</div>
+        <div class="of-pop-title">Heatmap</div>
         ${statusBadge}
       </div>
-      ${antiCheatBanner}
 
-      <div class="of-presets">
+      <div class="of-seg" role="group" aria-label="Presets">
         ${presetBtn('off', 'Off', !s.active)}
-        ${presetBtn('liquidity', 'Liquidity', isLiqOnly)}
-        ${presetBtn('liquidation', 'Liquidation', isLiqdOnly)}
-        ${presetBtn('orderflow', 'Order Flow', isFlow)}
-        ${presetBtn('combo', 'Combo', isCombo)}
+        ${presetBtn('liquidity', 'Depth', isLiqOnly)}
+        ${presetBtn('liquidation', 'Liq', isLiqdOnly)}
+        ${presetBtn('orderflow', 'Flow', isFlow)}
+        ${presetBtn('combo', 'All', isCombo)}
       </div>
 
       <div class="of-section">
-        ${toggleRow('liquidity', 'Liquidity Heatmap', 'Resting bid/ask walls behind candles')}
-        ${toggleRow('liquidation', 'Liquidation Heatmap', 'OI &amp; leverage cluster magnets')}
-        ${toggleRow('bubbles', 'Trade Bubbles', 'Aggressive whale buy/sell prints')}
-        ${toggleRow('delta', 'Candle Delta Strip', 'Real taker buy minus sell volume')}
-        ${toggleRow('zones', 'Stop-Hunt Zones', 'EQH/EQL stop pools &amp; unfilled FVGs')}
+        ${toggleRow('liquidity', 'Liquidity map', 'Resting bid/ask depth behind candles')}
+        ${toggleRow('liquidation', 'Liquidations', 'OI & leverage liquidation clusters')}
+        ${toggleRow('bubbles', 'Trade bubbles', 'Large aggressive buy/sell prints')}
+        ${toggleRow('delta', 'Delta strip', 'Net taker buy minus sell volume')}
+        ${toggleRow('zones', 'Stop zones', 'EQH/EQL stop pools & unfilled FVGs')}
       </div>
 
       <div class="of-inline-toggles">
-        <button type="button" class="of-chip ${cfg.sideBars ? 'on' : ''}" data-of-toggle="sideBars">Depth Bars</button>
-        <button type="button" class="of-chip ${cfg.domLadder ? 'on' : ''}" data-of-toggle="domLadder">DOM Ladder</button>
-        <button type="button" class="of-chip ${cfg.basisAlign ? 'on' : ''}" data-of-toggle="basisAlign" title="Shift proxy feed prices (e.g. XAUUSDT) to match spot chart price">Auto Basis</button>
+        <button type="button" class="of-chip ${cfg.sideBars ? 'on' : ''}" data-of-toggle="sideBars" title="Right-edge resting depth bars">Depth bars</button>
+        <button type="button" class="of-chip ${cfg.domLadder ? 'on' : ''}" data-of-toggle="domLadder" title="Floating order-book ladder">DOM</button>
+        <button type="button" class="of-chip ${cfg.basisAlign ? 'on' : ''}" data-of-toggle="basisAlign" title="Align proxy perp prices to chart price">Basis</button>
       </div>
 
-      <div class="of-group-row">
-        <span class="of-lbl">Venues</span>
-        <div class="of-chips">
-          ${venueChip('binance', 'Binance')}
-          ${venueChip('bybit', 'Bybit')}
-          ${venueChip('okx', 'OKX')}
+      <div class="of-controls">
+        <div class="of-group-row">
+          <span class="of-lbl">Venues</span>
+          <div class="of-chips">
+            ${venueChip('binance', 'BN')}
+            ${venueChip('bybit', 'BY')}
+            ${venueChip('okx', 'OKX')}
+          </div>
         </div>
-      </div>
 
-      <div class="of-group-row">
-        <span class="of-lbl">Palette</span>
-        <div class="of-chips">
-          ${['thermal', 'plasma', 'arctic'].map((p) =>
-            `<button type="button" class="of-chip ${cfg.palette === p ? 'on' : ''}" data-of-palette="${p}">${p[0].toUpperCase() + p.slice(1)}</button>`
-          ).join('')}
+        <div class="of-group-row">
+          <span class="of-lbl">Palette</span>
+          <div class="of-chips">
+            ${['thermal', 'plasma', 'arctic'].map((p) =>
+              `<button type="button" class="of-chip of-pal-chip ${cfg.palette === p ? 'on' : ''}" data-of-palette="${p}" title="${p[0].toUpperCase() + p.slice(1)}">
+                <i class="of-swatch" style="background:${PALETTE_GRADIENTS[p]}"></i>
+                <span>${p[0].toUpperCase() + p.slice(1)}</span>
+              </button>`
+            ).join('')}
+          </div>
+        </div>
+
+        <div class="of-group-row">
+          <span class="of-lbl">Grid</span>
+          <div class="of-chips">
+            ${['auto', 'fine', 'coarse'].map((d) =>
+              `<button type="button" class="of-chip ${cfg.binDensity === d ? 'on' : ''}" data-of-density="${d}">${d[0].toUpperCase() + d.slice(1)}</button>`
+            ).join('')}
+            <button type="button" class="of-chip of-icon-chip" data-of-clear title="Reset rolling buffer">${RESET_ICON}</button>
+          </div>
         </div>
       </div>
 
       <div class="of-sliders">
         <label>
-          <span>Opacity <b>${cfg.opacity}%</b></span>
+          <span class="of-sl-hdr"><em>Opacity</em><b>${cfg.opacity}%</b></span>
           <input type="range" min="15" max="95" step="1" value="${cfg.opacity}" data-of-slider="opacity">
         </label>
         <label>
-          <span>Contrast <b>${cfg.contrast}%</b></span>
+          <span class="of-sl-hdr"><em>Contrast</em><b>${cfg.contrast}%</b></span>
           <input type="range" min="50" max="250" step="5" value="${cfg.contrast}" data-of-slider="contrast">
         </label>
       </div>
 
-      <div class="of-group-row">
-        <span class="of-lbl">Rows</span>
-        <div class="of-chips">
-          ${['auto', 'fine', 'coarse'].map((d) =>
-            `<button type="button" class="of-chip ${cfg.binDensity === d ? 'on' : ''}" data-of-density="${d}">${d[0].toUpperCase() + d.slice(1)}</button>`
-          ).join('')}
-          <button type="button" class="of-chip of-clear" data-of-clear title="Reset rolling depth buffer">Reset</button>
-        </div>
-      </div>
-
       <div class="of-metrics">
-        <div><small>Book Bid / Ask</small><span><b class="of-bid">${fmtUsdCompact(s.totBid)}</b> / <b class="of-ask">${fmtUsdCompact(s.totAsk)}</b> (${s.imbal}% B)</span></div>
-        <div><small>Open Interest</small><span>${s.oiUsd > 0 ? fmtUsdCompact(s.oiUsd) : '—'}</span></div>
-        <div><small>Long / Short</small><span>${s.oiUsd > 0 ? `${s.longPct}% / ${100 - s.longPct}%` : '—'}</span></div>
-        <div><small>Funding · CVD</small><span>${s.oiUsd > 0 ? `${s.fundingBps >= 0 ? '+' : ''}${s.fundingBps.toFixed(4)}%` : '—'} · ${s.cvdUsd >= 0 ? '+' : '-'}${fmtUsdCompact(Math.abs(s.cvdUsd))}</span></div>
+        <div class="of-imbal-head">
+          <span class="of-bid">${s.inReplay ? '~' : ''}${fmtUsdCompact(s.totBid)}</span>
+          <span class="of-imbal-mid">${bidPct}% / ${askPct}%</span>
+          <span class="of-ask">${s.inReplay ? '~' : ''}${fmtUsdCompact(s.totAsk)}</span>
+        </div>
+        <div class="of-imbal-track" aria-hidden="true">
+          <i class="is-bid" style="width:${bidPct}%"></i>
+          <i class="is-ask" style="width:${askPct}%"></i>
+        </div>
+        <div class="of-stat-grid">
+          <div><small>OI</small><b>${s.oiUsd > 0 ? fmtUsdCompact(s.oiUsd) : '—'}</b></div>
+          <div><small>L / S</small><b>${s.oiUsd > 0 ? `${s.longPct}/${100 - s.longPct}` : '—'}</b></div>
+          <div><small>CVD</small><b class="${s.cvdUsd >= 0 ? 'of-bid' : 'of-ask'}">${s.cvdUsd >= 0 ? '+' : '-'}${fmtUsdCompact(Math.abs(s.cvdUsd))}</b></div>
+        </div>
       </div>
     `;
   };
@@ -486,7 +516,7 @@ export function initOrderFlowMenu({ button, menu, getView }) {
     const rawRect = button.getBoundingClientRect();
     const anchor = rawRect.width > 0 ? button : (document.getElementById('more-btn') || button);
     const r = anchor.getBoundingClientRect();
-    const mw = Math.min(340, window.innerWidth - 16);
+    const mw = Math.min(324, window.innerWidth - 16);
     const left = Math.max(8, Math.min(r.left, window.innerWidth - mw - 8));
     menu.style.left = `${left}px`;
     menu.style.top = `${Math.max(48, r.bottom + 6)}px`;
