@@ -1036,11 +1036,7 @@ export class ChartView {
         if (hit) {
           if (prevTap && prevTap.id === hit && now - prevTap.at < 400) {
             this._lastDrawTap = null;
-            if (this.drawings.selectedId !== hit) {
-              this.drawings.select(hit);
-            } else {
-              this.openPointEditorFor(this.drawings.selected, { x: e.clientX, y: e.clientY });
-            }
+            this.drawings.select(hit);
           } else {
             this._lastDrawTap = { id: hit, at: now };
           }
@@ -1081,13 +1077,9 @@ export class ChartView {
       const id = this.drawings.hitTest(p.x, p.y, 18);
       if (!id) return;
       e.preventDefault();
-      // First double-click selects the drawing so you can move it freely;
-      // double-clicking an already-selected drawing opens its editor modal.
-      if (this.drawings.selectedId !== id) {
-        this.drawings.select(id);
-        return;
-      }
-      this.openPointEditorFor(this.drawings.selected, { x: e.clientX, y: e.clientY });
+      e.stopPropagation();
+      // Double-click selects the drawing ONLY; open settings via the gear button on the drawing toolbar.
+      this.drawings.select(id);
     });
     this.chartEl.addEventListener('click', (e) => {
       const start = down;

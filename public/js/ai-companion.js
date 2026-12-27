@@ -2250,7 +2250,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   }
 
   let greetHideTimer = null;
-  function showGreetingBubble(text, { force = false, transientMs = 0 } = {}) {
+  function showGreetingBubble(text, { force = false, transientMs = 4500 } = {}) {
     const clean = cleanPlainGreeting(text);
     if (!clean || state.open || (!force && state.greetDismissed)) return;
     clearTimeout(greetHideTimer);
@@ -2260,6 +2260,7 @@ export function initAiCompanion({ getContext, runAction } = {}) {
     updateDot();
     if (transientMs > 0) {
       greetHideTimer = setTimeout(() => {
+        greetHideTimer = null;
         if (!state.open) greetEl.hidden = true;
       }, transientMs);
     }
@@ -2335,6 +2336,8 @@ export function initAiCompanion({ getContext, runAction } = {}) {
   });
   greetX.addEventListener('click', (e) => {
     e.stopPropagation();
+    clearTimeout(greetHideTimer);
+    greetHideTimer = null;
     state.greetDismissed = true;
     greetEl.hidden = true;
     state.unread = false;

@@ -738,6 +738,48 @@ class Chart {
     }
     ctx.font = `${this.config.layout.fontSize}px ${this.config.layout.fontFamily}`;
   }
+  latestCandleBadge(ctx, tickFmt, timeVisible, secondsVisible, minAxisX, maxAxisX) {
+    if (this.config.timeScale.lastCandleTimeVisible === false || !this.times.length) return null;
+    const series = this.primaryPriceSeries(this.paneList[0]);
+    if (!series) return null;
+    let lastPoint = null, lastTime = null;
+    for (let i = series.points.length - 1; i >= 0; i--) {
+      const point = series.points[i];
+      if (finite(valueOf(point))) {
+        lastPoint = point;
+        lastTime = timestamp(point.time);
+        break;
+      }
+    }
+    if (!finite(lastTime)) return null;
+    const coord = this.time.timeToCoordinate(lastTime);
+    const x = coord == null ? NaN : minAxisX + coord;
+    if (!finite(x) || x < minAxisX || x > maxAxisX) return null;
+    const date = new Date(lastTime * 1000);
+    const tickType = timeVisible ? (secondsVisible ? 4 : 3) : 2;
+    const text = tickFmt?.(lastTime, tickType) || (timeVisible ? date.toISOString().slice(11, secondsVisible ? 19 : 16) : date.toISOString().slice(0, 10));
+    if (!text) return null;
+    const isSolid = (color) => typeof color === 'string' && color.trim() !== '' && color !== 'transparent' && !/rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*0(?:\.0+)?\s*\)/i.test(color);
+    let bg = this.config.crosshair.vertLine.labelBackgroundColor || '#343944';
+    if (series.kind === CandlestickSeries || series.kind === BarSeries) {
+      const up = lastPoint.close >= lastPoint.open;
+      const color = up
+        ? (isSolid(series.config.upColor) ? series.config.upColor : isSolid(series.config.borderUpColor) ? series.config.borderUpColor : series.config.wickUpColor)
+        : (isSolid(series.config.downColor) ? series.config.downColor : isSolid(series.config.borderDownColor) ? series.config.borderDownColor : series.config.wickDownColor);
+      if (isSolid(color)) bg = color;
+    } else if (isSolid(series.config.color)) {
+      bg = series.config.color;
+    } else if (isSolid(series.config.lineColor)) {
+      bg = series.config.lineColor;
+    }
+    const baseFont = `${this.config.layout.fontSize}px ${this.config.layout.fontFamily}`;
+    const font = `600 ${Math.max(10, this.config.layout.fontSize - 1)}px ${this.config.layout.fontFamily}`;
+    ctx.font = font;
+    const width = Math.min(this.time.width(), ctx.measureText(text).width + 12);
+    ctx.font = baseFont;
+    const left = clamp(x - width / 2, minAxisX, Math.max(minAxisX, maxAxisX - width));
+    return { x, left, width, right: left + width, text, bg, font, baseFont };
+  }
   paintTime() {
     const ctx = this.context(this.timeCanvas, 28); this.background(ctx, 28);
     const range = this.time.getVisibleLogicalRange(); if (!range) return;
@@ -757,8 +799,9 @@ class Chart {
     const maxAxisX = this.width - this.rightWidth();
     const minX = minAxisX + 24;
     const maxX = maxAxisX - 24;
+    const lastBadge = this.latestCandleBadge(ctx, tickFmt, timeVisible, secondsVisible, minAxisX, maxAxisX);
     if (n > 0) {
-      const placed = [];
+      const placed = lastBadge ? [[lastBadge.left - 2, lastBadge.right + 2]] : [];
       const ticks = [];
       for (let i = startIdx; i <= endIdx; i += step) {
         const time = timeAt(i);
@@ -788,7 +831,7 @@ class Chart {
       }
     }
     // Date/time pills for selected drawings' corner anchors (Corner A / Corner B)
-    const pillBoxes = [];
+    const pillBoxes = lastBadge ? [[lastBadge.left - 2, lastBadge.right + 2]] : [];
     const cross = this.crosshair;
     const crossText = cross?.time != null && cross.point != null && this.config.crosshair.vertLine.labelVisible !== false
       && finite(minAxisX + cross.point.x) && (minAxisX + cross.point.x) >= minAxisX && (minAxisX + cross.point.x) <= maxAxisX
@@ -799,6 +842,30 @@ class Chart {
       const cw = Math.min(this.time.width(), ctx.measureText(crossText).width + 14);
       const cl = clamp(minAxisX + cross.point.x - cw / 2, minAxisX, Math.max(minAxisX, maxAxisX - cw));
       pillBoxes.push([cl - 2, cl + cw + 2]);
+    }
+    if (lastBadge) {
+      ctx.fillStyle = lastBadge.bg;
+      if (typeof ctx.roundRect === 'function') {
+        ctx.beginPath();
+        ctx.roundRect(lastBadge.left, 3, lastBadge.width, 22, 4);
+        ctx.fill();
+      } else {
+        ctx.fillRect(lastBadge.left, 3, lastBadge.width, 22);
+      }
+      const tickX = Math.round(clamp(lastBadge.x, lastBadge.left + 2, lastBadge.left + lastBadge.width - 2)) + 0.5;
+      ctx.strokeStyle = lastBadge.bg;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(tickX, 0);
+      ctx.lineTo(tickX, 4);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.font = lastBadge.font;
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(lastBadge.text, lastBadge.left + lastBadge.width / 2, 14);
+      ctx.font = lastBadge.baseFont;
     }
     for (const series of this.series) {
       if (series.config.visible === false) continue;
