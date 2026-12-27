@@ -80,7 +80,21 @@ export class OrderFlowController {
     this.series = null;
     this._connectedKey = '';
     this._domEl = null;
+    this._quickEl = null;
+    this._quickPinned = isOrderFlowActive(this.cfg);
+    this._lastActiveLayers = this._quickPinned ? this._captureActiveLayers(this.cfg) : null;
     this._mountDomOverlays();
+  }
+
+  _captureActiveLayers(cfg) {
+    return {
+      liquidity: !!cfg.liquidity,
+      liquidation: !!cfg.liquidation,
+      bubbles: !!cfg.bubbles,
+      delta: !!cfg.delta,
+      zones: !!cfg.zones,
+      domLadder: !!cfg.domLadder,
+    };
   }
 
   _mountDomOverlays() {
@@ -93,6 +107,55 @@ export class OrderFlowController {
     });
     this.view.el.append(dom);
     this._domEl = dom;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'of-quick-toggle';
+    btn.hidden = true;
+    btn.innerHTML = '<span class="of-quick-dot" aria-hidden="true"></span><span class="of-quick-lbl">Heatmap</span>';
+    btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    btn.addEventListener('mousedown', (e) => e.stopPropagation());
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleQuick();
+    });
+    this.view.el.append(btn);
+    this._quickEl = btn;
+    this._syncQuickToggle();
+  }
+
+  _syncQuickToggle() {
+    const btn = this._quickEl;
+    if (!btn) return;
+    const active = isOrderFlowActive(this.cfg);
+    if (active) {
+      this._quickPinned = true;
+      this._lastActiveLayers = this._captureActiveLayers(this.cfg);
+    }
+    btn.hidden = !this._quickPinned;
+    btn.classList.toggle('is-on', active);
+    btn.classList.toggle('is-off', !active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.title = active ? 'Hide heatmap layers' : 'Show heatmap layers';
+    const lbl = btn.querySelector('.of-quick-lbl');
+    if (lbl) lbl.textContent = active ? 'Heatmap' : 'HM Off';
+  }
+
+  toggleQuick() {
+    if (isOrderFlowActive(this.cfg)) {
+      this._lastActiveLayers = this._captureActiveLayers(this.cfg);
+      this._quickPinned = true;
+      this.patch(
+        { liquidity: false, liquidation: false, bubbles: false, delta: false, zones: false, domLadder: false },
+        { keepQuickPinned: true },
+      );
+      return;
+    }
+    const restore = this._lastActiveLayers && isOrderFlowActive(this._lastActiveLayers)
+      ? this._lastActiveLayers
+      : { liquidity: true, sideBars: true };
+    this._quickPinned = true;
+    this.patch(restore, { keepQuickPinned: true });
   }
 
   attachSeries(series) {
@@ -216,16 +279,24 @@ export class OrderFlowController {
     if (lastPrice > 0) this.feed.updateChartPrice(lastPrice, this.view.bars, this.view.tf?.sec);
   }
 
-  patch(partial) {
+  patch(partial, opts = {}) {
     const next = normalizeOrderFlowCfg({
       ...this.cfg,
       ...partial,
       venues: partial.venues ? { ...this.cfg.venues, ...partial.venues } : this.cfg.venues,
     });
+    const nextActive = isOrderFlowActive(next);
+    if (nextActive) {
+      this._quickPinned = true;
+      this._lastActiveLayers = this._captureActiveLayers(next);
+    } else if (!opts.keepQuickPinned) {
+      this._quickPinned = false;
+    }
     this.cfg = next;
     this.view.state.orderflow = next;
     this.view.hooks?.onChange?.(this.view);
     this.syncContext();
+    this._syncQuickToggle();
     emitChange(this);
   }
 
@@ -336,6 +407,8 @@ export class OrderFlowController {
     }
     this._domEl?.remove();
     this._domEl = null;
+    this._quickEl?.remove();
+    this._quickEl = null;
   }
 }
 
