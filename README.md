@@ -15,6 +15,7 @@
 
 <p>
   <a href="#demo-video">Demo Video</a> &nbsp;·&nbsp;
+  <a href="#heatmap--order-flow-live--zero-lookahead-replay">Heatmap &amp; Order Flow</a> &nbsp;·&nbsp;
   <a href="#screenshots">Screenshots</a> &nbsp;·&nbsp;
   <a href="#atlas-ai--encrypted-vault">Atlas AI &amp; Vault</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
@@ -52,7 +53,8 @@ Watch a 23-second walkthrough of **Backframe** — redesigned **Dark & Light Tra
 - **Redesigned Trading Desk (Dark & Light Parity)** — clean bento performance layout with quick-launch cards, KPI stats (`Time Invested`, `History Replayed`, `Trades Taken`, `Overall Win Rate`), `Win Rate` & `Trades by Symbol` charts, and Recent Sessions across full dark and daylight light themes.
 - **Distinct Self-Hosted Typography** — **Alfa Slab One** for display headlines, **Acme** for UI and body text, and **Source Code Pro** (`tabular-nums lining-nums`) strictly for numeric figures and metrics.
 - **Zero-dependency server** — runs on **Node.js 22+** with `node server.mjs` (plus optional Rust engine & Tauri desktop packaging), and `public/` deploys as a standalone static site.
-- **Clean dual chart workspaces (`Backtest` & `Live`)** — separate symbols, timeframes, indicators, drawings, and replay docks; launches streamlined with **Volume** only and no clutter (Heatmap & Strategy Tester removed).
+- **Clean dual chart workspaces (`Backtest` & `Live`)** — separate symbols, timeframes, indicators, drawings, and replay docks; launches streamlined with **Volume** only and on-demand **Heatmap & Order Flow** overlays right beside the chart-type selector.
+- **Multi-Venue Liquidity Heatmap & Zero-Lookahead Replay** — live **Binance Futures** (1000-lvl), **Bybit** (500-lvl), and **OKX** (400-lvl) order-book heatmaps, OI liquidation clusters, whale trade bubbles, real taker delta strip, stop-hunt zones, and floating DOM ladder — plus an anti-cheat **Zero-Lookahead** replay engine inside Bar Replay.
 - **Institutional bar-by-bar replay** — movable replay dock advancing market time by step (`1s` → `1D`) with sub-bar micro-candle filling, SL/TP wick simulation, and persistent playback cursor.
 - **15,000+ searchable instruments** — crypto, forex, indices, commodities, US equities & ETFs, screener, news, and option chains.
 - **Faster Atlas AI with Visual Chart Markers** — defaults to **`openrouter/free`** (`OpenRouter Free (Default)`), latency-tuned replies with live elapsed timer, clean plain-text greetings, and direct chart markups (**supply/demand zones**, **dashed-halo circles**, **invalidation `✕` crosses**, and **directional arrows**).
@@ -61,6 +63,52 @@ Watch a 23-second walkthrough of **Backframe** — redesigned **Dark & Light Tra
 - **Trade Journal with Voice Notes** — log setups, emotions, execution quality, screenshots, and recorded audio memos inside **Journal**.
 - **AES-256-GCM Encrypted AI Vault (`ai-vault.enc`)** — your OpenRouter API key stays encrypted on disk using `scrypt` key derivation with **IP-bound persistent unlock** (stays unlocked across hard refreshes and server restarts while your IP is unchanged; automatically re-locks if your IP changes).
 - **Read-only MetaTrader 5 Live Trade bridge** — sync account balance, equity, open positions, and closed-trade analytics without ever holding order-execution permissions.
+
+---
+
+## Heatmap & Order Flow (Live + Zero-Lookahead Replay)
+
+Click the **Heatmap** button right beside the dual-candlestick chart-type selector to toggle institutional order-flow overlays directly on the chart—without leaving the workspace or needing any API keys.
+
+<div align="center">
+  <img src="docs/assets/heatmap-orderflow-replay.jpg" alt="Backframe Bar Replay on EXNESS:XAUUSD 5m showing Bookmap-style thermal liquidity heatmap bands, whale trade bubbles, stop-hunt levels, and DOM Replay Est ladder" width="100%" />
+  <br /><sub><b>XAUUSD 5m Bar Replay (Combo Preset)</b> — causal Bookmap-style liquidity bands, whale trade bubbles, stop-hunt levels, and floating <code>DOM · REPLAY EST</code> ladder</sub>
+</div>
+
+<br />
+
+<div align="center">
+  <img src="docs/assets/heatmap-orderflow-menu.jpg" alt="Backframe Heatmap and Order Flow dropdown menu showing ZERO-LOOKAHEAD Anti-Cheat Locked status, presets, layer toggles, Binance/Bybit/OKX venues, palettes, and live OI/CVD metrics" width="100%" />
+  <br /><sub><b>Heatmap &amp; Order Flow Popover</b> — <code>ZERO-LOOKAHEAD</code> Anti-Cheat lock, 1-click presets, layer toggles, venue counts, palette/opacity/contrast controls, and OI / L&amp;S / CVD metrics</sub>
+</div>
+
+### Overlays & Controls
+- **1-click presets:** `Off`, `Liquidity`, `Liquidation`, `Order Flow`, `Combo`.
+- **Independent layers:**
+  - **Liquidity Heatmap** — horizontal Bookmap-style resting bid/ask walls rendered behind candles (`Thermal`, `Plasma`, and `Arctic` palettes) with optional right-edge **Depth Bars**.
+  - **Liquidation Heatmap** — isolated-margin (`5x`–`100x`) liquidation clusters weighted by Open Interest, Long/Short ratios, and funding, plus live forced-liquidation print markers (`!forceOrder@arr`).
+  - **Trade Bubbles** — aggressive whale buy/sell print spheres snapped cleanly to each candle bucket.
+  - **Candle Delta Strip** — real historical & live taker buy minus sell volume per candle.
+  - **Stop-Hunt Zones** — unswept EQH/EQL stop pools, BSL/SSL levels, and unfilled Fair Value Gaps.
+  - **DOM Ladder** — compact floating live price ladder with bid/ask bars and spread readout.
+- **Auto Basis alignment:** automatically aligns proxy perp prices to the active spot/CFD chart (additive shift for close-price pairs like `XAUUSD` ↔ `XAUUSDT`, multiplicative ratio scaling for index/ETF proxies like `USTEC` ↔ `QQQUSDT` and `US500` ↔ `SPYUSDT`).
+
+### Real Multi-Venue Data (No API Keys)
+| Venue / Source | Depth & Telemetry | Notes |
+| --- | --- | --- |
+| **Binance USD-M Futures** | 1000-level depth + `@depth@500ms` WS, `@aggTrade`, `!forceOrder@arr`, OI, Top/Global L/S ratio, funding, historical `kline[9]` delta | Dynamic `exchangeInfo` resolution across crypto, metals (`XAU`, `XAG`, `XPT`, `XPD`), oil (`CL`), major FX (`EURUSD`, `GBPUSD`, `USDJPY`), indices/ETFs (`SPY`, `QQQ`), and stocks (`TSLA`, `NVDA`, `AAPL`, etc.). Spot fallback included. |
+| **Bybit Linear Perpetuals** | 500-level depth + WS deltas, `publicTrade`, OI | Browser-direct public feed. |
+| **OKX Perpetual Swaps** | 400-level depth + `trades` WS, OI | Automatically normalized by contract `ctVal` (e.g., `0.001 XAU`). |
+| **OANDA v20 (optional)** | `/api/oanda/books` (`orderBook` &amp; `positionBook`) | Used only when an OANDA token is configured on the local server. |
+
+### Zero-Lookahead Anti-Cheat Replay
+Entering **Bar Replay** automatically enables **Anti-Cheat Lock** so backtesting behaves like live trading without leaking future data:
+- **Live feeds hard-stopped:** all live exchange WebSockets shut down immediately while replaying.
+- **Strict causal firewall (`enforceCausalBars`):** every heatmap column, swept wall, liquidation cluster, bubble, delta bar, and DOM snapshot only reads candles with `time <= currentReplayBar`. Walls cut off cleanly on the exact candle that sweeps them.
+- **Clipped real history:** when the symbol and replay date exist on Binance Futures, historical taker buy/sell delta (`kline[9]`) and Open Interest (`openInterestHist`) are fetched with `endTime <= replay.clock` and hard-filtered so no future or incomplete closing candles enter the chart.
+- **Visible audit badge:** displays the **Anti-Cheat Locked** (`ZERO-LOOKAHEAD`) status banner inside the **Heatmap** menu.
+
+> **Data note:** Free centralized order books do not exist for OTC spot gold/FX banks or multi-year historical L2 archives. Live spot/FX heatmaps use real crypto-perpetual liquidity (`XAUUSDT`, `EURUSDUSDC`, etc.) as a basis-aligned proxy, and replay resting depth walls/DOM ladders are causal reconstructions derived strictly from bars `<= currentBar`.
 
 ---
 
@@ -244,7 +292,7 @@ Stop-loss, RR, and Monte Carlo simulators use only verified recorded trade excur
 | Path | Description |
 | --- | --- |
 | `server.mjs` | Zero-dependency HTTP/API server: static files, market history, news, AI routes, MT5 bridge. |
-| `public/` | Standalone frontend app (HTML, CSS, vanilla ES modules, self-hosted Alfa Slab One / Acme / Source Code Pro fonts, SVG brand assets, bundled Kitten TTS 2 Pico ONNX model &amp; WASM runtime). |
+| `public/` | Standalone frontend app (HTML, CSS, vanilla ES modules, `orderflow-*.js` &amp; `orderflow.css` heatmap/replay engine, self-hosted Alfa Slab One / Acme / Source Code Pro fonts, SVG brand assets, bundled Kitten TTS 2 Pico ONNX model &amp; WASM runtime). |
 | `lib/` | Server modules (`ai.mjs`, `ai-memory.mjs`, `ai-vault.mjs`, `backend.mjs`, `auth.mjs`, `trading-engine.mjs`, market data). |
 | `memory/` | Persistent local AI memory folder (`INDEX.md`, `profile.md`, `rules.md`, `levels.json`, `conversations.md`) — secrets redacted. |
 | `models/kitten-tts-2-pico/` | Local ONNX model and voice assets for offline Kitten TTS 2 Pico speech synthesis. |

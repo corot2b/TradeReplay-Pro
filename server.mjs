@@ -77,7 +77,7 @@ export const PAGE_CONNECT_SRC = [
   'wss://data-stream.binance.vision', 'wss://stream.binance.com:9443', 'wss://fstream.binance.com',
   'https://api.exchange.coinbase.com', 'wss://ws-feed.exchange.coinbase.com',
   'https://api.bybit.com', 'https://api.bytick.com', 'wss://stream.bybit.com', 'wss://stream.bytick.com',
-  'https://www.okx.com', 'https://aws.okx.com', 'wss://ws.okx.com:8443',
+  'https://www.okx.com', 'https://aws.okx.com', 'wss://ws.okx.com', 'wss://ws.okx.com:8443',
   'https://www.bitstamp.net', 'wss://ws.bitstamp.net',
   'https://api.twelvedata.com', 'wss://streamer.finance.yahoo.com',
   'https://api-fxpractice.oanda.com', 'https://api-fxtrade.oanda.com',

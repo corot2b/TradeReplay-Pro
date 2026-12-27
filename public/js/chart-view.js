@@ -44,6 +44,7 @@ import { chosenZone, clockSeconds, chartSeconds } from './time-display.js';
 import { settings as appSettings } from './env.js';
 import { futureTimes, extrapolateFutureTime, extrapolateFutureLogical } from './future-times.js';
 import { VolumeProfileLayer } from './volume-profile-layer.js';
+import { OrderFlowController, normalizeOrderFlowCfg } from './orderflow-ui.js';
 
 const DAY = 86400;
 const INDICATOR_MIN_MS = 50; // Batch expensive full-history calculations separately from candle motion.
@@ -296,6 +297,7 @@ export function normalizeChartState(s = {}) {
       ? s.compares.filter((c) => typeof c?.symbol === 'string' && c.symbol)
         .map((c) => ({ ...c, symbol: c.symbol.slice(0, 100), color: safeColor(c.color, COMPARE_COLORS[0]) }))
       : [],
+    orderflow: normalizeOrderFlowCfg(s.orderflow),
   };
 }
 
@@ -657,6 +659,7 @@ export class ChartView {
       styleFor: (tool) => templates.defaultStyle(tool),
     });
     this.countdown = new Countdown(this, { up: CANDLES.up, down: CANDLES.down });
+    this.orderflow = new OrderFlowController(this);
     this.countdown.enabled = getChartSettings().scalesAndLines.countdown !== false;
     this.sessionBreaks = new SessionBreaks(() => {
       const cs = getChartSettings();
@@ -1696,6 +1699,7 @@ export class ChartView {
     this.main.attachPrimitive(this.drawings);
     this.main.attachPrimitive(this.countdown);
     this.main.attachPrimitive(this.sessionBreaks);
+    this.orderflow?.attachSeries(this.main);
     c.panes()[0]?.setPreserveEmptyPane(true);
     this.prevDayLine = null;
     this.highLine = null;
@@ -2681,6 +2685,7 @@ export class ChartView {
     this.shiftMeasure?.destroy();
     if (this.watermark) { try { this.watermark.detach(); } catch {} this.watermark = null; }
     this.barInspector?.destroy();
+    this.orderflow?.destroy();
     closeDrawingSettingsModal();
     this.destroyed = true;
     clearInterval(this.replay?.timer);
@@ -2942,6 +2947,7 @@ export class ChartView {
       if (this.state.chartType === 'columns') this.main.applyOptions({ base: this.columnsBase() });
       this.drawings.setContext(this.state.symbol, tf.sec);
       this.renderAll(true);
+      this.orderflow?.syncContext();
       // The first page is usable now; replay setup must not keep a full-chart spinner on it.
       this.q('.overlay.loading').hidden = true;
       this.updateTitle();
@@ -3345,6 +3351,7 @@ export class ChartView {
       this.markDirty(n);
     }
     this.lastTickAt = Date.now();
+    this.orderflow?.onPriceTick();
   }
 
   /** Official bars (from a poll or the exchange's bar stream). Reconciles with tick-built bars. */
@@ -3417,6 +3424,7 @@ export class ChartView {
       this.indicatorDirtyFrom = Math.min(this.indicatorDirtyFrom ?? Infinity, from);
       if (!this.indicatorTimer) this.indicatorTimer = setTimeout(() => this.flushIndicators(), INDICATOR_MIN_MS);
       for (const e of this.compareEntries.values()) this.renderCompare(e);
+      if (this.replay) this.orderflow?.onReplayStep();
       this.seriesLen = n;
     } catch (e) {
       console.warn('Live update fell back to a full redraw:', e);
@@ -3702,6 +3710,7 @@ export class ChartView {
       }
     }
     this.setStatus('replay');
+    this.orderflow?.syncContext();
     this.hooks.onReplay?.(this, 'start');
   }
 
@@ -3714,6 +3723,7 @@ export class ChartView {
     if (this.bars.length > last + 1) this.bars.length = last + 1;
     r.idx = last;
     this.markDirty(from);
+    this.orderflow?.onReplayStep();
   }
 
   /** Advances replay by the selected step interval (or jumps closed-market gaps). Returns false at end. */
@@ -4133,6 +4143,7 @@ export class ChartView {
     this.closeReplayMicro(this.replay);
     this.replay = null;
     this.applyWatermark();
+    this.orderflow?.syncContext();
     this.setStatus(this.feedStatus || 'connecting');
     this.hooks.onReplay?.(this, 'stop', notice);
   }

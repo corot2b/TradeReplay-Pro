@@ -38,6 +38,7 @@ import {
   setCommunityView, likeUrl, isOfficial, authorLabel,
 } from './community.js';
 import { settings, apiUrl, dataMode, appVersion } from './env.js';
+import { initOrderFlowMenu } from './orderflow-ui.js';
 import { downloadFile } from './csv.js';
 import { collectSetups, setupsFile, setupsFileName, readSetupsFile, replaceSetups, isSetupKey, SETUPS_MAX_BYTES } from './setups.js';
 import { blockWrites, writeBlocked } from './storage-lock.js';
@@ -857,7 +858,7 @@ const HEADER_STEPS = ['hdr-1', 'hdr-2', 'hdr-3', 'hdr-4', 'hdr-5', 'hdr-6'];
 // timeframes and chart type always stay on the bar.
 const OVERFLOW = ['fullscreen-btn', 'wl-btn', 'shot-btn', 'pop-btn', 'theme-btn', 'settings-btn', 'price-line-btn', 'log-btn', 'ext-btn',
   'redo-btn', 'undo-btn',
-  'layout-btn', 'alert-btn', 'tr-btn', 'rp-btn', 'op-btn', 'nw-btn', 'sc-btn', 'ed-btn', 'ind-btn', 'compare-btn'];
+  'layout-btn', 'alert-btn', 'tr-btn', 'rp-btn', 'op-btn', 'nw-btn', 'sc-btn', 'ed-btn', 'ind-btn', 'hm-flow-btn', 'compare-btn'];
 const moreBtn = $('#more-btn');
 const moreMenu = $('#more-menu');
 const overflows = () => topbar.scrollWidth > topbar.clientWidth;
@@ -958,6 +959,7 @@ function syncDrawingHistory() {
   }
 }
 
+let orderFlowMenu = null;
 function syncHeader() {
   syncDrawingHistory();
   const v = activeView;
@@ -972,6 +974,7 @@ function syncHeader() {
   $('#night-btn').hidden = !(v.source === 'YAHOO' && intraday && typeof v.meta?.overnight === 'boolean');
   $('#night-btn').classList.toggle('on', extendedHours.on && overnightHours.on);
   $('#chart-type').value = v.state.chartType;
+  orderFlowMenu?.refresh?.();
   queueMicrotask(fitHeader);
   $('#log-btn').classList.toggle('on', v.state.logScale);
   const plBtn = document.getElementById('price-line-btn');
@@ -1435,6 +1438,11 @@ applyAppearance();
 
 // Layout picker
 const layoutMenu = $('#layout-menu');
+orderFlowMenu = initOrderFlowMenu({
+  button: $('#hm-flow-btn'),
+  menu: $('#hm-flow-menu'),
+  getView: () => activeView,
+});
 function renderLayoutMenu() {
   const sync = ws.sync || DEFAULT_SYNC;
   const linked = sync.symbol || sync.interval || sync.time || sync.replay;
