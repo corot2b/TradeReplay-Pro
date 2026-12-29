@@ -1415,7 +1415,7 @@ mod tests {
             assert!(zip_requests[0].contains(&format!("/{:02}/Exness_", dt.day())));
         }
         server.abort();
-        tokio::fs::remove_dir_all(dir).await.unwrap();
+        let _ = tokio::fs::remove_dir_all(dir).await;
     }
 
     #[tokio::test]
@@ -1538,7 +1538,7 @@ mod tests {
             "page requests must share one archive reader"
         );
         server.abort();
-        tokio::fs::remove_dir_all(dir).await.unwrap();
+        let _ = tokio::fs::remove_dir_all(dir).await;
     }
 
     #[tokio::test]
@@ -1628,7 +1628,7 @@ mod tests {
         assert_eq!(bars.len(), 10, "older across weekend gap must widen lookback and find Friday bars");
         assert!(range_calls.load(Ordering::Relaxed) >= 2, "must stream via parallel Range chunks");
         server.abort();
-        tokio::fs::remove_dir_all(dir).await.unwrap();
+        let _ = tokio::fs::remove_dir_all(dir).await;
     }
 
     #[tokio::test]
