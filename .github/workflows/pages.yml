@@ -23,7 +23,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
+      - name: Run platform tests and offline audit before publishing
+        run: npm run build
+      - name: Verify chart interactions in Chrome
+        env:
+          CHROMIUM: google-chrome
+        run: node scripts/chart-browser-check.mjs
       # If Nasdaq can't be reached from GitHub's machines, the lists committed in the repo are used.
       - name: Refresh US market lists
         run: node scripts/update-data.mjs || echo "Using the market lists committed in the repo"

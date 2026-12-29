@@ -9,6 +9,8 @@
 
 import { chooseBinStep, computeLiquidationClusters } from './orderflow-feed.js';
 
+import { klineInterval, closedDeltas } from './orderflow-delta.js';
+
 const BINANCEF_REST = 'https://fapi.binance.com';
 
 /**
@@ -28,7 +30,7 @@ export function enforceCausalBars(bars, cutoffUtcSec = null) {
     const b = bars[i];
     if (!b) continue;
     const t = Number.isFinite(b.utcTime) ? b.utcTime : b.time;
-    if (hasCutoff && t > cutoffUtcSec) {
+    if (!Number.isFinite(t) || (hasCutoff && t > cutoffUtcSec)) {
       blocked++;
       continue;
     }
@@ -71,8 +73,7 @@ export async function fetchCausalBinanceHistory(binanceSymbol, tfSec, cutoffMs, 
   };
   if (!binanceSymbol || !Number.isFinite(cutoffMs) || cutoffMs <= 0) return result;
 
-  const tfMap = { 60: '1m', 180: '3m', 300: '5m', 900: '15m', 1800: '30m', 3600: '1h', 7200: '2h', 14400: '4h', 86400: '1d' };
-  const interval = tfMap[tfSec] || (tfSec < 300 ? '1m' : tfSec < 900 ? '5m' : tfSec < 3600 ? '15m' : tfSec < 14400 ? '1h' : '4h');
+  const interval = klineInterval(tfSec);
   const enc = encodeURIComponent(binanceSymbol);
   const endMs = Math.floor(cutoffMs);
 
@@ -82,38 +83,19 @@ export async function fetchCausalBinanceHistory(binanceSymbol, tfSec, cutoffMs, 
   ]);
 
   if (klRes.status === 'fulfilled' && Array.isArray(klRes.value)) {
-    for (const k of klRes.value) {
-      const openMs = +k[0];
-      const closeMs = +k[6];
-      // Anti-cheat: drop any candle whose open exceeds cutoff (and ignore incomplete future closes)
-      if (openMs > endMs) { result.blocked++; continue; }
-      const totalVol = +k[5];
-      const buyVol = +k[9];
-      if (!Number.isFinite(totalVol) || !Number.isFinite(buyVol) || totalVol <= 0) continue;
-      // If candle straddles cutoff, skip it unless it already closed so we never peek at its future close!
-      if (Number.isFinite(closeMs) && closeMs > endMs) continue;
-      const sellVol = Math.max(0, totalVol - buyVol);
-      const closeP = +k[4];
-      const openSec = Math.floor(openMs / 1000);
-      result.barDelta.set(openSec, {
-        buyVol,
-        sellVol,
-        delta: buyVol - sellVol,
-        usd: (buyVol - sellVol) * closeP,
-        totalUsd: totalVol * closeP,
-        isReal: true,
-      });
-      result.realDeltaCount++;
-    }
+    result.barDelta = closedDeltas(klRes.value, tfSec, endMs);
+    result.realDeltaCount = result.barDelta.size;
+    result.blocked = klRes.value.filter(k => +k[0] > endMs).length;
   }
 
   if (oiRes.status === 'fulfilled' && Array.isArray(oiRes.value)) {
     for (let i = oiRes.value.length - 1; i >= 0; i--) {
       const row = oiRes.value[i];
       const ts = +row.timestamp;
-      if (ts > endMs) { result.blocked++; continue; }
+      if (!Number.isFinite(ts) || ts <= 0 || ts > endMs) { result.blocked++; continue; }
       const val = +row.sumOpenInterestValue;
       if (Number.isFinite(val) && val > 0) {
+        result.oiTime = ts;
         result.oiUsd = val;
         result.realOi = true;
         break;
@@ -124,38 +106,18 @@ export async function fetchCausalBinanceHistory(binanceSymbol, tfSec, cutoffMs, 
   return result;
 }
 
-/**
- * Computes a complete, causal (zero-lookahead) Order Flow & Heatmap state strictly from `bars`.
- * Every column `j` in `columns` only incorporates swing pools, volume shelves, round levels,
- * and FVGs known at or before bar `j` — so swept walls vanish at the EXACT candle that sweeps them!
- */
-export function buildCausalReplayState(rawBars, options = {}) {
-  const cutoffUtcSec = options.cutoffUtcSec ?? null;
-  const binDensity = options.binDensity || 'auto';
-  const realDelta = options.realDelta instanceof Map ? options.realDelta : null;
-  const realOiUsd = Number.isFinite(options.realOiUsd) && options.realOiUsd > 0 ? options.realOiUsd : 0;
-  const visibleCount = Math.max(40, Math.min(200, options.visibleCount || 120));
-
-  // Hard causal slice first — impossible to read beyond cutoff
-  const audit = enforceCausalBars(rawBars, cutoffUtcSec);
-  const bars = audit.bars;
-  if (bars.length < 5) {
-    return { audit, latestBook: null, columns: [], trades: [], barDelta: new Map(), liqData: null, step: 1, usesRealDelta: false, usesRealOi: false };
-  }
-
-  // Work over a causal rolling context window (e.g. last 260 bars ending at current replay bar)
-  const ctxStart = Math.max(0, bars.length - 260);
-  const ctx = bars.slice(ctxStart);
+// Each completed depth column has its own bounded lookback. Changing the playhead
+// cannot change a prior column's grid, swing confirmations, volume or intensity.
+function depthAt(ctx, barIdx, binDensity) {
   const n = ctx.length;
   const last = ctx[n - 1];
   const refPrice = last.close;
 
   // Causal visible range for binning
-  const spanStart = Math.max(0, n - visibleCount);
   let lo = Infinity;
   let hi = -Infinity;
   let volSum = 0;
-  for (let i = spanStart; i < n; i++) {
+  for (let i = 0; i < n; i++) {
     if (ctx[i].low < lo) lo = ctx[i].low;
     if (ctx[i].high > hi) hi = ctx[i].high;
     volSum += Math.max(0, ctx[i].volume || 0);
@@ -169,7 +131,7 @@ export function buildCausalReplayState(rawBars, options = {}) {
   const binOf = (p) => Math.round(p * inv) * step;
 
   // Mean volume (strictly over causal window) for scaling notional depth estimates
-  const avgVol = Math.max(1e-6, volSum / Math.max(1, n - spanStart));
+  const avgVol = Math.max(1e-6, volSum / Math.max(1, n));
   const avgBarUsd = Math.max(100, avgVol * refPrice);
   const unitDepth = Math.max(5000, avgBarUsd * 0.45);
   const grid = roundGridStep(refPrice);
@@ -188,38 +150,22 @@ export function buildCausalReplayState(rawBars, options = {}) {
   }
   const atr = atrCnt > 0 ? atrSum / atrCnt : Math.max(refPrice * 0.002, step * 2);
 
-  // Maintain causal rolling state while walking forward bar-by-bar from 0..n-1
-  const volProfile = new Map();       // binPrice -> cumulative causal volume
+  const volProfile = new Map();       // bucket index -> change in volume per bin
   const activeHighs = [];             // unswept swing highs (ask/BSL resting pools)
   const activeLows = [];              // unswept swing lows (bid/SSL resting pools)
   const activeFvgs = [];              // unfilled causal FVGs
-  const columns = [];
-  const barDelta = new Map();
-  const trades = [];
-  let usesRealDelta = false;
-  let upVolSum = 0;
-  let dnVolSum = 0;
-
   // Price bins in padded visible range for round-number liquidity walls
   const roundPrices = [];
   if (grid > 0) {
-    const rStart = Math.floor(padLo / grid) * grid;
-    for (let rp = rStart; rp <= padHi + grid; rp += grid) {
+    const rStart = Math.max(grid, Math.floor(padLo / grid) * grid);
+    for (let rp = rStart; rp <= padHi + grid && roundPrices.length < 512; rp += grid) {
       if (rp > 0) roundPrices.push(rp);
     }
   }
 
-  // Rolling volume buffer for causal spike z-score (no future bars!)
-  const volWin = [];
-  const colStart = Math.max(0, n - visibleCount);
-
   for (let j = 0; j < n; j++) {
     const b = ctx[j];
     const bVol = Math.max(0, b.volume || 0) || Math.max(step, b.high - b.low) * (avgVol / Math.max(atr, step));
-    const bRange = Math.max(1e-9, b.high - b.low);
-    const closePos = Math.max(0, Math.min(1, (b.close - b.low) / bRange));
-    const utcT = Number.isFinite(b.utcTime) ? b.utcTime : b.time;
-
     // 1) Remove pools/FVGs swept by bar j (real Bookmap wall absorption moment!)
     for (let k = activeHighs.length - 1; k >= 0; k--) {
       if (b.high > activeHighs[k].price) activeHighs.splice(k, 1);
@@ -264,25 +210,136 @@ export function buildCausalReplayState(rawBars, options = {}) {
       if (activeFvgs.length > 14) activeFvgs.shift();
     }
 
-    // 4) Update causal volume profile up to bar j (with gentle exponential decay so old regimes fade)
-    const bLo = binOf(b.low);
-    const bHi = binOf(b.high);
-    const countBins = Math.max(1, Math.round((bHi - bLo) / step) + 1);
-    const perBin = bVol / countBins;
-    for (let k = 0; k < countBins && k < 24; k++) {
-      const bp = bLo + k * step;
-      volProfile.set(bp, (volProfile.get(bp) || 0) + perBin);
+    // Distribute each bar's volume over its full range at this column's resolution.
+    const first = Math.round(b.low / step);
+    const lastBin = Math.round(b.high / step);
+    const perBin = bVol / Math.max(1, lastBin - first + 1);
+    volProfile.set(first, (volProfile.get(first) || 0) + perBin);
+    volProfile.set(lastBin + 1, (volProfile.get(lastBin + 1) || 0) - perBin);
+  }
+  let running = 0;
+  const profile = new Map();
+  for (let k = Math.round(lo / step); k <= Math.round(hi / step) && profile.size < 2048; k++) {
+    running += volProfile.get(k) || 0;
+    profile.set(k * step, running);
+  }
+  const b = last;
+  const bids = new Map();
+  const asks = new Map();
+  const addDepth = (price, usd) => {
+    if (!(usd > 0) || price < padLo || price > padHi) return;
+    const bp = binOf(price);
+    // Clean spread void immediately around bar j's close (mirrors Image 2 black path!)
+    if (Math.abs(bp - b.close) < step * 0.45) return;
+    if (bp < b.close) bids.set(bp, (bids.get(bp) || 0) + usd);
+    else asks.set(bp, (asks.get(bp) || 0) + usd);
+  };
+
+  // A) Active unswept swing pools (brightest Bookmap liquidity walls — cut off when swept!)
+  for (const h of activeHighs) {
+    const w = unitDepth * (2.6 * h.strength);
+    addDepth(h.price, w);
+    addDepth(h.price + step, w * 0.62);
+    addDepth(h.price - step, w * 0.45);
+    addDepth(h.price + step * 2, w * 0.25);
+  }
+  for (const l of activeLows) {
+    const w = unitDepth * (2.6 * l.strength);
+    addDepth(l.price, w);
+    addDepth(l.price - step, w * 0.62);
+    addDepth(l.price + step, w * 0.45);
+    addDepth(l.price - step * 2, w * 0.25);
+  }
+
+  // B) Institutional round-number resting order shelves
+  for (const rp of roundPrices) {
+    const isMajor = Math.abs(Math.round(rp / (grid * 5)) * (grid * 5) - rp) < step * 0.1;
+    const w = unitDepth * (isMajor ? 1.85 : 0.85);
+    addDepth(rp, w);
+    if (isMajor) {
+      addDepth(rp - step, w * 0.42);
+      addDepth(rp + step, w * 0.42);
     }
+  }
+
+  // C) Unfilled causal FVG resting bid/ask density
+  for (const f of activeFvgs) {
+    const mid = (f.low + f.high) / 2;
+    addDepth(mid, unitDepth * 1.15);
+    addDepth(f.side === 'bull' ? f.low : f.high, unitDepth * 0.9);
+  }
+
+  // D) Causal volume profile shelves (HVNs act as support/resistance liquidity beds)
+  let maxVp = 0;
+  for (const v of profile.values()) if (v > maxVp) maxVp = v;
+  if (maxVp > 0) {
+    for (const [bp, v] of profile) {
+      const frac = v / maxVp;
+      if (frac > 0.22) {
+        addDepth(bp, unitDepth * 1.35 * frac);
+      }
+    }
+  }
+
+  let maxUsd = 0;
+  for (const v of bids.values()) if (v > maxUsd) maxUsd = v;
+  for (const v of asks.values()) if (v > maxUsd) maxUsd = v;
+
+  return { t: last.utcTime ?? last.time, barIdx, step, mid: last.close, bids, asks, maxUsd,
+    volSum, span: padHi - padLo, prec };
+}
+
+/**
+ * Computes a complete, causal (zero-lookahead) Order Flow & Heatmap state strictly from `bars`.
+ * Every column `j` in `columns` only incorporates swing pools, volume shelves, round levels,
+ * and FVGs known at or before bar `j` — so swept walls vanish at the EXACT candle that sweeps them!
+ */
+export function buildCausalReplayState(rawBars, options = {}) {
+  const cutoffUtcSec = options.cutoffUtcSec ?? null;
+  const binDensity = options.binDensity || 'auto';
+  const realDelta = options.realDelta instanceof Map ? options.realDelta : null;
+  const realOiUsd = Number.isFinite(options.realOiUsd) && options.realOiUsd > 0 ? options.realOiUsd : 0;
+  const visibleCount = Math.max(40, Math.min(200, options.visibleCount || 120));
+
+  // Hard causal slice first — impossible to read beyond cutoff
+  const audit = enforceCausalBars(rawBars, cutoffUtcSec);
+  const bars = audit.bars;
+  if (bars.length < 5) {
+    return { audit, latestBook: null, columns: [], trades: [], barDelta: new Map(), liqData: null, step: 1, usesRealDelta: false, usesRealOi: false };
+  }
+
+  const ctxStart = Math.max(0, bars.length - 260);
+  const ctx = bars.slice(ctxStart);
+  const n = ctx.length;
+  const refPrice = ctx.at(-1).close;
+  const cache = options.depthCache;
+  const colStart = Math.max(0, n - visibleCount);
+  const first = Math.max(0, ctxStart + colStart - 119);
+  const signatures = cache && bars.slice(first).map(b => [b.utcTime ?? b.time, b.open, b.high, b.low, b.close, b.volume].join(':'));
+  if (cache) for (const i of cache.keys()) if (i < ctxStart + colStart || i >= bars.length) cache.delete(i);
+  const columns = [];
+  const barDelta = new Map();
+  const trades = [];
+  let realCount = 0;
+  let upVolSum = 0;
+  let dnVolSum = 0;
+  const volWin = [];
+  for (let j = 0; j < n; j++) {
+    const b = ctx[j];
+    const bVol = Math.max(0, b.volume || 0);
+    const bRange = Math.max(1e-9, b.high - b.low);
+    const closePos = Math.max(0, Math.min(1, (b.close - b.low) / bRange));
+    const utcT = Number.isFinite(b.utcTime) ? b.utcTime : b.time;
 
     // 5) Real historical delta (if fetched & strictly <= cutoff) else causal bar-pressure delta
     const realD = realDelta?.get(utcT);
     let buyVol;
     let sellVol;
     let isRealBar = false;
-    if (realD && utcT <= (audit.cutoff ?? Infinity)) {
+    if (realD && (realD.endSec ?? utcT + (options.tfSec || 0)) <= (audit.cutoff ?? Infinity)) {
       buyVol = realD.buyVol;
       sellVol = realD.sellVol;
-      usesRealDelta = true;
+      realCount++;
       isRealBar = true;
     } else {
       // Aggressive volume attribution from candle close position + body bias
@@ -294,13 +351,13 @@ export function buildCausalReplayState(rawBars, options = {}) {
     const delta = buyVol - sellVol;
     upVolSum += buyVol;
     dnVolSum += sellVol;
-    barDelta.set(utcT, { buyVol, sellVol, delta, usd: delta * b.close, isReal: isRealBar });
+    barDelta.set(utcT, { buyVol, sellVol, delta, usd: isRealBar ? (realD.usd ?? delta * b.close) : delta * b.close, isReal: isRealBar });
 
     // 6) Causal trade bubbles on volume climax / strong aggression bars
     const avgLocal = volWin.length >= 5 ? volWin.reduce((s, x) => s + x, 0) / volWin.length : bVol;
     volWin.push(bVol);
     if (volWin.length > 24) volWin.shift();
-    if (j >= colStart && bVol >= avgLocal * 1.15) {
+    if (j >= colStart && bVol > 0 && bVol >= avgLocal * 1.15) {
       const isBuy = delta >= 0;
       const bubblePrice = isBuy
         ? b.low + bRange * Math.max(0.55, closePos)
@@ -315,83 +372,21 @@ export function buildCausalReplayState(rawBars, options = {}) {
       });
     }
 
-    // 7) Emit causal Bookmap heatmap column strictly for visible bar j
-    if (j >= colStart) {
-      const bids = new Map();
-      const asks = new Map();
-      const addDepth = (price, usd) => {
-        if (!(usd > 0) || price < padLo || price > padHi) return;
-        const bp = binOf(price);
-        // Clean spread void immediately around bar j's close (mirrors Image 2 black path!)
-        if (Math.abs(bp - b.close) < step * 0.45) return;
-        if (bp < b.close) bids.set(bp, (bids.get(bp) || 0) + usd);
-        else asks.set(bp, (asks.get(bp) || 0) + usd);
-      };
-
-      // A) Active unswept swing pools (brightest Bookmap liquidity walls — cut off when swept!)
-      for (const h of activeHighs) {
-        const w = unitDepth * (2.6 * h.strength);
-        addDepth(h.price, w);
-        addDepth(h.price + step, w * 0.62);
-        addDepth(h.price - step, w * 0.45);
-        addDepth(h.price + step * 2, w * 0.25);
-      }
-      for (const l of activeLows) {
-        const w = unitDepth * (2.6 * l.strength);
-        addDepth(l.price, w);
-        addDepth(l.price - step, w * 0.62);
-        addDepth(l.price + step, w * 0.45);
-        addDepth(l.price - step * 2, w * 0.25);
-      }
-
-      // B) Institutional round-number resting order shelves
-      for (const rp of roundPrices) {
-        const isMajor = Math.abs(Math.round(rp / (grid * 5)) * (grid * 5) - rp) < step * 0.1;
-        const w = unitDepth * (isMajor ? 1.85 : 0.85);
-        addDepth(rp, w);
-        if (isMajor) {
-          addDepth(rp - step, w * 0.42);
-          addDepth(rp + step, w * 0.42);
-        }
-      }
-
-      // C) Unfilled causal FVG resting bid/ask density
-      for (const f of activeFvgs) {
-        const mid = (f.low + f.high) / 2;
-        addDepth(mid, unitDepth * 1.15);
-        addDepth(f.side === 'bull' ? f.low : f.high, unitDepth * 0.9);
-      }
-
-      // D) Causal volume profile shelves (HVNs act as support/resistance liquidity beds)
-      let maxVp = 0;
-      for (const v of volProfile.values()) if (v > maxVp) maxVp = v;
-      if (maxVp > 0) {
-        for (const [bp, v] of volProfile) {
-          const frac = v / maxVp;
-          if (frac > 0.22) {
-            addDepth(bp, unitDepth * 1.35 * frac);
-          }
-        }
-      }
-
-      let maxUsd = 0;
-      for (const v of bids.values()) if (v > maxUsd) maxUsd = v;
-      for (const v of asks.values()) if (v > maxUsd) maxUsd = v;
-
-      columns.push({
-        t: utcT,
-        barIdx: ctxStart + j,
-        step,
-        mid: b.close,
-        bids,
-        asks,
-        maxUsd,
-      });
+    if (j < colStart) continue;
+    const index = ctxStart + j;
+    const start = Math.max(0, index - 119);
+    const signature = cache && binDensity + '|' + signatures.slice(start - first, index + 1 - first).join('|');
+    let entry = cache?.get(index);
+    if (!entry || entry.signature !== signature) {
+      entry = { signature, column: depthAt(bars.slice(start, index + 1), index, binDensity) };
+      cache?.set(index, entry);
     }
+    columns.push(entry.column);
   }
 
   // Final resting depth snapshot for right-edge Bid/Ask histogram & DOM Ladder (bar n-1!)
   const lastCol = columns.at(-1);
+  const { step, volSum, span, prec } = lastCol;
   const bids = [];
   const asks = [];
   let totalBidUsd = 0;
@@ -422,7 +417,7 @@ export function buildCausalReplayState(rawBars, options = {}) {
   // Causal Liquidation Cluster Map (real historical OI if available, else causal volume-scaled OI)
   const longShare = (upVolSum + dnVolSum) > 0 ? Math.max(0.32, Math.min(0.68, upVolSum / (upVolSum + dnVolSum))) : 0.5;
   const estOiUsd = realOiUsd > 0 ? realOiUsd : Math.max(1_000_000, volSum * refPrice * 0.65);
-  const liqStep = chooseBinStep((padHi - padLo) * 1.15, prec, binDensity);
+  const liqStep = chooseBinStep(span * 1.15, prec, binDensity);
   const liqData = computeLiquidationClusters(ctx, estOiUsd, longShare, (longShare - 0.5) * 0.0004, liqStep, refPrice);
 
   return {
@@ -435,7 +430,8 @@ export function buildCausalReplayState(rawBars, options = {}) {
     oiUsd: estOiUsd,
     longShare,
     step,
-    usesRealDelta,
+    usesRealDelta: realCount > 0 && realCount === barDelta.size,
+    mixedDelta: realCount > 0 && realCount < barDelta.size,
     usesRealOi: realOiUsd > 0,
   };
 }

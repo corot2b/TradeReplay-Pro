@@ -38,7 +38,7 @@ import {
 } from './exness-static.js';
 import { store } from './util.js';
 import { t } from './i18n.js';
-import { tfById, basePlan, aggregateUtc, groupBars, utcBucket, sessionStart, multiBase, multiKey, groupMulti, skipsWeekends } from './timeframes.js';
+import { tfById, basePlan, aggregateUtc, groupBars, utcBucket, sessionStart, overnightStart, multiBase, multiKey, groupMulti, skipsWeekends } from './timeframes.js';
 import { EXCHANGE_SOURCES, isExchangeSource, ExchangeFeed, exchangeMarket, exchangeList, streamExchangeQuotes } from './crypto-exchanges.js';
 import { CryptocapFeed, streamCryptocapQuotes } from './cryptocap.js';
 import { VciFeed, searchVci, vciUniverse, streamVciQuotes } from './vci.js';

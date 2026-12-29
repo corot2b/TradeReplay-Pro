@@ -288,14 +288,11 @@ const sizeStore = {
     try { return clampSize(localStorage.getItem('tradereplay.symbolSize') ?? SYMBOL_SIZE.default); } catch { return SYMBOL_SIZE.default; }
   },
   save(v) {
+    if (writeBlocked('tradereplay.symbolSize')) return;
     try {
       localStorage.setItem('tradereplay.symbolSize', String(v));
       notifySync('tradereplay.symbolSize', Number(v));
     } catch { /* ignore */ }
-  },
-  save(v) {
-    if (writeBlocked('tradereplay.symbolSize')) return;
-    try { localStorage.setItem('tradereplay.symbolSize', String(v)); } catch { /* ignore */ }
   },
 };
 
@@ -458,27 +455,6 @@ export class DrawingLayer {
     if (tool !== 'cursor') this.select(null);
     this.onHistoryChange?.();
     this._request?.();
-  }
-
-  /** The saved default look of the current tool (#43), as fields to put on a new drawing. */
-  _startStyle(tool = this.tool) {
-    try { return { ...(this.styleFor?.(tool) || {}) }; } catch { return {}; }
-  }
-
-  /** Add an exact-price line from the scale menu, without magnet snapping or changing tools. */
-  addHorizontalLine(price) {
-    const time = this.bars.at(-1)?.time;
-    if (!this.key || !this.series || !Number.isFinite(price) || !Number.isFinite(time)
-      || this.tool !== 'cursor' || this.pending || this.drag || this.erasing || this.measuring) return false;
-    this._syncStored();
-    this.clearMeasurement();
-    const p = { time, price };
-    const item = { id: crypto.randomUUID(), type: 'hline', p1: p, p2: { ...p },
-      color: TOOLS.hline.color, ...this._startStyle('hline') };
-    this.items.push(item);
-    this._changed(true);
-    this.select(item.id);
-    return item;
   }
 
   get selected() { return this.items.find((d) => d.id === this.selectedId) || null; }

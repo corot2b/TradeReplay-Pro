@@ -55,7 +55,8 @@ import { initPickers, closePicker, pickerOpen } from './picker.js';
 import { closeFibPanel, fibPanelId } from './fib-panel.js';
 import { closePointEditor, pointEditorId } from './point-editor.js';
 import { createBackNavigation } from './nav-back.js';
-import { groupName as sectorName } from './heatmap.js';
+import { HeatmapPanel, groupName as sectorName } from './heatmap.js';
+import { StrategyTester } from './strategy-tester.js';
 import { OptionsPanel } from './options.js';
 import { initVaultUI } from './vault-ui.js';
 import { initAiCompanion } from './ai-companion.js';
@@ -182,8 +183,6 @@ const TOOL_ICONS = {
 
   // Trading Tools
   long: svg(`<rect x="4" y="4" width="16" height="8" ${S}/><rect x="4" y="12" width="16" height="6" ${S} stroke-dasharray="2 2"/><path d="M12 9V6" ${S}/>`),
-  // Anchored VWAP: a pin at the anchor and the average curving away from it.
-  avwap: svg(`<path d="M5 17c4 0 5-7 9-7s3 3 6 3" ${S}/>${dot(5, 17)}<path d="M5 21v-4" ${S}/>`),
   // Fixed-range volume profile: a histogram beside the selected range.
   vprofile: svg(`<path d="M4 21h16" ${S}/><rect x="6" y="13" width="3" height="7" fill="currentColor"/><rect x="11" y="7" width="3" height="13" fill="currentColor"/><rect x="16" y="10" width="3" height="10" fill="currentColor"/>`),
   short: svg(`<rect x="4" y="6" width="16" height="6" ${S} stroke-dasharray="2 2"/><rect x="4" y="12" width="16" height="8" ${S}/><path d="M12 15v3" ${S}/>`),
@@ -438,6 +437,9 @@ function createView(state) {
       if (show) toast(noticeMessage(t, { script: entry.name, ticker: displayTicker(x.state.symbol), text: notices[0].text, more }));
     },
     onAlpacaKey: () => openAlpacaKey(),
+    onStrategy: (view, entry) => {
+      if (chartMode === 'backtest' && !marketHeatmap.isOpen) tester.onResult(view, entry);
+    },
     onStatus: (x) => { if (x === activeView) syncStatus(); },
     onUpdate: (x) => { if (x === activeView) syncTitle(); trading.onChartUpdate(x); },
     onReplay: (x, event, payload) => {
@@ -550,6 +552,8 @@ function switchChartMode(next) {
   const mode = next === 'live' ? 'live' : 'backtest';
   if (mode === chartMode) { syncChartModeUI(); return; }
   persistWorkspace(chartMode);
+  if (tester.isOpen) tester.close();
+  if (marketHeatmap.isOpen) marketHeatmap.close();
   sessionView = null;
   for (const v of views) v.destroy();
   views.length = 0;
@@ -673,6 +677,7 @@ function setActive(v, force = false) {
   setToolUI(v.drawings.tool);
   newsPanel.syncSymbol();
   optionsPanel.syncSymbol();
+  tester.setView(v);
   trading.onViewChange(v);
   replayDock?.sync();
   saveWorkspace();
@@ -858,7 +863,7 @@ const HEADER_STEPS = ['hdr-1', 'hdr-2', 'hdr-3', 'hdr-4', 'hdr-5', 'hdr-6'];
 // timeframes and chart type always stay on the bar.
 const OVERFLOW = ['fullscreen-btn', 'wl-btn', 'shot-btn', 'pop-btn', 'theme-btn', 'settings-btn', 'price-line-btn', 'log-btn', 'ext-btn',
   'redo-btn', 'undo-btn',
-  'layout-btn', 'alert-btn', 'tr-btn', 'rp-btn', 'op-btn', 'nw-btn', 'sc-btn', 'ed-btn', 'ind-btn', 'hm-flow-btn', 'compare-btn'];
+  'layout-btn', 'alert-btn', 'hm-btn', 'st-btn', 'tr-btn', 'rp-btn', 'op-btn', 'nw-btn', 'sc-btn', 'ed-btn', 'ind-btn', 'hm-flow-btn', 'compare-btn'];
 const moreBtn = $('#more-btn');
 const moreMenu = $('#more-menu');
 const overflows = () => topbar.scrollWidth > topbar.clientWidth;
@@ -1034,6 +1039,7 @@ function openOandaKey() {
 // Strategy Tester's date ranges are tested again with it.
 window.addEventListener('tradereplay:alpaca', () => {
   for (const v of views) v.alpacaKeyChanged();
+  tester.resetRanges();
 });
 window.addEventListener('tradereplay:oanda', () => {
   for (const v of views) v.oandaKeyChanged();
@@ -1094,7 +1100,7 @@ onChartSettingsChange((cs) => {
   for (const v of views) v.applyChartSettings();
   const plBtn = document.getElementById('price-line-btn');
   if (plBtn) plBtn.classList.toggle('on', cs?.scalesAndLines?.symbolLabel === 'valueLine');
-  news?.applyEventPrefs?.();
+  newsPanel.applyEventPrefs();
   trading?.refresh?.();
 });
 
@@ -1220,7 +1226,7 @@ function setupsStatus(text, cls = '') {
 
 $('#set-export').addEventListener('click', () => {
   clearTimeout(saveTimer);
-  writeWorkspace(); // the charts as they are now, not as of the last save
+  persistWorkspace(); // the charts as they are now, not as of the last save
   const now = new Date();
   const name = setupsFileName(now);
   downloadFile(name, JSON.stringify(setupsFile({ data: collectSetups(), appVersion: appVersion() || null, now })), 'application/json');
@@ -1916,6 +1922,22 @@ $('#rp-btn').addEventListener('click', () => {
   else if (!v.startReplayPick()) toast(t('app.rp.wait'));
   syncHeader();
 });
+
+const tester = new StrategyTester({ getView: () => activeView, toast, browseStrategies: openIndicators, alpacaKey: openAlpacaKey });
+const marketHeatmap = new HeatmapPanel({ onPick: full => {
+  marketHeatmap.close();
+  activeView?.setSymbol(full);
+} });
+$('#st-btn').addEventListener('click', () => {
+  if (chartMode !== 'backtest') return;
+  if (marketHeatmap.isOpen) marketHeatmap.close();
+  tester.toggle();
+});
+$('#hm-btn').addEventListener('click', () => {
+  if (tester.isOpen) tester.close();
+  marketHeatmap.toggle();
+});
+onAppearanceChange(() => tester.applyTheme());
 
 // Screener: rows open on the active chart.
 const screener = new Screener({
@@ -2692,6 +2714,8 @@ if (!POPOUT) {
       ['editor', editor],
       ['trading', trading],
       ['screener', screener],
+      ['tester', tester],
+      ['heatmap', marketHeatmap],
       ['news', newsPanel],
       ['options', optionsPanel],
     ].map(([id, p]) => ({ id, isOpen: () => !!(chartVisible() && p.isOpen), close: () => p.close() })),
@@ -2887,7 +2911,9 @@ if (!POPOUT) {
         tradesCount: trs.length,
         winRate: trs.length ? Math.round((wins / trs.length) * 100) : null,
       };
-      ctx.recentTrades = trs.slice(-8).map((tr) => ({ symbol: tr.symbol, side: tr.side, pnl: Number(tr.pnl) || 0 }));
+      ctx.recentTrades = trs.filter(tr => tr?.pnl != null && Number.isFinite(Number(tr.pnl))).slice(-8).map(tr => ({
+        id: tr.rawId ?? tr.id, exitTime: tr.exitTime, symbol: tr.symbol, side: tr.side, pnl: Number(tr.pnl),
+      }));
     }
     if (Array.isArray(dashboard?.sessions)) {
       ctx.sessions = dashboard.sessions.slice(0, 15).map((sess) => {
@@ -2916,7 +2942,7 @@ if (!POPOUT) {
     try {
       const acct = activeView ? trading?.accountFor?.(activeView) : trading?.live;
       const posRaw = acct?.positions;
-      const posList = Array.isArray(posRaw) ? posRaw : (posRaw && typeof posRaw === 'object' ? Object.values(posRaw) : []);
+      const posList = Array.isArray(posRaw) ? posRaw : Object.entries(posRaw || {}).map(([symbol, p]) => ({ ...p, symbol: p.symbol || symbol }));
       if (posList.length) {
         ctx.openPositions = posList.slice(0, 8).map((p) => {
           const qty = Number(p.qty) || 0;

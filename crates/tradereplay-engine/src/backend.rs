@@ -6,6 +6,7 @@ use crate::auth::{
 use crate::db::{AuthSessionRow, TradeReplayDb};
 use crate::trading::{
     build_portfolio_analytics, cancel_server_order, close_server_position, get_trading_snapshot,
+    close_all_server_positions, sync_server_fills,
     modify_server_order, place_server_order, reset_server_account, set_server_bracket,
 };
 use crate::types::{now_ms, ApiError};
@@ -562,13 +563,16 @@ pub async fn handle_backend(
         if method != Method::POST {
             return send_json_cors(headers, StatusCode::METHOD_NOT_ALLOWED, json!({ "error": "Method not allowed" }), vec![]);
         }
-        let body = match parse_body_limit(&body_bytes, 256 * 1024) {
+        let limit = if sub == "sync-fills" { 8 * 1024 * 1024 } else { 256 * 1024 };
+        let body = match parse_body_limit(&body_bytes, limit) {
             Ok(v) => v,
             Err(e) => return send_json_cors(headers, e.status, json!({ "error": e.message }), vec![]),
         };
         let scope = body.get("scope").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(&q_scope);
         let res = match sub {
             "order" => place_server_order(db, &uid, scope, &body),
+            "sync-fills" => sync_server_fills(db, &uid, scope, &body),
+            "close-all" => close_all_server_positions(db, &uid, scope, &body),
             "close" => close_server_position(db, &uid, scope, &body),
             "cancel" => cancel_server_order(db, &uid, scope, body.get("id").and_then(|v| v.as_str()).unwrap_or("")),
             "modify" => modify_server_order(db, &uid, scope, &body),

@@ -304,6 +304,7 @@ export class HeatmapPanel {
   }
 
   close() {
+    ++this.gen;
     this.el.hidden = true;
     this.tip.hidden = true;
     document.body.classList.remove('heatmap-open');
@@ -334,6 +335,7 @@ export class HeatmapPanel {
     try {
       const r = await fetch(apiUrl(market === 'us' ? 'api/screener' : `api/heatmap?market=${encodeURIComponent(market)}`));
       const j = await r.json().catch(() => null);
+      if (gen !== this.gen || market !== this.state.market) return;
       if (!r.ok || !j) throw new Error(j?.error || `HTTP ${r.status}`);
       if (!Array.isArray(j.rows)) throw new Error(t('hm.badAnswer'));
       this.cache.set(market, j);
@@ -345,7 +347,7 @@ export class HeatmapPanel {
         this.draw();
       }
     } catch (e) {
-      if (market !== this.state.market) return;
+      if (gen !== this.gen || market !== this.state.market) return;
       this.error = e.message || String(e);
       if (!this.data) this.showError(this.error);
       else this.draw(); // keep the map; the legend says the update failed

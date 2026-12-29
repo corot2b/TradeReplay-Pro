@@ -58,7 +58,8 @@ export class AlertManager {
     const a = this.items.find((x) => x.id === id);
     if (!a) return;
     Object.assign(a, { active: true, triggeredAt: null, triggerPrice: null });
-    this.last.delete(a.symbol);
+    // Re-baseline only this alert; siblings may be waiting for a crossing.
+    (this.rearmed ??= new Set()).add(id);
     this.save();
   }
 
@@ -78,10 +79,10 @@ export class AlertManager {
     if (!Number.isFinite(price)) return;
     const prev = this.last.get(full);
     this.last.set(full, price);
-    if (prev == null || prev === price) return;
     let fired = false;
     for (const a of this.items) {
       if (!a.active || a.symbol !== full) continue;
+      if (this.rearmed?.delete(a.id) || prev == null || prev === price) continue;
       const up = prev < a.price && price >= a.price;
       const down = prev > a.price && price <= a.price;
       if ((a.condition === 'cross' && (up || down)) || (a.condition === 'up' && up) || (a.condition === 'down' && down)) {

@@ -206,14 +206,6 @@ export function filterAnalyticsTrades(sessions = [], activeSessionId = null, fil
 
   const fromMin = hhmmMinutes(f.timeFrom, 0);
   const toMin = hhmmMinutes(f.timeTo, 1439);
-  const parseBound = (d, endOfDay = false) => {
-    if (!d) return null;
-    const ms = Date.parse(endOfDay && /^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d}T23:59:59.999Z` : d);
-    return Number.isFinite(ms) ? ms : null;
-  };
-  const fromMs = parseBound(f.dateFrom, false);
-  const toMs = parseBound(f.dateTo, true);
-
   const matched = rawList.filter((tr) => {
     const sym = String(tr.symbol || '');
     if (f.assets?.length && !f.assets.includes(sym)) return false;
@@ -222,7 +214,8 @@ export function filterAnalyticsTrades(sessions = [], activeSessionId = null, fil
     const normSide = sideRaw === 'sell' || sideRaw === 'short' ? 'sell' : 'buy';
     if (f.side && f.side !== normSide) return false;
 
-    const pnl = Number(tr.pnl) || 0;
+    if (tr.pnl == null || String(tr.pnl).trim() === '' || !Number.isFinite(Number(tr.pnl))) return false;
+    const pnl = Number(tr.pnl);
     const outcome = beThreshold > 0
       ? (Math.abs(pnl) <= beThreshold ? 'be' : pnl > 0 ? 'win' : 'loss')
       : (pnl > 0 ? 'win' : pnl < 0 ? 'loss' : 'be');
@@ -242,10 +235,14 @@ export function filterAnalyticsTrades(sessions = [], activeSessionId = null, fil
     if (f.days?.length && !f.days.includes(op.weekday)) return false;
 
     const mins = op.hour * 60 + op.minute;
-    if (mins < fromMin || mins > toMin) return false;
+    if (fromMin <= toMin ? mins < fromMin || mins > toMin : mins < fromMin && mins > toMin) return false;
 
-    if (fromMs && closeMs && closeMs < fromMs) return false;
-    if (toMs && closeMs && closeMs > toMs) return false;
+    if (f.dateFrom || f.dateTo) {
+      if (!closeMs) return false;
+      const { year, month, day } = tzParts(closeMs, tz);
+      const date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      if ((f.dateFrom && date < f.dateFrom) || (f.dateTo && date > f.dateTo)) return false;
+    }
 
     return true;
   });

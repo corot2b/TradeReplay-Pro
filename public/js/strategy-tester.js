@@ -261,6 +261,7 @@ export class StrategyTester {
   }
 
   close() {
+    this.cancelRange();
     this.syncChart(); // closed: the chart shows the strategies' own results
     this.el.hidden = true;
     document.body.classList.remove('tester-open');

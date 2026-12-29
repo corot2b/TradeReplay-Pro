@@ -49,10 +49,13 @@ export class PaperAccount {
   }
 
   toJSON() {
-    return {
+    // This is also the undo point for an optimistic paper action. It must
+    // survive in-place fills, partial closes and subsequent bracket edits.
+    const state = {
       settings: this.settings, cash: this.cash, positions: this.positions, orders: this.orders,
-      trades: this.trades.slice(-500), fills: this.fills.slice(-1000), last: this.last, seq: this.seq,
+      trades: this.trades, fills: this.fills, last: this.last, seq: this.seq,
     };
+    return typeof structuredClone === 'function' ? structuredClone(state) : JSON.parse(JSON.stringify(state));
   }
 
   /** Back to the starting balance with nothing open (optionally with new settings). */
@@ -124,12 +127,12 @@ export class PaperAccount {
     const marketable = type === 'market'
       || (finite(now) && (type === 'limit' ? (side === 'buy' ? now <= price : now >= price) : (side === 'buy' ? now >= price : now <= price)));
     // An order that fills now has its stops checked against the price it fills at.
-    const bad = this.checkBracket(side, marketable ? now : price, sl, tp);
+    const fillAt = marketable ? (type === 'limit' ? now : this.slip(side, now)) : price;
+    const bad = this.checkBracket(side, fillAt, sl, tp);
     if (bad) return { ok: false, error: bad };
 
     const order = { id: `o${++this.seq}`, symbol, side, type, qty, price: type === 'market' ? null : price, sl, tp, beR, tags, created: at.time ?? null };
     if (marketable) {
-      const fillAt = type === 'limit' ? now : this.slip(side, now);
       const err = this.checkBuyingPower(symbol, side, qty, fillAt);
       if (err) return { ok: false, error: err };
       const fills = this.fill(order, fillAt, at.time ?? null, type === 'market' ? 'Market' : type === 'limit' ? 'Limit' : 'Stop');
@@ -198,7 +201,7 @@ export class PaperAccount {
   closeAll(at = {}) {
     const fills = [];
     const atPrices = at?.atPrices && typeof at.atPrices === 'object' ? at.atPrices : {};
-    for (const sym of Object.keys(this.positions)) {
+    for (const sym of Object.keys(this.positions).sort()) {
       const px = finite(atPrices[sym]) ? atPrices[sym] : (finite(at?.price) ? at.price : undefined);
       fills.push(...(this.closePosition(sym, { price: px, time: at.time }).fills || []));
     }
@@ -337,6 +340,11 @@ export class PaperAccount {
         const px = t.isStop ? this.slip(t.side, best.at) : best.at;
         if (t.kind === 'order') {
           this.orders = this.orders.filter((o) => o !== t.order);
+          const invalid = this.checkBracket(t.side, px, t.order.sl, t.order.tp);
+          if (invalid) {
+            fills.push({ rejected: true, order: t.order, reason: invalid, symbol, time });
+            continue;
+          }
           if (this.checkBuyingPower(symbol, t.side, t.order.qty, px)) {
             fills.push({ rejected: true, order: t.order, reason: 'Not enough buying power', symbol, time });
             continue;
@@ -385,10 +393,11 @@ export class PaperAccount {
       const share = close / Math.abs(p.qty);
       const entryComm = p.comm * share;
       const exitComm = commission * (close / qty);
+      const pnl = round(gross - entryComm - exitComm, 8);
       this.cash = round(this.cash + gross);
       const trade = {
         id: `t${++this.seq}`, symbol, side: dir > 0 ? 'long' : 'short', qty: close, entry: p.avg, exit: price,
-        pnl: round(gross - entryComm - exitComm, 8), pnlPct: ((price - p.avg) / p.avg) * 100 * dir,
+        pnl, pnlPct: pnl / (p.avg * close) * 100,
         entryTime: p.opened, exitTime: time, reason,
         // Initial stop distance × size, so R-multiples are only calculated when a stop was set.
         risk: p.riskPerUnit != null ? round(p.riskPerUnit * close, 8) : null,

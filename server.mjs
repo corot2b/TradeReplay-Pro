@@ -46,7 +46,7 @@ const VERSION = (() => { try { return JSON.parse(readFileSync(new URL('./package
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT) || 5173;
 const HOST = process.env.HOST || '0.0.0.0';
 
 const MIME = {

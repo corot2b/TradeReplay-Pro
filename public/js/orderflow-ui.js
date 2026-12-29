@@ -76,6 +76,7 @@ export class OrderFlowController {
     this._replayHist = null;      // { barDelta: Map, oiUsd, blocked, realDeltaCount, realOi }
     this._replayAbort = null;
     this._leaksBlocked = 0;
+    this._depthCache = new Map();
     this.layer = new OrderFlowLayer(view, this.feed, () => this.cfg, () => this.replayState);
     this.series = null;
     this._connectedKey = '';
@@ -170,6 +171,23 @@ export class OrderFlowController {
     this.layer.requestUpdate();
   }
 
+  suspend() {
+    if (this.feed.active) this.feed.stop();
+    this._connectedKey = '';
+    this._cancelReplayFetch();
+    this.replayState = null;
+    this._depthCache.clear();
+    this.feed.latestBook = null;
+    this.feed.columns = [];
+    this.feed.trades = [];
+    this.feed.liqPrints = [];
+    this.feed.barDelta.clear();
+    this.feed.liqData = null;
+    this.feed.status = 'idle';
+    this.renderDomLadder();
+    this.layer.requestUpdate();
+  }
+
   syncContext() {
     const active = isOrderFlowActive(this.cfg);
     const inReplay = !!this.view.replay;
@@ -201,7 +219,7 @@ export class OrderFlowController {
     this._replayCacheKey = '';
 
     this.feed.setOptions({ basisEnabled: this.cfg.basisAlign, binDensity: this.cfg.binDensity });
-    this.feed.enabledVenues = { ...this.cfg.venues };
+    for (const [venue, on] of Object.entries(this.cfg.venues)) this.feed.setVenueEnabled(venue, on);
     this.feed.updateChartPrice(lastPrice, this.view.bars, tfSec);
 
     const key = `${this.view.state.symbol}|${tfSec}`;
@@ -218,6 +236,10 @@ export class OrderFlowController {
   }
 
   _cancelReplayFetch() {
+    clearTimeout(this._replayTimer);
+    this._replayCacheKey = '';
+    this._replayHistKey = '';
+    this._replayHist = null;
     if (this._replayAbort) { try { this._replayAbort.abort(); } catch { /* noop */ } this._replayAbort = null; }
   }
 
@@ -225,47 +247,54 @@ export class OrderFlowController {
   onReplayStep() {
     if (!isOrderFlowActive(this.cfg) || !this.view.replay) return;
     const bars = this.view.bars || [];
-    if (!bars.length) return;
-    const last = bars[bars.length - 1];
+    if (!bars.length) {
+      this._cancelReplayFetch();
+      this.replayState = null;
+      this.renderDomLadder();
+      this.layer.requestUpdate();
+      return;
+    }
     const tfSec = this.view.tf?.sec || 3600;
-    const lastUtc = Number.isFinite(last.utcTime) ? last.utcTime : last.time;
-    const cutoffSec = this.cfg.antiCheat
-      ? Math.min(lastUtc, Number.isFinite(this.view.replay.clock) ? this.view.replay.clock : lastUtc)
-      : lastUtc;
-
-    // Fetch real historical Binance delta/OI strictly <= cutoffMs (throttled per 10-bar window or jump)
-    const target = resolveOrderFlowTarget(this.view.state.symbol);
-    const binanceSym = target.venues?.binanceF;
-    if (binanceSym && (this.cfg.delta || this.cfg.liquidation || this.cfg.bubbles)) {
-      const bucketKey = `${binanceSym}|${tfSec}|${Math.floor(cutoffSec / (tfSec * 12))}`;
-      if (bucketKey !== this._replayHistKey) {
-        this._replayHistKey = bucketKey;
-        this._cancelReplayFetch();
-        const ac = new AbortController();
-        this._replayAbort = ac;
-        fetchCausalBinanceHistory(binanceSym, tfSec, cutoffSec * 1000, ac.signal)
-          .then((hist) => {
-            if (ac.signal.aborted || !this.view.replay) return;
-            this._replayHist = hist;
-            this._leaksBlocked += hist.blocked || 0;
-            this._replayCacheKey = ''; // trigger refresh with real delta/OI
-            this.onReplayStep();
-          })
-          .catch(() => {});
+    const tz = this.view.meta?.tzOffset || 0;
+    const utc = b => Number.isFinite(b.utcTime) ? b.utcTime : b.time - tz;
+    const lastUtc = utc(bars.at(-1));
+    const clock = this.view.replay.clock;
+    const cutoffSec = Number.isFinite(clock) ? Math.min(clock, lastUtc + tfSec) : lastUtc;
+    const symbol = this.view.state.symbol;
+    const binanceSym = this.cfg.venues.binance && resolveOrderFlowTarget(symbol).venues?.binanceF;
+    // Only request closed intervals. Rewinds, symbol switches and aborted fetches
+    // invalidate the data and the key together, even inside the same candle.
+    const end = Math.floor(cutoffSec / tfSec) * tfSec;
+    const histKey = binanceSym && (this.cfg.delta || this.cfg.liquidation || this.cfg.bubbles)
+      ? `${symbol}|${binanceSym}|${tfSec}|${end}` : '';
+    if (histKey !== this._replayHistKey) {
+      this._cancelReplayFetch();
+      if (histKey) {
+        this._replayHistKey = histKey;
+        const ac = this._replayAbort = new AbortController();
+        const request = () => fetchCausalBinanceHistory(binanceSym, tfSec, end * 1000, ac.signal).then(hist => {
+          if (ac.signal.aborted || this._replayHistKey !== histKey || !this.view.replay) return;
+          this._replayHist = hist;
+          this._leaksBlocked += hist.blocked;
+          this._replayCacheKey = '';
+          this.onReplayStep();
+        }).catch(() => {});
+        // Coalesce high-speed playback requests. Manual stepping stays immediate.
+        if (this.view.replay.playing) this._replayTimer = setTimeout(request, 250);
+        else void request();
       }
     }
-
-    const histSig = this._replayHist ? `${this._replayHist.realDeltaCount}|${this._replayHist.realOi ? 1 : 0}` : '0|0';
-    const key = `${this.view.state.symbol}|${tfSec}|${bars.length}|${lastUtc}|${last.close}|${this.cfg.binDensity}|${histSig}`;
+    const key = [symbol, tfSec, tz, cutoffSec, bars.length, this.cfg.binDensity,
+      ...bars.slice(-320).map(b => [utc(b), b.open, b.high, b.low, b.close, b.volume].join(':'))].join('|');
     if (key !== this._replayCacheKey) {
-      this._replayCacheKey = key;
-      this.replayState = buildCausalReplayState(bars, {
-        cutoffUtcSec: cutoffSec,
+      this.replayState = buildCausalReplayState(tz ? bars.map(b => ({ ...b, utcTime: utc(b) })) : bars, {
+        cutoffUtcSec: cutoffSec, tfSec, depthCache: this._depthCache,
         binDensity: this.cfg.binDensity,
-        realDelta: this._replayHist?.barDelta || null,
-        realOiUsd: this._replayHist?.oiUsd || 0,
+        realDelta: this._replayHist?.barDelta,
+        realOiUsd: this._replayHist?.oiTime <= cutoffSec * 1000 ? this._replayHist.oiUsd : 0,
       });
-      this._leaksBlocked += this.replayState.audit?.blocked || 0;
+      this._replayCacheKey = key;
+      this._leaksBlocked += this.replayState.audit.blocked;
     }
 
     this.renderDomLadder();
@@ -322,7 +351,7 @@ export class OrderFlowController {
     const active = isOrderFlowActive(this.cfg);
     const inReplay = !!this.view.replay;
     const rs = inReplay ? this.replayState : null;
-    const venues = this.feed.activeVenueList();
+    const venues = inReplay ? [] : this.feed.activeVenueList();
     const book = inReplay ? rs?.latestBook : this.feed.latestBook;
     const totBid = book?.totalBidUsd || 0;
     const totAsk = book?.totalAskUsd || 0;
@@ -330,7 +359,7 @@ export class OrderFlowController {
     const ageSec = this.feed.lastUpdateAt ? Math.max(0, (Date.now() - this.feed.lastUpdateAt) / 1000) : null;
     const oiUsd = inReplay ? (rs?.oiUsd || 0) : this.feed.oiUsd;
     const longShare = inReplay ? (rs?.longShare || 0.5) : (this.feed.longShare || 0.5);
-    let cvdUsd = this.feed.sessionCvd;
+    let cvdUsd = inReplay ? 0 : this.feed.sessionCvd;
     if (inReplay && rs?.barDelta?.size) {
       cvdUsd = 0;
       for (const d of rs.barDelta.values()) cvdUsd += d.usd || 0;
@@ -352,6 +381,7 @@ export class OrderFlowController {
       ageSec,
       replayBar: inReplay ? (this.view.bars?.length || 0) : 0,
       usesRealDelta: !!rs?.usesRealDelta,
+      mixedDelta: !!rs?.mixedDelta,
       usesRealOi: !!rs?.usesRealOi,
       leaksBlocked: this._leaksBlocked,
       antiCheat: this.cfg.antiCheat,
@@ -446,7 +476,8 @@ export function initOrderFlowMenu({ button, menu, getView }) {
     button.classList.toggle('of-active', on);
   };
 
-  const render = () => {
+  let renderedController;
+  const render = (metricsOnly = false) => {
     const ctrl = getView()?.orderflow;
     if (!ctrl) { menu.innerHTML = '<div class="of-empty">No active chart.</div>'; return; }
     const cfg = ctrl.cfg;
@@ -454,13 +485,13 @@ export function initOrderFlowMenu({ button, menu, getView }) {
     const vm = ctrl.feed.venueMeta;
 
     const statusTip = s.inReplay
-      ? `Zero-lookahead lock active · Live feeds stopped · ${s.usesRealDelta ? 'Real historical delta' : 'Causal bar estimate'}${s.usesRealOi ? ' + real OI' : ''} · ${s.leaksBlocked} future records blocked`
+      ? `Zero-lookahead lock active · Live feeds stopped · ${s.usesRealDelta ? 'Real historical delta' : s.mixedDelta ? 'Mixed historical and estimated delta' : 'Causal bar estimate'}${s.usesRealOi ? ' + real OI' : ''} · ${s.leaksBlocked} future records blocked`
       : s.status === 'live'
         ? `Live public order book · ${s.target.label}${s.target.isProxy ? ' (proxy)' : ''}${s.basisDisplay ? ` · basis ${s.basisDisplay}` : ''}`
         : 'Chart-derived structural liquidity';
 
     const statusBadge = s.inReplay
-      ? `<span class="of-pill is-replay" title="${esc(statusTip)}">${LOCK_ICON}<span>Bar ${s.replayBar} · ${s.usesRealDelta ? 'Real Δ' : 'Causal'}</span></span>`
+      ? `<span class="of-pill is-replay" title="${esc(statusTip)}">${LOCK_ICON}<span>Bar ${s.replayBar} · ${s.usesRealDelta ? 'Real Δ' : s.mixedDelta ? 'Mixed Δ' : 'Est.'}</span></span>`
       : s.status === 'live'
         ? `<span class="of-pill is-live" title="${esc(statusTip)}"><i class="of-dot is-live"></i><span>${esc(s.target.label)}</span></span>`
         : s.status === 'connecting'
@@ -478,7 +509,7 @@ export function initOrderFlowMenu({ button, menu, getView }) {
       `<button type="button" class="of-seg-btn ${isOn ? 'on' : ''}" data-of-preset="${id}">${label}</button>`;
 
     const venueChip = (key, shortName) => {
-      const m = vm[key];
+      const m = !s.inReplay && cfg.venues[key] ? vm[key] : null;
       const dot = m?.ok ? 'is-live' : cfg.venues[key] && s.target.venues?.[key] ? 'is-busy' : '';
       const sub = m?.ok ? `${m.levels}` : '';
       return `<button type="button" class="of-chip of-venue-chip ${cfg.venues[key] ? 'on' : ''}" data-of-venue="${key}" title="${key}">
@@ -494,7 +525,9 @@ export function initOrderFlowMenu({ button, menu, getView }) {
     const bidPct = s.imbal;
     const askPct = 100 - s.imbal;
 
-    menu.innerHTML = `
+    // Chart changes and feed ticks can arrive during a pointer drag. Only
+    // replace the changing readouts; the browser must keep the range input.
+    const html = `
       <div class="of-pop-hdr">
         <div class="of-pop-title">Heatmap</div>
         ${statusBadge}
@@ -567,6 +600,7 @@ export function initOrderFlowMenu({ button, menu, getView }) {
       </div>
 
       <div class="of-metrics">
+        <small>${s.inReplay || s.status !== 'live' ? 'Estimated depth' : s.venues.includes('OANDA') && s.venues.length === 1 ? 'OANDA · estimated from percentages' : 'Recorded depth · gaps unavailable'}${cfg.liquidation ? ' · Modelled liquidations' : ''}</small>
         <div class="of-imbal-head">
           <span class="of-bid">${s.inReplay ? '~' : ''}${fmtUsdCompact(s.totBid)}</span>
           <span class="of-imbal-mid">${bidPct}% / ${askPct}%</span>
@@ -583,6 +617,16 @@ export function initOrderFlowMenu({ button, menu, getView }) {
         </div>
       </div>
     `;
+    if (metricsOnly && renderedController === ctrl && menu.querySelector('.of-metrics')) {
+      const next = document.createElement('template');
+      next.innerHTML = html;
+      for (const selector of ['.of-pop-hdr', '.of-metrics', '.of-controls .of-group-row']) {
+        menu.querySelector(selector)?.replaceWith(next.content.querySelector(selector));
+      }
+    } else {
+      menu.innerHTML = html;
+      renderedController = ctrl;
+    }
   };
 
   const position = () => {
@@ -655,9 +699,9 @@ export function initOrderFlowMenu({ button, menu, getView }) {
     syncBtn();
     if (open && Date.now() - menuRefreshAt > 650) {
       menuRefreshAt = Date.now();
-      render();
+      render(true);
     }
   });
 
-  return { sync: syncBtn, close, refresh: () => { syncBtn(); if (open) render(); } };
+  return { sync: syncBtn, close, refresh: () => { syncBtn(); if (open) render(true); } };
 }

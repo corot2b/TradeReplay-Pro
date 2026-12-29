@@ -2,6 +2,7 @@
 // server-backed trading actions, and zero-loss fast-quit sendBeacon/keepalive flushing.
 
 import { apiUrl, dataMode, effectiveApiBase, isRemoteServer, reprobeDataMode, settings } from './env.js';
+import { applyStorageChanges } from './workspace-snapshot.js';
 import { esc, runFlushHooks } from './util.js';
 
 const AUTH_TOKEN_KEY = 'tradereplay.authToken';
@@ -60,6 +61,7 @@ const deletedKv = new Set();
 let dirtyStructured = {}; // { sessions?, strategies?, journal?, paper?: { live?, ... } }
 let syncTimer = null;
 let inflight = null;
+let retryMs = 0;
 let inFlushHooks = false;
 let resyncPending = false;
 let syncGen = 0;
@@ -389,9 +391,12 @@ export async function flushBackendSync({ beacon = false, quit = beacon } = {}) {
   }
 
   const json = JSON.stringify(payload);
+  // Browsers bound all in-flight keepalive bodies to about 64 KiB combined.
+  // The durable unsynced ledger remains until a regular request is confirmed.
+  const smallExit = quit && new Blob([json]).size <= 60 * 1024;
   clearPendingState();
 
-  if (beacon && !isRemoteServer() && typeof navigator?.sendBeacon === 'function') {
+  if (beacon && smallExit && !isRemoteServer() && typeof navigator?.sendBeacon === 'function') {
     // Keep unsynced ledger intact for beacon writes in case reload's bootstrap races ahead of beacon delivery.
     const ok = navigator.sendBeacon(apiUrl('api/state/sync'), new Blob([json], { type: 'application/json' }));
     if (ok) return true;
@@ -403,17 +408,22 @@ export async function flushBackendSync({ beacon = false, quit = beacon } = {}) {
       const res = await fetch(apiUrl('api/state/sync'), {
         method: 'POST',
         credentials: isRemoteServer() ? 'omit' : 'same-origin',
-        keepalive: true,
+        keepalive: smallExit,
         headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: json,
       });
       if (res.ok) {
+        retryMs = 0;
         clearConfirmedUnsynced(sentKvGens, sentStructGens, reqUserId);
         return true;
       }
+      if (currentUser?.id !== reqUserId) return false;
+      retryMs = Math.min(30000, retryMs ? retryMs * 2 : 1000);
       restoreFailedSync(payload);
       return false;
     } catch {
+      if (currentUser?.id !== reqUserId) return false;
+      retryMs = Math.min(30000, retryMs ? retryMs * 2 : 1000);
       restoreFailedSync(payload);
       return false;
     } finally {
@@ -421,7 +431,7 @@ export async function flushBackendSync({ beacon = false, quit = beacon } = {}) {
       if (resyncPending || dirtyKv.size || deletedKv.size || Object.keys(dirtyStructured).length) {
         resyncPending = false;
         clearTimeout(syncTimer);
-        syncTimer = setTimeout(() => { flushBackendSync(); }, 35);
+        syncTimer = setTimeout(() => { flushBackendSync(); }, retryMs || 35);
       }
     }
   })();
@@ -914,10 +924,10 @@ export function exportWorkspaceSnapshot() {
  */
 export async function importWorkspaceSnapshot(raw) {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid workspace JSON file.');
+  const staged = new Map();
   const putAndSync = (fullKey, val) => {
     const str = fullKey === 'tradereplay.chartMode' && typeof val === 'string' ? val : JSON.stringify(val);
-    localStorage.setItem(fullKey, str);
-    queueKeyChange(fullKey, val);
+    staged.set(fullKey, { str, val });
   };
   const mergeList = (key, incoming) => {
     if (!Array.isArray(incoming)) return 0;
@@ -932,7 +942,13 @@ export async function importWorkspaceSnapshot(raw) {
       if (id && byId.has(id)) {
         const old = byId.get(id);
         const newer = (Number(item.updatedAt) || 0) >= (Number(old.updatedAt) || 0);
-        if (newer) byId.set(id, { ...old, ...item });
+        if (newer) {
+          const merged = { ...old, ...item };
+          if (JSON.stringify(old) !== JSON.stringify(merged)) {
+            byId.set(id, merged);
+            added++;
+          }
+        }
       } else {
         const keyId = id || `${key[0]}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         byId.set(keyId, { ...item, id: keyId });
@@ -940,8 +956,8 @@ export async function importWorkspaceSnapshot(raw) {
       }
     }
     const merged = [...byId.values()];
-    putAndSync(`tradereplay.${key}`, merged);
-    return added || incoming.length;
+    if (added) putAndSync(`tradereplay.${key}`, merged);
+    return added;
   };
 
   const counts = {
@@ -966,7 +982,11 @@ export async function importWorkspaceSnapshot(raw) {
       if (!isLocalOnlyKey(fullKey)) putAndSync(fullKey, v);
     }
   }
-  if (serverEnabled && currentUser) await flushBackendSync({ beacon: false });
+  applyStorageChanges(localStorage, [...staged].map(([key, { str }]) => [key, str]));
+  for (const [key, { val }] of staged) queueKeyChange(key, val);
+  if (serverEnabled && currentUser && !await flushBackendSync({ beacon: false })) {
+    throw new Error('Imported locally. Server sync is pending; keep the backup.');
+  }
   return counts;
 }
 
@@ -992,7 +1012,7 @@ export async function logoutAccount() {
 export async function backendTradingCall(action, body) {
   if (!isBackendActive()) return null;
   try {
-    const res = await jsonReq(`api/trading/${action}`, { method: 'POST', body, keepalive: true });
+    const res = await jsonReq(`api/trading/${action}`, { method: 'POST', body });
     return res.data;
   } catch {
     return null;

@@ -8,6 +8,7 @@
 //   - Zero-lookahead Chart-Derived Structural Liquidity (EQH/EQL, swings, FVGs, volume nodes)
 //     for Bar Replay and exotic symbols without a live centralized order book.
 
+import { klineInterval, closedDeltas } from './orderflow-delta.js';
 import { apiUrl, dataMode } from './env.js';
 
 const BINANCEF_REST = 'https://fapi.binance.com';
@@ -662,9 +663,25 @@ export class OrderFlowFeed {
   }
 
   setVenueEnabled(venue, on) {
+    if (this.enabledVenues[venue] === !!on) return;
     this.enabledVenues[venue] = !!on;
+    if (venue === 'binance' && !on) {
+      this.fundingRate = 0;
+      this.topLongShare = this.globalLongShare = this.takerRatio = null;
+      this.longShare = 0.5;
+    }
+    this.recomputeOi();
+    this.feedMid = null;
+    this.updateFeedMid();
     this.recomputeBook();
+    this.clearHistory();
     this.scheduleEmit('venue');
+  }
+
+  recomputeOi() {
+    this.oiUsd = Object.entries(this.oiByVenue)
+      .reduce((sum, [venue, usd]) => sum + (this.enabledVenues[venue] ? usd : 0), 0);
+    this.recomputeLiq();
   }
 
   setOptions({ basisEnabled, binDensity } = {}) {
@@ -674,12 +691,19 @@ export class OrderFlowFeed {
     this.scheduleEmit('opts');
   }
 
+  historyKey() {
+    return [this.symbol, this.tfSec, this.basisEnabled, ...Object.values(this.enabledVenues)].join('|');
+  }
+
   clearHistory() {
     this.columns = [];
     this.trades = [];
     this.liqPrints = [];
     this.sessionCvd = 0;
-    if (this.target?.label) historyCache.delete(this.target.label);
+    this.barDelta.clear();
+    this.tradeWindow = [];
+    this.historyGeneration = (this.historyGeneration || 0) + 1;
+    if (this.target?.label) historyCache.delete(this.historyKey());
     this.takeSnapshot(true);
     this.scheduleEmit('clear');
   }
@@ -705,6 +729,10 @@ export class OrderFlowFeed {
     this.tfSec = tfSec || 3600;
     this.chartPrice = Number.isFinite(chartPrice) && chartPrice > 0 ? chartPrice : null;
     this._lastBars = bars || null;
+    this.tradeWindow = [];
+    this.columns = [];
+    this.lastUpdateAt = 0;
+    this.topLongShare = this.globalLongShare = this.takerRatio = null;
     this.status = 'connecting';
     this.feedMid = null;
     this.basis = { offset: 0, ratio: 1, mode: 'none', display: '' };
@@ -738,7 +766,7 @@ export class OrderFlowFeed {
     }
 
     // Restore rolling live history collected earlier in this browser session
-    const cached = historyCache.get(this.target.label);
+    const cached = historyCache.get(this.historyKey());
     if (cached && Date.now() - cached.savedAt < 30 * 60 * 1000) {
       this.columns = cached.columns.slice(-SNAPSHOT_CAP);
       this.trades = cached.trades.slice(-TRADE_CAP);
@@ -767,14 +795,15 @@ export class OrderFlowFeed {
     if (okxF) boot.push(this.startOkx(myGen, okxF));
     if (binanceF) boot.push(this.fetchBinanceDerivatives(myGen, binanceF));
     if (binanceF) boot.push(this.fetchBinanceHistoricalDelta(myGen, binanceF));
-    if (this.target.oandaInst && dataMode === 'server') {
-      boot.push(this.pollOandaBook(myGen).catch(() => {}));
-    }
 
     await Promise.allSettled(boot);
     if (myGen !== this.gen || !this.active) return;
 
-    const anyOk = this.venueMeta.binance.ok || this.venueMeta.bybit.ok || this.venueMeta.okx.ok;
+    if (this.target.oandaInst && !Object.keys(this.getActiveBooks()).length) {
+      await this.pollOandaBook(myGen);
+      if (myGen !== this.gen || !this.active) return;
+    }
+    const anyOk = Object.keys(this.getActiveBooks()).length > 0;
     this.status = anyOk ? 'live' : 'structural';
     this.recomputeBook();
     this.takeSnapshot(true);
@@ -803,7 +832,7 @@ export class OrderFlowFeed {
     this.gen++;
     // Persist rolling snapshots in session cache before closing
     if (this.target?.label && this.columns.length) {
-      historyCache.set(this.target.label, {
+      historyCache.set(this.historyKey(), {
         savedAt: Date.now(),
         columns: this.columns.slice(-SNAPSHOT_CAP),
         trades: this.trades.slice(-TRADE_CAP),
@@ -835,15 +864,47 @@ export class OrderFlowFeed {
     const book = { bids: new Map(), asks: new Map(), ctVal: 1, lastUpdateId: 0, ok: false };
     this.books.binance = book;
 
+    let syncing = false;
+    let pending = [];
+    const invalidate = () => {
+      book.ok = book.synced = this.venueMeta.binance.ok = false;
+      this.venueMeta.binance.levels = 0;
+      this.recomputeBook();
+      this.scheduleEmit('depth');
+    };
+    // Buffer socket events while fetching a snapshot. A gap invalidates the
+    // book immediately; applying later diffs to a disconnected book invents depth.
+    const applyDiff = d => {
+      if (!Number.isSafeInteger(d.U) || !Number.isSafeInteger(d.u) || d.U > d.u ||
+          (isFutures && !Number.isSafeInteger(d.pu))) return false;
+      if (d.u <= book.lastUpdateId) return true;
+      if (isFutures && book.synced ? d.pu !== book.lastUpdateId : d.U > book.lastUpdateId + 1) return false;
+      for (const [side, changes] of [[book.bids, d.b], [book.asks, d.a]]) {
+        for (const [p, q] of changes || []) {
+          if (+q <= 0) side.delete(+p); else side.set(+p, +q);
+        }
+      }
+      book.lastUpdateId = d.u;
+      book.synced = true;
+      if (book.bids.size > 1600) trimBookSide(book.bids, true, 1000);
+      if (book.asks.size > 1600) trimBookSide(book.asks, false, 1000);
+      return true;
+    };
     const loadSnap = async () => {
+      if (syncing || myGen !== this.gen) return;
+      syncing = true;
+      pending = [];
       try {
         const d = await fetchJson(restBase + depthPath, 7000);
         if (myGen !== this.gen) return;
+        if (!Number.isSafeInteger(d.lastUpdateId) || d.lastUpdateId <= 0) return invalidate();
         book.bids.clear();
         book.asks.clear();
         for (const [p, q] of d.bids || []) { const fp = +p, fq = +q; if (fq > 0) book.bids.set(fp, fq); }
         for (const [p, q] of d.asks || []) { const fp = +p, fq = +q; if (fq > 0) book.asks.set(fp, fq); }
-        book.lastUpdateId = d.lastUpdateId || 0;
+        book.lastUpdateId = d.lastUpdateId;
+        book.synced = false;
+        if (!pending.every(applyDiff)) return invalidate();
         book.ok = book.bids.size > 0 || book.asks.size > 0;
         this.venueMeta.binance.ok = book.ok;
         this.venueMeta.binance.levels = book.bids.size + book.asks.size;
@@ -852,12 +913,14 @@ export class OrderFlowFeed {
         this.recomputeBook();
         this.scheduleEmit('depth');
       } catch (e) {
+        if (myGen !== this.gen) return;
+        invalidate();
         this.venueMeta.binance.error = e.message;
+      } finally {
+        syncing = false;
+        pending = [];
       }
     };
-
-    await loadSnap();
-    if (myGen !== this.gen) return;
 
     // Periodic clean resync keeps book drift-free even after network hiccups
     const resync = setInterval(() => { if (myGen === this.gen) loadSnap(); }, 15000);
@@ -882,19 +945,12 @@ export class OrderFlowFeed {
         const st = msg.stream || '';
         const d = msg.data || msg;
         if (st.includes('@depth')) {
-          if (d.u && book.lastUpdateId && d.u < book.lastUpdateId) return;
-          for (const [p, q] of d.b || []) {
-            const fp = +p, fq = +q;
-            if (fq <= 0) book.bids.delete(fp); else book.bids.set(fp, fq);
+          if (syncing) { pending.push(d); return; }
+          if (!book.ok || !applyDiff(d)) {
+            invalidate();
+            void loadSnap();
+            return;
           }
-          for (const [p, q] of d.a || []) {
-            const fp = +p, fq = +q;
-            if (fq <= 0) book.asks.delete(fp); else book.asks.set(fp, fq);
-          }
-          if (d.u) book.lastUpdateId = d.u;
-          // Trim maps to prevent unbounded growth across long sessions
-          if (book.bids.size > 1600) trimBookSide(book.bids, true, 1000);
-          if (book.asks.size > 1600) trimBookSide(book.asks, false, 1000);
           this.venueMeta.binance.ok = true;
           this.venueMeta.binance.levels = book.bids.size + book.asks.size;
           this.updateFeedMid();
@@ -906,7 +962,7 @@ export class OrderFlowFeed {
           const isBuy = !d.m; // m=true means buyer was maker => aggressive sell
           const tMs = d.T || Date.now();
           this.recordTrade(tMs, price, qty, isBuy, 'BN');
-        } else if (st.includes('forceOrder') && d.o) {
+        } else if (this.enabledVenues.binance && st.includes('forceOrder') && d.o) {
           const o = d.o;
           if (String(o.s || '').toUpperCase() === sym.toUpperCase()) {
             const price = +(o.ap || o.p);
@@ -926,15 +982,17 @@ export class OrderFlowFeed {
         }
       };
       ws.onclose = () => {
-        if (okxPing) clearInterval(okxPing);
+        this.wsList = this.wsList.filter(s => s !== ws);
         if (myGen === this.gen && this.active) {
-          const rt = setTimeout(openWs, 3000);
+          invalidate();
+          const rt = setTimeout(() => { openWs(); void loadSnap(); }, 3000);
           this.timers.push(rt);
         }
       };
       ws.onerror = () => { try { ws.close(); } catch { /* noop */ } };
     };
     openWs();
+    await loadSnap();
   }
 
   // ---------------- Bybit Linear ----------------
@@ -964,8 +1022,7 @@ export class OrderFlowFeed {
         const tItem = ti?.result?.list?.[0];
         if (tItem?.openInterestValue) {
           this.oiByVenue.bybit = +tItem.openInterestValue || 0;
-          this.oiUsd = this.oiByVenue.binance + this.oiByVenue.bybit + this.oiByVenue.okx;
-          this.recomputeLiq();
+          this.recomputeOi();
         }
       } catch (e) {
         this.venueMeta.bybit.error = e.message;
@@ -1058,8 +1115,7 @@ export class OrderFlowFeed {
         const oiRow = oi?.data?.[0];
         if (oiRow?.oiUsd) {
           this.oiByVenue.okx = +oiRow.oiUsd || 0;
-          this.oiUsd = this.oiByVenue.binance + this.oiByVenue.bybit + this.oiByVenue.okx;
-          this.recomputeLiq();
+          this.recomputeOi();
         }
       } catch (e) {
         this.venueMeta.okx.error = e.message;
@@ -1115,7 +1171,7 @@ export class OrderFlowFeed {
       fetchJson(`${BINANCEF_REST}/futures/data/globalLongShortAccountRatio?symbol=${enc}&period=5m&limit=3`, 6000),
       fetchJson(`${BINANCEF_REST}/futures/data/takerlongshortRatio?symbol=${enc}&period=5m&limit=3`, 6000),
     ]);
-    if (myGen !== this.gen) return;
+    if (myGen !== this.gen || !this.enabledVenues.binance) return;
 
     const mark = premRes.status === 'fulfilled' ? +premRes.value?.markPrice : 0;
     if (premRes.status === 'fulfilled' && premRes.value) {
@@ -1124,7 +1180,7 @@ export class OrderFlowFeed {
     if (oiRes.status === 'fulfilled' && oiRes.value?.openInterest) {
       const refP = mark || this.feedMid || this.chartPrice || 0;
       this.oiByVenue.binance = (+oiRes.value.openInterest || 0) * refP;
-      this.oiUsd = this.oiByVenue.binance + this.oiByVenue.bybit + this.oiByVenue.okx;
+      this.recomputeOi();
     }
     if (topRes.status === 'fulfilled' && Array.isArray(topRes.value) && topRes.value.length) {
       this.topLongShare = +topRes.value.at(-1).longAccount || null;
@@ -1147,24 +1203,16 @@ export class OrderFlowFeed {
 
   // Real historical per-candle taker buy vs sell delta directly from Binance Futures klines (index 9!)
   async fetchBinanceHistoricalDelta(myGen, sym) {
-    const tfMap = { 60: '1m', 180: '3m', 300: '5m', 900: '15m', 1800: '30m', 3600: '1h', 7200: '2h', 14400: '4h', 86400: '1d' };
-    const interval = tfMap[this.tfSec] || (this.tfSec < 300 ? '1m' : this.tfSec < 900 ? '5m' : this.tfSec < 3600 ? '15m' : this.tfSec < 14400 ? '1h' : '4h');
+    if (!this.enabledVenues.binance) return;
+    const history = this.historyGeneration;
+    const interval = klineInterval(this.tfSec);
+    const end = Date.now();
     try {
       const klines = await fetchJson(`${BINANCEF_REST}/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${interval}&limit=200`, 7000);
       if (myGen !== this.gen || !Array.isArray(klines)) return;
-      for (const k of klines) {
-        const openSec = Math.floor((+k[0]) / 1000);
-        const totalVol = +k[5];
-        const buyVol = +k[9];
-        const sellVol = Math.max(0, totalVol - buyVol);
-        const closeP = +k[4];
-        this.barDelta.set(openSec, {
-          buyVol,
-          sellVol,
-          delta: buyVol - sellVol,
-          usd: (buyVol - sellVol) * closeP,
-          isHist: true,
-        });
+      if (!this.enabledVenues.binance || history !== this.historyGeneration) return;
+      for (const [time, delta] of closedDeltas(klines, this.tfSec, end)) {
+        if (!this.barDelta.has(time)) this.barDelta.set(time, { ...delta, isHist: true });
       }
       this.scheduleEmit('delta');
     } catch { /* non-fatal */ }
@@ -1172,7 +1220,7 @@ export class OrderFlowFeed {
 
   // Optional real OANDA v20 orderBook / positionBook via local server
   async pollOandaBook(myGen) {
-    if (dataMode !== 'server' || !this.target.oandaInst) return;
+    if (!this.target.oandaInst || await dataMode() !== 'server' || myGen !== this.gen) return;
     try {
       const d = await fetchJson(apiUrl(`/api/oanda/books?symbol=${encodeURIComponent(this.target.oandaInst)}`), 8000);
       if (myGen !== this.gen || !d?.orderBook?.buckets?.length) return;
@@ -1194,7 +1242,7 @@ export class OrderFlowFeed {
       this.books.oanda = { bids, asks, ctVal: 1, ok: true };
       this.venueMeta.oanda.ok = true;
       this.venueMeta.oanda.levels = bids.size + asks.size;
-      if (cur > 0) {
+      if (cur > 0 && this.getActiveBooks().oanda) {
         this.feedMid = cur;
         if (this.chartPrice > 0) {
           this.basis = this.basisEnabled ? computeBasis(this.chartPrice, this.feedMid, 'add') : { offset: 0, ratio: 1, mode: 'none', display: '' };
@@ -1207,6 +1255,8 @@ export class OrderFlowFeed {
   }
 
   recordTrade(tMs, price, qty, isBuy, venue) {
+    const key = { BN: 'binance', BY: 'bybit', OKX: 'okx' }[venue] || venue;
+    if (this.enabledVenues[key] === false) return;
     if (!(price > 0) || !(qty > 0)) return;
     const usd = price * qty;
     const tSec = Math.floor(tMs / 1000);
@@ -1220,6 +1270,7 @@ export class OrderFlowFeed {
     if (isBuy) { bd.buyVol += qty; bd.delta += qty; bd.usd += usd; }
     else { bd.sellVol += qty; bd.delta -= qty; bd.usd -= usd; }
     this.barDelta.set(bucket, bd);
+    if (this.barDelta.size > 1500) this.barDelta.delete(this.barDelta.keys().next().value);
 
     // Filter dust so trade bubble buffer keeps meaningful aggressive prints
     this.tradeWindow.push(usd);
@@ -1260,13 +1311,14 @@ export class OrderFlowFeed {
     if (this.enabledVenues.binance && this.books.binance?.ok) out.binance = this.books.binance;
     if (this.enabledVenues.bybit && this.books.bybit?.ok) out.bybit = this.books.bybit;
     if (this.enabledVenues.okx && this.books.okx?.ok) out.okx = this.books.okx;
-    if (this.books.oanda?.ok && !Object.keys(out).length) out.oanda = this.books.oanda;
+    if (this.books.oanda?.ok && !Object.keys(out).length && !['binance', 'bybit', 'okx'].some(key => this.books[key]?.ok)) out.oanda = this.books.oanda;
     return out;
   }
 
   recomputeBook() {
     const active = this.getActiveBooks();
     if (!Object.keys(active).length) {
+      if (this.active && this.status === 'live') this.status = 'structural';
       this.latestBook = null;
       return;
     }
@@ -1282,6 +1334,7 @@ export class OrderFlowFeed {
     const prec = ref < 5 ? 5 : ref < 50 ? 3 : ref < 1000 ? 2 : 1;
     const step = chooseBinStep(span, prec, this.binDensity);
     this.latestBook = aggregateBooks(active, step, this.basis, this.feedMid);
+    if (this.active) this.status = 'live';
   }
 
   takeSnapshot(force = false) {

@@ -9,12 +9,21 @@ let open = null; // { el, done } while a question is shown
 
 /** Shows `message` with Cancel and `ok` (default: Delete). danger: red confirm button. */
 export function askConfirm(message, { ok = t('common.delete'), danger = true } = {}) {
+  let title = '';
+  if (message && typeof message === 'object') {
+    const options = message;
+    title = options.title || '';
+    message = options.message || '';
+    ok = options.confirmText || options.confirmLabel || options.ok || ok;
+    danger = options.danger ?? (options.tone === 'danger');
+  }
   if (open) open.done(false); // only one question at a time
   return new Promise((resolve) => {
     const el = document.createElement('div');
     el.className = 'modal confirm-modal';
     el.innerHTML = `
       <div class="modal-card confirm-card" role="alertdialog" aria-modal="true" aria-describedby="confirm-msg">
+        ${title ? `<strong>${esc(title)}</strong>` : ''}
         <p id="confirm-msg" class="confirm-msg">${esc(message)}</p>
         <div class="pop-actions">
           <button type="button" class="btn-ghost" data-confirm="no">${esc(t('common.cancel'))}</button>

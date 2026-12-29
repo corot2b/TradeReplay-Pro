@@ -313,14 +313,7 @@ impl PaperAccountState {
     }
 
     pub fn to_json_value(&self) -> Value {
-        let mut copy = self.clone();
-        if copy.trades.len() > 500 {
-            copy.trades = copy.trades[copy.trades.len() - 500..].to_vec();
-        }
-        if copy.fills.len() > 1000 {
-            copy.fills = copy.fills[copy.fills.len() - 1000..].to_vec();
-        }
-        serde_json::to_value(copy).unwrap_or_else(|_| serde_json::json!({}))
+        serde_json::to_value(self).expect("paper account is serializable")
     }
 
     pub fn unrealized(&self, symbol: &str) -> f64 {
@@ -518,7 +511,9 @@ impl PaperAccountState {
                 }
             });
 
-        let ref_px = if marketable { now } else { o.price };
+        let ref_px = if marketable {
+            now.map(|px| if o.order_type == "limit" { px } else { self.slip(&o.side, px) })
+        } else { o.price };
         if let Some(bad) = self.check_bracket(&o.side, ref_px, o.sl, o.tp, false) {
             return PaperActionResult { ok: false, error: Some(bad), order: None, fills: vec![] };
         }
@@ -539,12 +534,7 @@ impl PaperAccountState {
         };
 
         if marketable {
-            let now_px = now.unwrap();
-            let fill_at = if o.order_type == "limit" {
-                now_px
-            } else {
-                self.slip(&o.side, now_px)
-            };
+            let fill_at = ref_px.unwrap();
             if let Some(err) = self.check_buying_power(&o.symbol, &o.side, o.qty, fill_at) {
                 return PaperActionResult { ok: false, error: Some(err), order: None, fills: vec![] };
             }
@@ -757,6 +747,12 @@ impl PaperAccountState {
             self.cash = round_dec(self.cash + gross, 10);
             self.seq += 1;
             let trade_id = format!("t{}", self.seq);
+            let pnl = round_dec(gross - entry_comm - exit_comm, 8);
+            if let Some(risk) = p.risk_per_unit.filter(|r| *r > 0.0) {
+                let excursion = (price - p.avg) * dir / risk;
+                p.mae_r = Some(p.mae_r.unwrap_or(0.0).max(-excursion));
+                p.mfe_r = Some(p.mfe_r.unwrap_or(0.0).max(excursion));
+            }
             let trade = ClosedTrade {
                 id: trade_id.clone(),
                 symbol: symbol.to_string(),
@@ -764,8 +760,8 @@ impl PaperAccountState {
                 qty: close,
                 entry: p.avg,
                 exit: price,
-                pnl: round_dec(gross - entry_comm - exit_comm, 8),
-                pnl_pct: ((price - p.avg) / p.avg) * 100.0 * dir,
+                pnl,
+                pnl_pct: pnl / (p.avg * close) * 100.0,
                 entry_time: p.opened.clone(),
                 exit_time: time.clone(),
                 reason: reason.to_string(),

@@ -4,6 +4,8 @@ import {
   bilateralBarSvg, divergingRowsSvg, multiLineSimSvg, SIM_PALETTE,
 } from './fxr-charts.js';
 import { computeMetrics } from './metrics.js';
+import { PaperAccount } from './paper.js';
+import { evaluatePropChallenge } from './prop-challenge.js';
 import { chartModeNow, setChartMode } from './chart-mode.js';
 import { displayTicker } from './datafeed.js';
 import { notifySync, registerFlushHook } from './util.js';
@@ -1055,13 +1057,14 @@ export class BacktestDashboard {
 
   _mergeTradeIntoSession(s, trade) {
     const pnl = Number(trade?.pnl);
-    if (!s || !Number.isFinite(pnl)) return false;
-    const rawId = this._rawTradeId(trade, s.id) || `t${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    if (!s || trade?.pnl == null || String(trade.pnl).trim() === '' || !Number.isFinite(pnl)) return false;
+    const sourceId = this._rawTradeId(trade, s.id);
+    const rawId = sourceId || `t${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const fp = this._tradeFingerprint({ ...trade, pnl });
     const list = (s.trades ??= []);
     const dup = list.some((x) => {
       const xRaw = this._rawTradeId(x, s.id);
-      return (xRaw && xRaw === rawId) || this._tradeFingerprint(x) === fp;
+      return sourceId && xRaw ? xRaw === sourceId : this._tradeFingerprint(x) === fp;
     });
     if (dup) return false;
     list.push({
@@ -1114,12 +1117,9 @@ export class BacktestDashboard {
   }
 
   recordTrade(trade, opts = {}) {
-    const mode = chartModeNow();
-    if (mode !== 'backtest' && !opts.sessionId) {
-      if (!this.el.hidden) this.render();
-      return;
-    }
-    const targetId = opts.sessionId || this.running?.id || this.getView?.()?.session?.id || this.activeSessionId || this.sessions[0]?.id;
+    // Selection only controls the report. Only the account owning the fill
+    // may append to a saved session, even while the dashboard is hidden.
+    const targetId = opts.sessionId ?? trade?.sessionId;
     const s = targetId ? this.sessions.find((x) => String(x.id) === String(targetId)) : null;
     if (!s) return;
     const added = this._mergeTradeIntoSession(s, trade);
@@ -1556,22 +1556,29 @@ export class BacktestDashboard {
           <button class="fxr-pill-blue" data-fxr-act="new-prop">${svgIcon('trophy', 14)}<span>+ Start Challenge</span></button>
         </div>
         ${propSessions.length ? `<div class="fxr-grid-2">${propSessions.map((ps) => {
-          const pm = computeMetrics(ps.trades || [], { startBalance: ps.balance });
-          const tgt = Number(ps.targetPct) || 8;
-          const maxDd = Number(ps.maxDrawdownPct) || 10;
-          const status = pm.maxDdPct >= maxDd ? 'BREACHED' : pm.pct >= tgt ? 'PASSED' : 'ACTIVE';
+          const view = this.getView?.();
+          let acct = view?.session?.id === ps.id ? view.replayAccount : null;
+          if (!acct) {
+            try {
+              const saved = JSON.parse(localStorage.getItem(`tradereplay.replayPaper_${ps.id}`));
+              if (Number.isFinite(saved?.cash)) acct = new PaperAccount({}, saved);
+            } catch { /* Report from closed session trades if storage is unavailable. */ }
+          }
+          const pm = evaluatePropChallenge(acct, ps);
+          const { targetPct: tgt, maxDrawdownPct: maxDd } = pm;
+          const status = pm.status.toUpperCase();
           const color = status === 'PASSED' ? 'var(--up)' : status === 'BREACHED' ? 'var(--down)' : 'var(--accent-text)';
-          const progPct = Math.max(0, Math.min(100, (pm.pct / tgt) * 100));
+          const progPct = Math.max(0, Math.min(100, (pm.profitPct / tgt) * 100));
           return `
             <div class="fxr-card">
               <div class="fxr-card-head">
                 <div><h3 class="fxr-card-title">${esc(ps.name)}</h3><div class="fxr-muted">${esc(displayTicker(ps.symbol))} · ${esc(ps.strategy || 'Challenge')}</div></div>
                 <span class="fxr-mode-pill" style="color:${color};border-color:${color};">${status}</span>
               </div>
-              <div class="fxr-kv-row"><span>Balance</span><strong>${money(pm.balance)} (${pm.pct >= 0 ? '+' : ''}${pm.pct.toFixed(2)}%)</strong></div>
+              <div class="fxr-kv-row"><span>Equity</span><strong>${money(pm.equity)} (${pm.profitPct >= 0 ? '+' : ''}${pm.profitPct.toFixed(2)}%)</strong></div>
               <div class="fxr-kv-row"><span>Profit Target (+${tgt}%)</span><strong>${progPct.toFixed(0)}% reached</strong></div>
               <div class="fxr-split-bar" style="margin:6px 0 10px;"><span class="buy" style="width:${progPct.toFixed(1)}%"></span></div>
-              <div class="fxr-kv-row"><span>Max Drawdown (-${maxDd}%)</span><strong style="color:var(--down);">-${pm.maxDdPct.toFixed(2)}%</strong></div>
+              <div class="fxr-kv-row"><span>Max Drawdown (-${maxDd}%)</span><strong style="color:var(--down);">-${pm.drawdownPct.toFixed(2)}%</strong></div>
               <div class="fxr-btn-row" style="margin-top:12px;">
                 <button class="fxr-pill-blue" data-launch="${esc(ps.id)}">${svgIcon('play', 12)}<span>Trade Challenge</span></button>
                 <button class="fxr-pill-dark" data-sess-analytics="${esc(ps.id)}">Analytics</button>
@@ -2288,7 +2295,7 @@ export class BacktestDashboard {
       const dList = [];
       for (const tr of usable) {
         if (pct === 0) { rList.push(tr.rReal); dList.push(tr.pnl); }
-        else if (tr.maeR <= scale) { rList.push(tr.rReal / scale); dList.push(tr.pnl / scale); }
+        else if (tr.maeR < scale) { rList.push(tr.rReal / scale); dList.push(tr.pnl / scale); }
         else { rList.push(-1); dList.push(-tr.risk); }
       }
       return {

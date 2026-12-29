@@ -33,7 +33,15 @@ pub fn evaluate_prop_challenge(acct: &PaperAccountState, session: Option<&Value>
         .unwrap_or(8.0);
     let equity = acct.equity();
     let profit_pct = ((equity - start_balance) / start_balance) * 100.0;
-    let drawdown_pct = ((start_balance - equity) / start_balance * 100.0).max(0.0);
+    let history = if acct.trades.is_empty() {
+        sess.get("trades").and_then(Value::as_array).cloned().unwrap_or_default()
+    } else {
+        acct.trades.iter().map(|t| json!(t)).collect()
+    };
+    let metrics = compute_metrics(&history, start_balance);
+    let peak = metrics["equityHigh"].as_f64().unwrap_or(start_balance).max(start_balance);
+    let drawdown_pct = metrics["maxDdPct"].as_f64().unwrap_or(0.0)
+        .max((peak - equity) / peak * 100.0);
     let status = if drawdown_pct >= max_dd_pct {
         "breached"
     } else if profit_pct >= target_pct {
@@ -94,7 +102,7 @@ fn apply_client_margin_settings(acct: &mut PaperAccountState, leverage: Option<f
     }
 }
 
-fn map_executions(acct: &PaperAccountState, fills: &[crate::paper::Fill], order: Option<&crate::paper::Order>) -> Vec<Value> {
+fn map_executions(scope: &str, acct: &PaperAccountState, fills: &[crate::paper::Fill], order: Option<&crate::paper::Order>) -> Vec<Value> {
     let now = now_ms();
     let mut rows = Vec::new();
     for (idx, f) in fills.iter().enumerate() {
@@ -109,7 +117,7 @@ fn map_executions(acct: &PaperAccountState, fills: &[crate::paper::Fill], order:
             .clone()
             .unwrap_or_else(|| format!("r{idx}_{}", now % 100_000));
         rows.push(json!({
-            "id": format!("{now}-{fid}"),
+            "id": format!("exec:{scope}:{fid}"),
             "orderId": f.order_id.clone().or_else(|| order.map(|o| o.id.clone())),
             "symbol": f.symbol,
             "side": f.side,
@@ -121,7 +129,7 @@ fn map_executions(acct: &PaperAccountState, fills: &[crate::paper::Fill], order:
             "beR": order.and_then(|o| o.be_r),
             "reason": f.reason,
             "pnl": trade_pnl,
-            "createdAt": now,
+            "createdAt": f.time.as_ref().and_then(Value::as_i64).unwrap_or(now),
         }));
     }
     rows
@@ -146,9 +154,10 @@ fn sync_session_trades(db: &TradeReplayDb, user_id: &str, session: Option<&Value
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
+    let sid = sess_obj.get("id").and_then(Value::as_str).unwrap_or_default();
     let mut seen: HashSet<String> = existing
         .iter()
-        .filter_map(|t| t.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .filter_map(|t| raw_trade_id(t, sid))
         .collect();
     let mut added = false;
     for tr in closed {
@@ -239,7 +248,7 @@ pub fn place_server_order(
     }
     let state = acct.to_json_value();
     db.save_paper_account(user_id, scope, &state)?;
-    let exec_rows = map_executions(&acct, &res.fills, res.order.as_ref());
+    let exec_rows = map_executions(scope, &acct, &res.fills, res.order.as_ref());
     db.record_executions(user_id, scope, &exec_rows)?;
     sync_session_trades(db, user_id, session.as_ref(), &acct, &res.fills)?;
 
@@ -272,7 +281,7 @@ pub fn close_server_position(
     }
     let state = acct.to_json_value();
     db.save_paper_account(user_id, scope, &state)?;
-    let exec_rows = map_executions(&acct, &res.fills, None);
+    let exec_rows = map_executions(scope, &acct, &res.fills, None);
     db.record_executions(user_id, scope, &exec_rows)?;
     sync_session_trades(db, user_id, session.as_ref(), &acct, &res.fills)?;
     Ok((
@@ -284,6 +293,52 @@ pub fn close_server_position(
             "propStatus": evaluate_prop_challenge(&acct, session.as_ref()),
         }),
     ))
+}
+
+// The client sends passive fills after replay crosses a working stop or limit.
+// Validate the full account before replacing durable state; a partial decode
+// must never turn a malformed request into an empty account.
+pub fn sync_server_fills(db: &TradeReplayDb, user_id: &str, scope: &str, body: &Value) -> Result<(bool, Value), ApiError> {
+    let (current, session) = load_account(db, user_id, scope);
+    let mut acct: PaperAccountState = serde_json::from_value(body["account"].clone())
+        .map_err(|_| ApiError::bad_request("Invalid paper account"))?;
+    if acct.seq < current.seq {
+        return Err(ApiError::bad_request("Stale paper account"));
+    }
+    let mut ids: HashSet<_> = acct.trades.iter().map(|t| t.id.clone()).collect();
+    acct.trades.extend(current.trades.into_iter().filter(|t| ids.insert(t.id.clone())));
+    let mut fills = Vec::new();
+    for row in body["fills"].as_array().ok_or_else(|| ApiError::bad_request("Missing fills"))? {
+        if row["rejected"] == true { continue; }
+        let mut row = row.clone();
+        if row["reason"].is_null() { row["reason"] = json!("Fill"); }
+        fills.push(serde_json::from_value(row).map_err(|_| ApiError::bad_request("Invalid fill"))?);
+    }
+    persist_fills(db, user_id, scope, &acct, session.as_ref(), &fills)
+}
+
+pub fn close_all_server_positions(db: &TradeReplayDb, user_id: &str, scope: &str, body: &Value) -> Result<(bool, Value), ApiError> {
+    let (mut acct, session) = load_account(db, user_id, scope);
+    let mut fills = Vec::new();
+    let mut symbols: Vec<_> = acct.positions.keys().cloned().collect();
+    symbols.sort();
+    for sym in symbols {
+        let price = body["atPrices"][&sym].as_f64().or_else(|| body["price"].as_f64());
+        let result = acct.close_position(&sym, price, None, body.get("time").cloned());
+        if !result.ok { return Ok((false, json!({"ok": false, "error": result.error}))); }
+        fills.extend(result.fills);
+    }
+    persist_fills(db, user_id, scope, &acct, session.as_ref(), &fills)
+}
+
+fn persist_fills(db: &TradeReplayDb, user_id: &str, scope: &str, acct: &PaperAccountState,
+                 session: Option<&Value>, fills: &[crate::paper::Fill]) -> Result<(bool, Value), ApiError> {
+    let state = acct.to_json_value();
+    db.save_paper_account(user_id, scope, &state)?;
+    db.record_executions(user_id, scope, &map_executions(scope, acct, fills, None))?;
+    sync_session_trades(db, user_id, session, acct, fills)?;
+    Ok((true, json!({"ok": true, "account": state, "fills": fills,
+                     "propStatus": evaluate_prop_challenge(acct, session)})))
 }
 
 pub fn cancel_server_order(db: &TradeReplayDb, user_id: &str, scope: &str, id: &str) -> Result<(bool, Value), ApiError> {
@@ -330,7 +385,7 @@ pub fn modify_server_order(
     }
     let state = acct.to_json_value();
     db.save_paper_account(user_id, scope, &state)?;
-    let exec_rows = map_executions(&acct, &res.fills, res.order.as_ref());
+    let exec_rows = map_executions(scope, &acct, &res.fills, res.order.as_ref());
     db.record_executions(user_id, scope, &exec_rows)?;
     sync_session_trades(db, user_id, session.as_ref(), &acct, &res.fills)?;
     Ok((
@@ -399,6 +454,23 @@ pub fn reset_server_account(
     }))
 }
 
+pub(crate) fn raw_trade_id(trade: &Value, scope: &str) -> Option<String> {
+    let id = trade["rawId"].as_str().or_else(|| trade["id"].as_str())?;
+    Some(id.strip_prefix(&format!("{scope}:" )).unwrap_or(id).to_owned())
+}
+
+fn append_trades(out: &mut Vec<Value>, source: &Value, scope: &str) {
+    for row in source["trades"].as_array().into_iter().flatten() {
+        if !row.is_object() { continue; }
+        let mut trade = row.clone();
+        if let Some(id) = raw_trade_id(row, scope) {
+            trade["id"] = json!(format!("{scope}:{id}"));
+        }
+        trade["sessionId"] = json!(scope);
+        out.push(trade);
+    }
+}
+
 pub fn build_portfolio_analytics(db: &TradeReplayDb, user_id: &str, session_id: Option<&str>) -> Value {
     let sessions = db.list_sessions(user_id);
     let paper_map = db.list_paper_accounts(user_id);
@@ -415,22 +487,20 @@ pub fn build_portfolio_analytics(db: &TradeReplayDb, user_id: &str, session_id: 
         } else if s.is_some() {
             start_balance = 50_000.0;
         }
-        if let Some(arr) = s.and_then(|x| x.get("trades").and_then(|v| v.as_array())) {
-            trades.extend(arr.iter().cloned());
-        }
-        if let Some(arr) = rp.and_then(|x| x.get("trades").and_then(|v| v.as_array())) {
-            trades.extend(arr.iter().cloned());
+        if let Some(session) = s {
+            append_trades(&mut trades, session, sid);
+            if let Some(paper) = rp { append_trades(&mut trades, paper, sid); }
         }
     } else {
         for s in &sessions {
-            if let Some(arr) = s.get("trades").and_then(|v| v.as_array()) {
-                trades.extend(arr.iter().cloned());
+            let Some(sid) = s["id"].as_str() else { continue; };
+            append_trades(&mut trades, s, sid);
+            if let Some(paper) = paper_map.get(&format!("replay:{sid}")) {
+                append_trades(&mut trades, paper, sid);
             }
         }
-        for p in paper_map.values() {
-            if let Some(arr) = p.get("trades").and_then(|v| v.as_array()) {
-                trades.extend(arr.iter().cloned());
-            }
+        for (scope, p) in &paper_map {
+            if !scope.starts_with("replay:") { append_trades(&mut trades, p, scope); }
         }
         let base_sum: f64 = sessions
             .iter()

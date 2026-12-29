@@ -10,7 +10,8 @@
   },
   "scripts": {
     "dev": "node server.mjs",
-    "build": "node --check server.mjs",
+    "build": "node --check server.mjs && node --check public/js/app.js && npm test",
+    "test": "node --test scripts/*.test.mjs && node docs/audit/checks.mjs",
     "start": "node server.mjs",
     "update-data": "node scripts/update-data.mjs"
   },

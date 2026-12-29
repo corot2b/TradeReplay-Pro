@@ -134,6 +134,10 @@
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span data-i18n="app.hdr.ed">Script editor</span>
     </button>
+    <button id="st-btn" type="button" class="tb-btn" title="Strategy Tester" aria-controls="tester">Strategy Tester</button>
+    <button id="hm-btn" type="button" class="tb-btn" title="Market heatmap" aria-label="Market heatmap" aria-controls="heatmap">
+      <svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 1h8v8H1zm9 0h5v5h-5zm0 6h5v8h-5zM1 10h4v5H1zm5 0h3v5H6z"/></svg><span>Market map</span>
+    </button>
     <button id="sc-btn" class="tb-btn" title="Screener: find stocks to trade (gainers, unusual volume, breakouts, oversold…)" aria-label="Screener" data-i18n-title="app.hdr.scTip" data-i18n-aria-label="app.hdr.sc">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 5h16l-6 7.5V18l-4 2v-7.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
       <span data-i18n="app.hdr.sc">Screener</span>
@@ -239,6 +243,29 @@
           <div id="ed-console" class="ed-console" aria-live="polite"></div>
         </aside>
       </div>
+    </section>
+    <section id="tester" class="editor tester" hidden aria-label="Strategy tester">
+      <div class="ed-resize" title="Drag to resize"></div>
+      <div class="ed-bar">
+        <button id="st-close" type="button" class="tb-btn icon" aria-label="Close tester">×</button>
+        <span class="ed-title">Strategy Tester</span><span id="st-symbol" class="muted"></span>
+        <select class="select" id="st-select" aria-label="Active strategy"></select>
+        <button type="button" class="tb-btn" id="st-add">+ Strategy</button>
+        <div class="st-tabs">
+          <button data-st-tab="overview">Overview</button><button data-st-tab="performance">Performance</button>
+          <button data-st-tab="trades">Trades</button><button data-st-tab="properties">Properties</button>
+        </div>
+      </div>
+      <div id="st-content" class="st-content"></div>
+    </section>
+    <section id="heatmap" class="editor heatmap" hidden aria-label="Market heatmap">
+      <div class="ed-resize" title="Drag to resize"></div>
+      <div class="ed-bar hm-head">
+        <button id="hm-close" type="button" class="tb-btn icon" aria-label="Close market heatmap">×</button>
+        <span class="ed-title">Market heatmap</span><span class="sc-sub muted"></span>
+        <div id="hm-tools" class="hm-tools"></div>
+      </div>
+      <div id="hm-body" class="hm-body"></div>
     </section>
     <section id="screener" class="editor screener" hidden aria-label="Stock screener" data-i18n-aria-label="app.sc.aria">
       <div class="ed-resize" title="Drag to resize" data-i18n-title="common.dragToResize"></div>

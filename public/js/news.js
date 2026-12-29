@@ -133,7 +133,7 @@ export class NewsPanel {
     const ev = getChartSettings().events;
     this.state.keyOnly = ev.highImpactOnly !== false;
     if (redraw && this.isOpen && this.body.querySelector('.nw-feed')) {
-      this.renderNews();
+      this.render();
       this.renderCalendar();
     }
   }

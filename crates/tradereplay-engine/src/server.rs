@@ -697,6 +697,10 @@ async fn handle_api(
             return build_private_json(headers, StatusCode::UNAUTHORIZED, json!({ "error": "OANDA charts need a free OANDA Practice (or Live) API token.", "code": "NEEDS_KEY" }));
         };
         let res = match route {
+            "books" => {
+                let sym = query_param(query, "symbol").unwrap_or_default();
+                state.oanda.books(&c, &sym).await
+            }
             "chart" => {
                 let sym = query_param(query, "symbol").unwrap_or_default();
                 let tf = query_param(query, "tf").unwrap_or_else(|| "1h".into());

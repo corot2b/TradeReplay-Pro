@@ -57,6 +57,9 @@
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
   transition: background 0.14s, border-color 0.14s, color 0.14s, transform 0.1s;
 }
+@media (max-width: 760px) {
+  .of-quick-toggle { right: 76px; min-height: 30px; }
+}
 .of-quick-toggle[hidden] { display: none !important; }
 .of-quick-toggle:hover {
   background: rgba(24, 28, 36, 0.96);

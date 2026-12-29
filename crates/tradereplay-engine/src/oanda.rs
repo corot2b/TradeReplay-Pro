@@ -544,6 +544,22 @@ impl OandaService {
         Ok(json!({ "bars": bars, "more": more, "ask": null }))
     }
 
+    pub async fn books(&self, creds: &OandaKeys, symbol: &str) -> Result<Value, ApiError> {
+        let instrument = to_oanda_instrument(symbol);
+        if instrument.is_empty() { return Err(ApiError::bad_request("Unknown OANDA instrument")); }
+        let base = format!("/v3/instruments/{}", urlencoding::encode(&instrument));
+        let orders = format!("{base}/orderBook");
+        let positions = format!("{base}/positionBook");
+        let (ob, pb) = tokio::join!(
+            oanda_get_json(&self.http, &creds.token, &creds.env, &orders, &[]),
+            oanda_get_json(&self.http, &creds.token, &creds.env, &positions, &[]),
+        );
+        if pb.is_err() && ob.is_err() { return ob; }
+        Ok(json!({"instrument": instrument,
+                  "orderBook": ob.ok().and_then(|v| v.get("orderBook").cloned()),
+                  "positionBook": pb.ok().and_then(|v| v.get("positionBook").cloned())}))
+    }
+
     pub async fn quotes(&self, creds: &OandaKeys, symbols: &[String]) -> Result<Value, ApiError> {
         if symbols.is_empty() {
             return Ok(json!([]));

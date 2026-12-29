@@ -8,6 +8,7 @@ import { $, esc, store, fixed, registerFlushHook } from './util.js';
 import { t, locale } from './i18n.js';
 import { getChartSettings } from './chart-settings.js';
 import { askConfirm } from './confirm-dialog.js';
+import { evaluatePropChallenge } from './prop-challenge.js';
 import { backendTradingCall } from './backend-sync.js';
 import { advanceReplayAccount } from './replay-execution.js';
 
@@ -247,7 +248,8 @@ export class TradingPanel {
   }
 
   scopeFor(view) {
-    return view?.replay && view?.session?.id ? `replay:${view.session.id}` : 'live';
+    if (!view?.replay) return 'live';
+    return view.session?.id ? `replay:${view.session.id}` : null;
   }
 
   _saveReplayAccount(view = this.view) {
@@ -276,21 +278,34 @@ export class TradingPanel {
     if (!this.evaluate || (acct !== this.live && acct !== this._ownerViewFor(acct, view)?.replayAccount)) return;
     const ownerView = this._ownerViewFor(acct, view);
     const scope = acct === this.live ? 'live' : this.scopeFor(ownerView);
+    if (acct !== this.live && !scope?.startsWith('replay:')) return;
     const rollbackSnap = snapBefore || acct.toJSON();
+    const closed = acct.trades.slice(rollbackSnap.trades.length);
+    const revision = acct.syncRevision || 0;
     return this._enqueueSync(scope, async () => {
       try {
+        // A rejection also invalidates dependent actions queued against the
+        // optimistic account. Never reapply a stale snapshot after rollback.
+        if ((acct.syncRevision || 0) !== revision) return;
         const res = await backendTradingCall(action, {
           scope,
           leverage: acct.settings.leverage,
           enforceMargin: acct.settings.enforceMargin,
           ...body,
         });
-        if (!res || res.ok) return res;
+        if (!res || res.ok) {
+          if (ownerView?.replayAccount === acct && this.scopeFor(ownerView) === scope) {
+            for (const trade of closed) this.onClosedTrade?.(acct, trade, ownerView);
+          }
+          return res;
+        }
+        acct.syncRevision = revision + 1;
         // Server rejected (e.g. Prop drawdown breached): roll back local optimistic state.
         Object.assign(acct, new PaperAccount(rollbackSnap.settings, rollbackSnap));
         if (res.error) this.toast(res.error);
         if (acct === this.live) this.save(true);
-        else this._saveReplayAccount(ownerView);
+        else if (ownerView?.replayAccount === acct && this.scopeFor(ownerView) === scope) this._saveReplayAccount(ownerView);
+        else store.set(`replayPaper_${scope.slice(7)}`, acct.toJSON());
         this.refresh(true);
         return res;
       } catch {
@@ -302,6 +317,8 @@ export class TradingPanel {
   _syncPassiveFills(acct, ownerView, fills, closedTrades) {
     if (!this.evaluate || !fills.length) return;
     const scope = acct === this.live ? 'live' : this.scopeFor(ownerView);
+    if (acct !== this.live && !scope?.startsWith('replay:')) return;
+    const revision = acct.syncRevision || 0;
     const payload = {
       scope,
       fills,
@@ -312,6 +329,7 @@ export class TradingPanel {
     };
     return this._enqueueSync(scope, async () => {
       try {
+        if ((acct.syncRevision || 0) !== revision) return;
         const res = await backendTradingCall('sync-fills', payload);
         if (res?.propStatus?.status === 'breached' && res.propStatus.reason) {
           this.toast(res.propStatus.reason);
@@ -389,6 +407,11 @@ export class TradingPanel {
     if (view.replayPick) { this.toast(t('trade.toast.pickStart')); return { ok: false }; }
     if (!view.lastBar || !view.feed) { this.toast(t('trade.toast.waitChart')); return { ok: false }; }
     const acct = this.accountFor(view);
+    const challenge = view.replay && evaluatePropChallenge(acct, view.session);
+    if (challenge?.status === 'breached') {
+      this.toast(challenge.reason);
+      return { ok: false, error: challenge.reason };
+    }
     const snap = acct.toJSON();
     const at = { price: this.priceOf(view), time: this.timeOf(view) };
     const orderIn = { ...o, symbol: view.state.symbol };
@@ -525,7 +548,7 @@ export class TradingPanel {
         const trade = acct.trades.findLast((x) => x.id === f.trade);
         if (trade) {
           closedTrades.push(trade);
-          if (this.onClosedTrade) this.onClosedTrade(acct, trade, ownerView);
+          if (!opts?.skipBackendSync || acct === this.live) this.onClosedTrade?.(acct, trade, ownerView);
         }
       }
       if (f.rejected) { this.toast(t('trade.toast.rejected', { qty: fmtQty(f.order.qty), symbol: displayTicker(f.symbol) })); continue; }

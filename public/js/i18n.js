@@ -1,3 +1,4 @@
+import { writeBlocked } from './storage-lock.js';
 // UI language: English (also the fallback for any missing text), Simplified and Traditional Chinese,
 // Japanese, Korean, Spanish, Brazilian Portuguese, Italian, German and French.
 // The dictionaries are flat { key: text } objects in js/lang/<id>.js; English is the source.

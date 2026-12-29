@@ -67,6 +67,10 @@ export function runBacktest(bars, rules, props = {}, onBar = null, tfSec = 86400
     const px = slip(price, lot.side === 'short');
     const comm = (Math.abs(px * lot.qty) * P.commission) / 100;
     const gross = (lot.side === 'long' ? px - lot.price : lot.price - px) * lot.qty;
+    // The actual fill is observable. The rest of an intrabar exit candle
+    // may have happened after we were flat, so do not use its entire range.
+    lot.dd = Math.max(lot.dd, -gross);
+    lot.runup = Math.max(lot.runup, gross);
     realized += gross - comm;
     commissionPaid += comm;
     const pnl = gross - comm - lot.entryComm;
@@ -194,7 +198,7 @@ export function runBacktest(bars, rules, props = {}, onBar = null, tfSec = 86400
 
   // Report
   const first = bars[0]?.close;
-  let peak = -Infinity, maxDD = 0, maxDDPct = 0;
+  let peak = P.initialCapital, maxDD = 0, maxDDPct = 0;
   for (let i = 0; i < n; i++) {
     peak = Math.max(peak, equity[i]);
     const dd = peak - equity[i];

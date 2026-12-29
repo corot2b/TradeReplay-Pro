@@ -176,20 +176,21 @@ export class Screener {
   async load() {
     clearTimeout(this.timer);
     const market = this.state.market;
+    const generation = this.generation = (this.generation || 0) + 1;
     try {
       const r = await fetch(apiUrl(`api/screener?market=${encodeURIComponent(market)}`));
       const j = await r.json();
-      if (market !== this.state.market) return; // another market was picked meanwhile (its load is under way)
+      if (generation !== this.generation || market !== this.state.market) return; // another market was picked meanwhile (its load is under way)
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       this.data = j;
       this.render();
     } catch (e) {
-      if (market !== this.state.market) return;
+      if (generation !== this.generation || market !== this.state.market) return;
       if (!this.data) this.body.innerHTML = `<div class="st-empty"><b>${t('sc.loadError')}</b><span>${esc(e.message)}</span></div>`;
     }
     if (!this.isOpen) return;
     // Faster while the trend metrics are still being calculated.
-    const busy = this.data && this.data.tech.done < this.data.tech.total;
+    const busy = this.data?.tech && this.data.tech.done < this.data.tech.total;
     this.timer = setTimeout(() => this.load(), busy ? 15000 : 60000);
   }
 

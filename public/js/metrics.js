@@ -100,15 +100,16 @@ export function tzParts(ms, timeZone = 'UTC') {
 /** One closed trade, normalised. Returns null for anything without a finite P&L. */
 export function normalizeTrade(raw, index = 0) {
   if (!raw || typeof raw !== 'object') return null;
+  if (raw.pnl == null || String(raw.pnl).trim() === '') return null;
   const pnl = Number(raw.pnl);
   if (!Number.isFinite(pnl)) return null;
   const closeTime = toMillis(raw.exitTime ?? raw.closeTime ?? raw.time ?? raw.closedAt);
   const openTime = toMillis(raw.entryTime ?? raw.openTime ?? raw.openedAt) || closeTime;
   const side = String(raw.side || '').toLowerCase();
   const risk = Number(raw.risk ?? raw.initialRisk);
-  const maeR = Number(raw.maeR);
-  const mfeR = Number(raw.mfeR);
-  const pnlPctRaw = Number(raw.pnlPct);
+  const maeR = Number(String(raw.maeR ?? '').trim() || NaN);
+  const mfeR = Number(String(raw.mfeR ?? '').trim() || NaN);
+  const pnlPctRaw = Number(String(raw.pnlPct ?? '').trim() || NaN);
   const tags = Array.isArray(raw.tags)
     ? raw.tags.map((x) => String(x || '').trim()).filter(Boolean)
     : typeof raw.tags === 'string' && raw.tags.trim()
@@ -146,8 +147,11 @@ const emptyBucket = () => ({ total: 0, wins: 0, losses: 0, be: 0, pos: 0, neg: 0
 function addToBucket(b, t, outcome) {
   b.total++;
   b.pnl += t.pnl;
-  if (outcome === 'win') { b.wins++; b.pos += t.pnl; }
-  else if (outcome === 'loss') { b.losses++; b.neg += -t.pnl; }
+  // Breakeven tolerance affects counts; gross cash totals include every fill.
+  if (t.pnl > 0) b.pos += t.pnl;
+  else b.neg -= t.pnl;
+  if (outcome === 'win') b.wins++;
+  else if (outcome === 'loss') b.losses++;
   else b.be++;
   if (t.risk) {
     b.rSum += t.pnl / t.risk;
@@ -162,7 +166,7 @@ function finishBucket(b) {
     pct: b.wins + b.losses ? (b.wins / (b.wins + b.losses)) * 100 : null,
     avg: b.total ? b.pnl / b.total : 0,
     avgRR: b.rCount ? b.rSum / b.rCount : null,
-    profitFactor: b.neg > 0 ? b.pos / b.neg : (b.pos > 0 ? Infinity : null),
+    profitFactor: b.neg > 0 ? b.pos / b.neg : null,
   };
 }
 
@@ -194,6 +198,7 @@ function streakStats(trades, outcomeOf) {
     if (next === type) length++;
     else { flush(); type = next; length = 1; }
   }
+  const currentStreak = type ? { type, length } : null;
   flush();
   const mean = (list) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : 0);
   return {
@@ -201,7 +206,7 @@ function streakStats(trades, outcomeOf) {
     maxLossStreak: runs.loss.length ? Math.max(...runs.loss) : 0,
     avgWinStreak: mean(runs.win),
     avgLossStreak: mean(runs.loss),
-    currentStreak: type ? { type, length } : null,
+    currentStreak,
   };
 }
 
@@ -294,7 +299,7 @@ export function computeMetrics(rawTrades, options = {}) {
   for (const t of trades) {
     const preEq = equity > 0 ? equity : startBalance;
     const retPct = preEq > 0 ? (t.pnl / preEq) * 100 : (t.pnlPct ?? 0);
-    tradeRetPcts.set(t.id, retPct);
+    tradeRetPcts.set(t, retPct);
 
     equity += t.pnl;
     cumPnl += t.pnl;
@@ -477,8 +482,8 @@ export function computeMetrics(rawTrades, options = {}) {
   };
 
   // --- % return & duration stats split by Wins vs Losers -----------------------
-  const winRetPcts = wins.map((t) => tradeRetPcts.get(t.id) ?? 0);
-  const lossRetPcts = losses.map((t) => tradeRetPcts.get(t.id) ?? 0);
+  const winRetPcts = wins.map((t) => tradeRetPcts.get(t) ?? 0);
+  const lossRetPcts = losses.map((t) => tradeRetPcts.get(t) ?? 0);
   const bestWinPct = winRetPcts.length ? Math.max(...winRetPcts) : 0;
   const avgWinPct = winRetPcts.length ? winRetPcts.reduce((a, b) => a + b, 0) / winRetPcts.length : 0;
   const worstLossPct = lossRetPcts.length ? Math.min(...lossRetPcts) : 0;

@@ -2820,6 +2820,7 @@ export class ChartView {
     this.barInspector?.cancel();
     const gen = ++this.loadGen;
     this.loading = true;
+    this.orderflow?.suspend?.();
     this.pauseReplay();
     this.closeReplayMicro(this.replay);
     this.feed?.close();
@@ -2947,7 +2948,7 @@ export class ChartView {
       if (this.state.chartType === 'columns') this.main.applyOptions({ base: this.columnsBase() });
       this.drawings.setContext(this.state.symbol, tf.sec);
       this.renderAll(true);
-      this.orderflow?.syncContext();
+      if (!this.pendingSession) this.orderflow?.syncContext();
       // The first page is usable now; replay setup must not keep a full-chart spinner on it.
       this.q('.overlay.loading').hidden = true;
       this.updateTitle();
@@ -3033,6 +3034,7 @@ export class ChartView {
       if (this.replay) {
         this.replay.all = older.concat(this.replay.all);
         this.replay.idx += older.length;
+        this.orderflow?.onReplayStep();
       }
       this._suppressRangeUntil = Date.now() + 150;
       this.renderAll(false); // the chart keeps its scroll position when data is prepended
@@ -3208,7 +3210,7 @@ export class ChartView {
       try { series.priceScale().applyOptions({ autoScale: true }); } catch { /* series without a scale */ }
     }
     this._suppressRangeUntil = Date.now() + 150;
-    if (!restoreVisibleUtcRange(this.chart.timeScale(), range, tz)) return false;
+    if (!restoreVisibleUtcRange(this.chart.timeScale(), range, tz, 20)) return false;
     this._pendingVisibleUtc = null;
     let r = this.chart.timeScale().getVisibleLogicalRange();
     if (r) {
@@ -3550,6 +3552,7 @@ export class ChartView {
         start = Math.floor(Date.now() / 1000) - Math.max(this.tf.sec * 120, 5 * DAY);
       }
     }
+    this.orderflow?.suspend?.();
     const visibleRange = this._pendingVisibleUtc;
     this._fillRestoredWindow = false;
     const end = utcSeconds(session.endDate, true);
@@ -3565,11 +3568,11 @@ export class ChartView {
     let preview = -1;
     if (resume) {
       const next = inside.findIndex((b) => this.utcAt(b.time) + this.tf.sec > cursor.clock);
-      preview = next < 0 ? inside.length - 1 : Math.max(0, next - 1);
+      preview = next < 0 ? inside.length - 1 : next - 1;
     } else {
       preview = inside.findIndex((b) => this.utcAt(b.time) >= start);
     }
-    this.bars = preview >= 0 ? inside.slice(0, preview + 1) : inside;
+    this.bars = resume || preview >= 0 ? inside.slice(0, preview + 1) : inside;
     this._pendingVisibleUtc = null;
     this.renderAll(true);
     this._fillRestoredWindow = false;
@@ -3639,7 +3642,15 @@ export class ChartView {
     let i = firstSession;
     if (resume) {
       const next = all.findIndex((b) => this.utcAt(b.time) + this.tf.sec > cursor.clock);
-      i = next < 0 ? all.length - 1 : Math.max(firstSession, next - 1);
+      i = next < 0 ? all.length - 1 : next - 1;
+      if (i < 0) {
+        // No closed candle exists yet. Do not reveal a full candle at an earlier clock.
+        this.pendingSession = session;
+        this.bars = [];
+        this.renderAll(false, true);
+        this.showError(t('chart.replay.noCandles', { tf: this.tf.label }));
+        return;
+      }
     }
     // Keep all historical bars up to the active replay bar (never future candles after `i`).
     this.bars = all.slice(0, i + 1);
@@ -3702,6 +3713,7 @@ export class ChartView {
     this.viewResetPending = null; // this view replaces the latest-bars one
     this.chart.timeScale().setVisibleLogicalRange({ from: i - width * 0.8, to: i + width * 0.2 });
     this.replay.clock = opts.clock ?? this.replayClock();
+    this.replay.startClock = this.replay.clock;
     // Update any resumed mid-candle forming bar before notifying trading so the initial replay price matches the clock.
     if (step < this.tf.sec || this.replay.clock > this.replayClock()) {
       this.updateReplayMicro(this.replay);
@@ -3723,7 +3735,6 @@ export class ChartView {
     if (this.bars.length > last + 1) this.bars.length = last + 1;
     r.idx = last;
     this.markDirty(from);
-    this.orderflow?.onReplayStep();
   }
 
   /** Advances replay by the selected step interval (or jumps closed-market gaps). Returns false at end. */
@@ -3758,6 +3769,7 @@ export class ChartView {
     r.idx = target;
     this.bars = r.all.slice(0, target + 1);
     r.clock = this.utcAt(r.all[target].time) + this.tf.sec;
+    this.orderflow?.onReplayStep();
     this.renderAll(false, true);
     if (r.step < this.tf.sec) this.loadReplayMicro(r, this.utcAt(r.all[target].time));
     this._scrollReplayIntoView();
@@ -3774,7 +3786,7 @@ export class ChartView {
     if (i < 0) return false;
     const more = r.more;
     this.pauseReplay();
-    this.startReplay(i, r.all, { step: r.step });
+    this.startReplay(i, r.all, { step: r.step, clock: r.startClock });
     if (this.replay) this.replay.more = more;
     return true;
   }
@@ -3788,13 +3800,14 @@ export class ChartView {
     if (r.end != null && target > r.end) target = r.end;
     let last = r.idx;
     while (last + 1 < r.all.length && this.utcAt(r.all[last + 1].time) + this.tf.sec <= target) last++;
+    r.clock = target;
     if (last > r.idx) {
       const from = r.idx + 1;
       this.revealReplayTo(last);
       for (let j = from; j <= last; j++) this.hooks.onReplay?.(this, 'bar', this.bars[j]);
     }
-    r.clock = target;
     this.updateReplayMicro(r);
+    this.orderflow?.onReplayStep();
     this.syncReplayBar();
     this.hooks.onReplay?.(this, 'clock', r.clock);
     const lastBar = r.all[r.all.length - 1];
@@ -3921,6 +3934,7 @@ export class ChartView {
       }
     }
 
+    if (this.replay !== r || this.destroyed) return false;
     if (target == null) {
       const lastBar = r.all[r.all.length - 1];
       target = this.utcAt(lastBar.time) + this.tf.sec;
@@ -4174,9 +4188,9 @@ export class ChartView {
         }
       }
     }
-    if (!source.length) return false;
+    if (!source.length || this.replay || this.destroyed || gen !== this.loadGen) return false;
     let i = source.length - 1;
-    while (i >= 0 && source[i].time - tz + this.tf.sec > clock + 1) i--;
+    while (i >= 0 && source[i].time - tz + this.tf.sec > clock) i--;
     if (i < 0) return false;
     this.startReplay(i, source, { clock, step });
     if (visibleRange) {
@@ -4196,7 +4210,7 @@ export class ChartView {
     if (r.more && r.all.length - r.idx < 500) this.topUpReplay();
     const tz = this.meta.tzOffset || 0;
     let targetIdx = r.all.length - 1;
-    while (targetIdx >= 0 && r.all[targetIdx].time - tz + this.tf.sec > clock + 1) targetIdx--;
+    while (targetIdx >= 0 && r.all[targetIdx].time - tz + this.tf.sec > clock) targetIdx--;
     if (targetIdx < 0) return false;
     if (targetIdx > r.idx) {
       this.revealReplayTo(targetIdx);
@@ -4226,6 +4240,7 @@ export class ChartView {
       this.bars.length = r.idx + 1;
       this.markDirty(r.idx);
     }
+    this.orderflow?.onReplayStep();
     this.setStatus('replay');
     return true;
   }
@@ -4235,13 +4250,17 @@ export class ChartView {
     const clock = this.replay.clock;
     const tz = this.meta.tzOffset || 0;
     let i = bars.length - 1;
-    while (i >= 0 && bars[i].time - tz + this.tf.sec > clock + 1) i--;
+    while (i >= 0 && bars[i].time - tz + this.tf.sec > clock) i--;
     if (i < 0) throw new Error(t('chart.replay.noCandles', { tf: this.tf.label }));
     this.pauseReplay();
     this.closeReplayMicro(this.replay);
     this.replay.all = bars;
     this.replay.idx = i;
     this.replay.key = this._replayCacheKey();
+    const origin = this.replay.startClock ?? clock;
+    const start = bars.findLast(b => b.time - tz + this.tf.sec <= origin);
+    this.replay.startTime = start?.time ?? bars[i].time;
+    if (!start) this.replay.startClock = clock;
     this.bars = bars.slice(0, i + 1);
     const replay = this.replay, gen = this.loadGen;
     queueMicrotask(() => {

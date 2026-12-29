@@ -447,13 +447,11 @@ impl TradeReplayDb {
     }
 
     pub fn delete_session(&self, user_id: &str, id: &str) -> bool {
-        let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "DELETE FROM backtest_sessions WHERE user_id = ?1 AND id = ?2",
-            params![user_id, id],
-        )
-        .map(|n| n > 0)
-        .unwrap_or(false)
+        let mut conn = self.conn.lock().unwrap();
+        let Ok(tx) = conn.transaction() else { return false; };
+        let Ok(n) = tx.execute("DELETE FROM backtest_sessions WHERE user_id = ?1 AND id = ?2", params![user_id, id]) else { return false; };
+        if tx.execute("DELETE FROM paper_accounts WHERE user_id = ?1 AND scope = ?2", params![user_id, format!("replay:{id}")]).is_err() { return false; }
+        tx.commit().is_ok() && n > 0
     }
 
     pub fn list_strategies(&self, user_id: &str) -> Vec<Value> {
@@ -692,7 +690,8 @@ impl TradeReplayDb {
             let reason = obj.get("reason").and_then(|v| v.as_str());
             let pnl = obj.get("pnl").and_then(|v| v.as_f64()).filter(|v| v.is_finite());
             let created_at = obj.get("createdAt").and_then(|v| v.as_i64()).unwrap_or(now);
-            stmt.execute(params![id, user_id, sc, order_id, symbol, side, kind, qty, price, sl, tp, be_r, reason, pnl, created_at])
+            let execution_id = format!("{user_id}:{id}");
+            stmt.execute(params![execution_id, user_id, sc, order_id, symbol, side, kind, qty, price, sl, tp, be_r, reason, pnl, created_at])
                 .map_err(|e| ApiError::bad_gateway(format!("Insert execution failed: {e}")))?;
         }
         Ok(())
@@ -796,12 +795,34 @@ impl TradeReplayDb {
                 }
             }
         }
-        if let Some(sessions) = obj.get("sessions").and_then(|v| v.as_array()) {
+        let mut stale = HashSet::new();
+        if let Some(sessions) = obj.get("sessions").and_then(Value::as_array) {
+            let existing: std::collections::HashMap<String, Value> = Self::list_sessions_conn(conn, user_id)
+                .into_iter().filter_map(|s| Some((s["id"].as_str()?.to_owned(), s))).collect();
             conn.execute("DELETE FROM backtest_sessions WHERE user_id = ?1", params![user_id])
-                .ok();
+                .map_err(|e| ApiError::bad_gateway(e.to_string()))?;
             for s in sessions {
-                Self::upsert_session_conn(conn, user_id, s)?;
+                let id = s["id"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| ApiError::bad_request("Invalid session"))?;
+                let mut merged = s.clone();
+                if let Some(prev) = existing.get(id) {
+                    let older = if s["updatedAt"].as_i64().unwrap_or(0) < prev["updatedAt"].as_i64().unwrap_or(0) {
+                        merged = prev.clone();
+                        stale.insert(format!("replay:{id}"));
+                        s
+                    } else { prev };
+                    let mut seen = HashSet::new();
+                    let mut trades: Vec<_> = [ &merged, older ].into_iter()
+                        .flat_map(|v| v["trades"].as_array().into_iter().flatten())
+                        .filter(|tr| seen.insert(crate::trading::raw_trade_id(tr, id).unwrap_or_else(|| tr.to_string())))
+                        .cloned().collect();
+                    trades.sort_by_key(|tr| tr["exitTime"].as_i64().unwrap_or(0));
+                    merged["trades"] = Value::Array(trades);
+                }
+                Self::upsert_session_conn(conn, user_id, &merged)?;
             }
+            conn.execute("DELETE FROM paper_accounts WHERE user_id = ?1 AND scope LIKE 'replay:%'
+                          AND substr(scope, 8) NOT IN (SELECT id FROM backtest_sessions WHERE user_id = ?1)", params![user_id])
+                .map_err(|e| ApiError::bad_gateway(e.to_string()))?;
         }
         if let Some(strategies) = obj.get("strategies").and_then(|v| v.as_array()) {
             conn.execute("DELETE FROM strategies WHERE user_id = ?1", params![user_id])
@@ -819,6 +840,12 @@ impl TradeReplayDb {
         }
         if let Some(paper) = obj.get("paper").and_then(|v| v.as_object()) {
             for (scope, st) in paper {
+                if stale.contains(scope) { continue; }
+                if let Some(id) = scope.strip_prefix("replay:") {
+                    let present: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM backtest_sessions WHERE user_id=?1 AND id=?2)",
+                        params![user_id, id], |r| r.get(0)).map_err(|e| ApiError::bad_gateway(e.to_string()))?;
+                    if !present { continue; }
+                }
                 if st.is_object() {
                     Self::save_paper_account_conn(conn, user_id, scope, st)?;
                 }

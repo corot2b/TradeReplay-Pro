@@ -9,11 +9,13 @@ export function captureVisibleUtcRange(timeScale, utcAt) {
 }
 
 /** Restore a captured UTC interval on a new timeframe and its chart-time offset. */
-export function restoreVisibleUtcRange(timeScale, range, chartTimeOffset = 0) {
+export function restoreVisibleUtcRange(timeScale, range, chartTimeOffset = 0, minBars = 0) {
   if (!range || !timeScale?.timeToLogical || !Number.isFinite(range.from) || !Number.isFinite(range.to)) return false;
   const from = timeScale.timeToLogical(range.from + chartTimeOffset);
   const to = timeScale.timeToLogical(range.to + chartTimeOffset);
   if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return false;
-  timeScale.setVisibleLogicalRange({ from, to });
+  // Expand before the engine applies its zoom clamp; otherwise the midpoint
+  // of a tiny intraday range shifts the selected date on weekly charts.
+  timeScale.setVisibleLogicalRange({ from: Math.min(from, to - minBars), to }, { preserveRight: minBars > 0 });
   return true;
 }

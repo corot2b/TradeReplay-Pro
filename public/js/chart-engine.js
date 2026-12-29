@@ -118,16 +118,17 @@ class TimeScale {
       this.range = { from: to - this.width() / (this.options().barSpacing || 8), to };
     }
   }
-  clampRange(range) {
+  clampRange(range, preserveRight = false) {
     const n = this.chart.times.length;
     if (!n) return range;
     const span = this.chart.limitSpan(range.to - range.from);
     // Keep at least a portion of real bars visible so panning/zooming never strands the viewport in blank space.
     const minOverlap = Math.min(n, Math.max(2, span * 0.12));
     const maxFrom = n - minOverlap;
-    const minTo = minOverlap - 1;
+    const minTo = preserveRight ? 0 : minOverlap - 1;
     let from = range.from, to = range.to;
-    if (to - from !== span) {
+    if (preserveRight) from = to - span;
+    else if (to - from !== span) {
       const mid = (from + to) / 2;
       from = mid - span / 2;
       to = mid + span / 2;
@@ -136,10 +137,10 @@ class TimeScale {
     if (to < minTo) { to = minTo; from = to - span; }
     return { from, to };
   }
-  setVisibleLogicalRange(range) {
+  setVisibleLogicalRange(range, { preserveRight = false } = {}) {
     if (!range || !finite(range.from) || !finite(range.to) || range.to <= range.from) return;
     this.chart.syncTimes();
-    this.range = this.clampRange(range); this.chart.rangeChanged = true; this.chart.invalidate();
+    this.range = this.clampRange(range, preserveRight); this.chart.rangeChanged = true; this.chart.invalidate();
   }
   spacing() { this.ensureRange(); return this.range ? this.width() / (this.range.to - this.range.from) : (this.options().barSpacing || 8); }
   logicalToCoordinate(logical) { this.chart.syncTimes(); this.ensureRange(); return this.range ? (logical - this.range.from) * this.spacing() : null; }

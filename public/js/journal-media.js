@@ -96,9 +96,13 @@ function blobToDataUrl(blob) {
 }
 
 async function dataUrlToBlob(dataUrl, fallbackMime = 'audio/webm') {
-  const res = await fetch(dataUrl);
-  const blob = await res.blob();
-  return blob.type ? blob : new Blob([blob], { type: fallbackMime });
+  // FileReader exports base64. Decode it locally so restore also works under
+  // the app's connect-src policy, without relaxing it or sending audio out.
+  const comma = dataUrl.indexOf(',');
+  const header = dataUrl.slice(5, comma);
+  if (comma < 0 || !/;base64$/i.test(header)) throw new Error('Invalid voice note encoding.');
+  const bytes = atob(dataUrl.slice(comma + 1));
+  return new Blob([Uint8Array.from(bytes, ch => ch.charCodeAt(0))], { type: header.slice(0, -7) || fallbackMime });
 }
 
 export async function exportMediaBundle(entries = []) {
@@ -135,11 +139,9 @@ export async function exportMediaBundle(entries = []) {
 export async function importMediaBundle(bundle = {}) {
   const audioEntries = Object.entries(bundle.audio || {});
   for (const [id, rec] of audioEntries) {
-    if (!rec?.dataUrl || !String(rec.dataUrl).startsWith('data:audio')) continue;
-    try {
-      const blob = await dataUrlToBlob(rec.dataUrl, rec.mime || 'audio/webm');
-      await saveAudioBlob(id, blob, rec);
-    } catch {}
+    if (!String(rec?.dataUrl).startsWith('data:audio/')) throw new Error('Invalid voice note in backup.');
+    const blob = await dataUrlToBlob(rec.dataUrl, rec.mime || 'audio/webm');
+    await saveAudioBlob(id, blob, rec);
   }
   const shotEntries = Object.entries(bundle.screenshots || {});
   for (const [id, rec] of shotEntries) {
