@@ -890,21 +890,36 @@ export class OrderFlowFeed {
       if (book.asks.size > 1600) trimBookSide(book.asks, false, 1000);
       return true;
     };
+    // Atomic staging fetch: keep last-good live book on screen while REST resync runs
+    // so the heatmap never blinks blank every 15s. Real WS gaps still call invalidate().
     const loadSnap = async () => {
       if (syncing || myGen !== this.gen) return;
       syncing = true;
       pending = [];
+      const hadLiveBook = book.ok && (book.bids.size > 0 || book.asks.size > 0);
       try {
         const d = await fetchJson(restBase + depthPath, 7000);
         if (myGen !== this.gen) return;
         if (!Number.isSafeInteger(d.lastUpdateId) || d.lastUpdateId <= 0) return invalidate();
-        book.bids.clear();
-        book.asks.clear();
-        for (const [p, q] of d.bids || []) { const fp = +p, fq = +q; if (fq > 0) book.bids.set(fp, fq); }
-        for (const [p, q] of d.asks || []) { const fp = +p, fq = +q; if (fq > 0) book.asks.set(fp, fq); }
+        const prevBids = book.bids;
+        const prevAsks = book.asks;
+        const prevId = book.lastUpdateId;
+        const prevSynced = book.synced;
+        const nextBids = new Map();
+        const nextAsks = new Map();
+        for (const [p, q] of d.bids || []) { const fp = +p, fq = +q; if (fq > 0) nextBids.set(fp, fq); }
+        for (const [p, q] of d.asks || []) { const fp = +p, fq = +q; if (fq > 0) nextAsks.set(fp, fq); }
+        book.bids = nextBids;
+        book.asks = nextAsks;
         book.lastUpdateId = d.lastUpdateId;
         book.synced = false;
-        if (!pending.every(applyDiff)) return invalidate();
+        if (!pending.every(applyDiff)) {
+          book.bids = prevBids;
+          book.asks = prevAsks;
+          book.lastUpdateId = prevId;
+          book.synced = prevSynced;
+          return invalidate();
+        }
         book.ok = book.bids.size > 0 || book.asks.size > 0;
         this.venueMeta.binance.ok = book.ok;
         this.venueMeta.binance.levels = book.bids.size + book.asks.size;
@@ -914,8 +929,8 @@ export class OrderFlowFeed {
         this.scheduleEmit('depth');
       } catch (e) {
         if (myGen !== this.gen) return;
-        invalidate();
         this.venueMeta.binance.error = e.message;
+        if (!hadLiveBook) invalidate();
       } finally {
         syncing = false;
         pending = [];
@@ -923,7 +938,7 @@ export class OrderFlowFeed {
     };
 
     // Periodic clean resync keeps book drift-free even after network hiccups
-    const resync = setInterval(() => { if (myGen === this.gen) loadSnap(); }, 15000);
+    const resync = setInterval(() => { if (myGen === this.gen) loadSnap(); }, 25000);
     this.timers.push(resync);
 
     // WebSocket: depth diff + aggTrade + (futures) forced liquidations
@@ -1357,6 +1372,8 @@ export class OrderFlowFeed {
       t: nowSec,
       step: this.latestBook.step,
       mid: this.latestBook.mid,
+      bestBid: this.latestBook.bids[0]?.p ?? null,
+      bestAsk: this.latestBook.asks[0]?.p ?? null,
       bids,
       asks,
       maxUsd,

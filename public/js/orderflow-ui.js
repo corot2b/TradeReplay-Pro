@@ -12,12 +12,16 @@ export const DEFAULT_ORDERFLOW_CFG = () => ({
   bubbles: false,     // Aggressive trade bubbles (Flowdepth style)
   delta: false,       // Real per-candle taker buy/sell net delta strip
   zones: false,       // Structural EQH/EQL stop pools & unfilled FVGs
-  sideBars: true,     // Right-edge resting bid/ask histogram (Image 2)
+  sideBars: true,     // Right-edge resting bid/ask histogram
+  walls: true,        // Horizontal top-wall guide lines & pill labels
+  histBackdrop: true, // Soft causal structural backdrop while live tape accumulates
+  legend: true,       // Compact color-scale & clock-skew indicator pill
   domLadder: false,   // Compact floating live DOM price ladder
   antiCheat: true,    // Strict zero-lookahead lock inside Backtest / Bar Replay
-  palette: 'thermal', // 'thermal' | 'plasma' | 'arctic'
-  opacity: 68,        // 15..95
-  contrast: 120,      // 50..250
+  palette: 'inferno', // 'inferno' | 'thermal' | 'plasma' | 'arctic'
+  opacity: 72,        // 15..95
+  contrast: 130,      // 50..250
+  cutoff: 28,         // 0..65% noise floor clipping
   binDensity: 'auto', // 'auto' | 'fine' | 'coarse'
   basisAlign: true,   // Auto-align proxy feeds (e.g. XAUUSDT -> EXNESS:XAUUSD)
   venues: { binance: true, bybit: true, okx: true },
@@ -33,11 +37,15 @@ export function normalizeOrderFlowCfg(raw = {}) {
     delta: !!raw.delta,
     zones: !!raw.zones,
     sideBars: raw.sideBars !== false,
+    walls: raw.walls !== false,
+    histBackdrop: raw.histBackdrop !== false,
+    legend: raw.legend !== false,
     domLadder: !!raw.domLadder,
     antiCheat: raw.antiCheat !== false,
-    palette: ['thermal', 'plasma', 'arctic'].includes(raw.palette) ? raw.palette : 'thermal',
+    palette: ['inferno', 'thermal', 'plasma', 'arctic'].includes(raw.palette) ? raw.palette : 'thermal',
     opacity: Number.isFinite(+raw.opacity) ? Math.max(15, Math.min(95, Math.round(+raw.opacity))) : 68,
     contrast: Number.isFinite(+raw.contrast) ? Math.max(50, Math.min(250, Math.round(+raw.contrast))) : 120,
+    cutoff: Number.isFinite(+raw.cutoff) ? Math.max(0, Math.min(65, Math.round(+raw.cutoff))) : 28,
     binDensity: ['auto', 'fine', 'coarse'].includes(raw.binDensity) ? raw.binDensity : 'auto',
     basisAlign: raw.basisAlign !== false,
     venues: {
@@ -452,6 +460,7 @@ const LAYER_ICONS = {
 const LOCK_ICON = '<svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2.5" y="6.2" width="9" height="6" rx="1.4"/><path d="M4.5 6.2V4.5a2.5 2.5 0 0 1 5 0v1.7"/></svg>';
 const RESET_ICON = '<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5a4.5 4.5 0 1 1 1 3.3M2.5 3.5v3h3"/></svg>';
 const PALETTE_GRADIENTS = {
+  inferno: 'linear-gradient(90deg, #060a1c 0%, #1060a4 30%, #2abad4 52%, #ffc834 78%, #ff6018 90%, #fff4ba 100%)',
   thermal: 'linear-gradient(90deg, #040914 0%, #0c5c96 28%, #26b2e0 48%, #caf0ff 64%, #ffe048 78%, #ff7614 90%, #cc1212 100%)',
   plasma:  'linear-gradient(90deg, #160926 0%, #4e1f7d 30%, #b82f8a 62%, #f0923e 86%, #ffe88a 100%)',
   arctic:  'linear-gradient(90deg, #091326 0%, #155898 34%, #28c8de 66%, #ffd658 100%)',
@@ -551,6 +560,9 @@ export function initOrderFlowMenu({ button, menu, getView }) {
 
       <div class="of-inline-toggles">
         <button type="button" class="of-chip ${cfg.sideBars ? 'on' : ''}" data-of-toggle="sideBars" title="Right-edge resting depth bars">Depth bars</button>
+        <button type="button" class="of-chip ${cfg.walls ? 'on' : ''}" data-of-toggle="walls" title="Top resting bid/ask wall lines">Walls</button>
+        <button type="button" class="of-chip ${cfg.histBackdrop ? 'on' : ''}" data-of-toggle="histBackdrop" title="Show soft structural backdrop while live tape fills in">Backdrop</button>
+        <button type="button" class="of-chip ${cfg.legend ? 'on' : ''}" data-of-toggle="legend" title="Compact color scale and clock skew pill">Legend</button>
         <button type="button" class="of-chip ${cfg.domLadder ? 'on' : ''}" data-of-toggle="domLadder" title="Floating order-book ladder">DOM</button>
         <button type="button" class="of-chip ${cfg.basisAlign ? 'on' : ''}" data-of-toggle="basisAlign" title="Align proxy perp prices to chart price">Basis</button>
       </div>
@@ -567,8 +579,8 @@ export function initOrderFlowMenu({ button, menu, getView }) {
 
         <div class="of-group-row">
           <span class="of-lbl">Palette</span>
-          <div class="of-chips">
-            ${['thermal', 'plasma', 'arctic'].map((p) =>
+          <div class="of-chips of-chips-wrap">
+            ${['inferno', 'thermal', 'plasma', 'arctic'].map((p) =>
               `<button type="button" class="of-chip of-pal-chip ${cfg.palette === p ? 'on' : ''}" data-of-palette="${p}" title="${p[0].toUpperCase() + p.slice(1)}">
                 <i class="of-swatch" style="background:${PALETTE_GRADIENTS[p]}"></i>
                 <span>${p[0].toUpperCase() + p.slice(1)}</span>
@@ -588,7 +600,7 @@ export function initOrderFlowMenu({ button, menu, getView }) {
         </div>
       </div>
 
-      <div class="of-sliders">
+      <div class="of-sliders of-sliders-3">
         <label>
           <span class="of-sl-hdr"><em>Opacity</em><b>${cfg.opacity}%</b></span>
           <input type="range" min="15" max="95" step="1" value="${cfg.opacity}" data-of-slider="opacity">
@@ -596,6 +608,10 @@ export function initOrderFlowMenu({ button, menu, getView }) {
         <label>
           <span class="of-sl-hdr"><em>Contrast</em><b>${cfg.contrast}%</b></span>
           <input type="range" min="50" max="250" step="5" value="${cfg.contrast}" data-of-slider="contrast">
+        </label>
+        <label>
+          <span class="of-sl-hdr"><em>Cutoff</em><b>${cfg.cutoff}%</b></span>
+          <input type="range" min="0" max="65" step="2" value="${cfg.cutoff}" data-of-slider="cutoff">
         </label>
       </div>
 

@@ -11,7 +11,14 @@ import {
   computeLiquidationClusters,
   computeStructuralLiquidity,
 } from '../public/js/orderflow-feed.js';
-import { mapHeatColor, fmtUsdCompact } from '../public/js/orderflow-layer.js';
+import {
+  mapHeatColor,
+  fmtUsdCompact,
+  computeHeatScale,
+  computeLiveTimeAnchor,
+  aggregateHeatColumns,
+  computeBubbleRadius,
+} from '../public/js/orderflow-layer.js';
 import { normalizeOrderFlowCfg, isOrderFlowActive } from '../public/js/orderflow-ui.js';
 import { enforceCausalBars, buildCausalReplayState, roundGridStep } from '../public/js/orderflow-replay.js';
 
@@ -206,4 +213,60 @@ test('buildCausalReplayState produces full Bookmap depth, liq, delta, bubbles, a
   assert.ok(calm.trades.length > 0, 'should emit causal aggressive trade bubbles');
   assert.equal(roundGridStep(3646), 10);
   assert.equal(roundGridStep(49300), 500);
+});
+
+test('computeHeatScale resists single mega-wall outliers via percentile clipping + noise floor', () => {
+  // 20 normal levels ($300K-$2M) + 1 freak $100M spoof wall
+  const vals = [...Array.from({ length: 20 }, (_, i) => 200_000 + i * 100_000), 100_000_000];
+  const scale = computeHeatScale(vals, { cutoffPct: 0.25, highPct: 0.95, contrast: 1.25 });
+  assert.ok(scale.hi < 10_000_000, `upper cap (${scale.hi}) should clip $100M spoof outlier`);
+  assert.equal(scale.norm(100_000), 0, 'values under noise floor must drop to transparent');
+  assert.ok(scale.norm(1_500_000) > 0.5, 'normal $1.5M shelf must stay bright and legible');
+  assert.equal(scale.norm(100_000_000), 1, 'outlier clamps cleanly to max intensity');
+
+  // EMA smoothing damps sudden jumps between frames (even with default highPct=0.97)
+  const smoothed = computeHeatScale(vals, { cutoffPct: 0.25, highPct: 0.95, prevCap: 500_000 });
+  assert.ok(smoothed.hi > 500_000 && smoothed.hi < scale.hi);
+  // Default highPct=0.97 still excludes a single freak $100M outlier on a 21-bin sample
+  const defScale = computeHeatScale(vals);
+  assert.ok(defScale.hi < 10_000_000);
+});
+
+test('computeLiveTimeAnchor clamps delayed broker feeds onto active bar edge', () => {
+  const barUtc = Date.UTC(2026, 11, 29, 18, 15, 0) / 1000; // 11:45 PM IST
+  const liveUtc = barUtc + 28 * 60;                        // 12:13 AM IST (+28m skew)
+  const bars = [{ time: barUtc, utcTime: barUtc, close: 3551 }];
+  const cols = [{ t: liveUtc, bids: new Map(), asks: new Map() }];
+  const skewed = computeLiveTimeAnchor(cols, bars, 60, 0);
+  assert.equal(skewed.skewed, true);
+  assert.equal(liveUtc + skewed.shiftSec, barUtc + 60);
+
+  const alignedCols = [{ t: barUtc + 30, bids: new Map(), asks: new Map() }];
+  const aligned = computeLiveTimeAnchor(alignedCols, bars, 60, 0);
+  assert.equal(aligned.skewed, false);
+  assert.equal(aligned.shiftSec, 0);
+});
+
+test('aggregateHeatColumns max-pools colliding subpixel walls and bubble sizing avoids 1-trade blowup', () => {
+  const pooled = aggregateHeatColumns([
+    { x0: 10.1, x1: 10.8, alpha: 0.9, step: 1, maxUsd: 500, bids: [[100, 500]], asks: [[102, 200]] },
+    { x0: 10.4, x1: 11.2, alpha: 0.8, step: 1, maxUsd: 900, bids: [[100, 900]], asks: [[102, 100]] },
+  ]);
+  assert.equal(pooled.length, 1);
+  assert.equal(new Map(pooled[0].bids).get(100), 900, 'max-pooling keeps peak bid wall');
+  assert.equal(new Map(pooled[0].asks).get(102), 200, 'max-pooling keeps peak ask wall');
+
+  // Single $120K trade must NOT blow up into a giant 22px sphere
+  const singleR = computeBubbleRadius(120_000, [120_000]);
+  assert.ok(singleR < 11, `single $120K print radius (${singleR}) should stay compact`);
+  const whaleR = computeBubbleRadius(4_000_000, [100_000, 150_000, 200_000, 300_000, 500_000, 4_000_000]);
+  assert.ok(whaleR > singleR);
+
+  assert.match(mapHeatColor(0.5, 'inferno', 0.9), /^rgba\(\d+,\d+,\d+,0\.900\)$/);
+  const cfg = normalizeOrderFlowCfg({ palette: 'inferno', cutoff: 99, walls: false, histBackdrop: false, legend: false });
+  assert.equal(cfg.palette, 'inferno');
+  assert.equal(cfg.cutoff, 65);
+  assert.equal(cfg.walls, false);
+  assert.equal(cfg.histBackdrop, false);
+  assert.equal(cfg.legend, false);
 });

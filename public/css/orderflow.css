@@ -290,6 +290,9 @@
   flex: 1;
   justify-content: flex-end;
 }
+.of-chips-wrap {
+  flex-wrap: wrap;
+}
 .of-chip {
   height: 24px;
   padding: 0 7px;
@@ -350,6 +353,10 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
+}
+.of-sliders-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
 .of-sliders label {
   display: flex;
