@@ -10,6 +10,12 @@
 
 import { klineInterval, closedDeltas } from './orderflow-delta.js';
 import { apiUrl, dataMode } from './env.js';
+import {
+  OrderFlowRingStore,
+  SOURCE_TYPES,
+  buildCanonicalSnapshot,
+  canonicalTickStep,
+} from './orderflow-store.js';
 
 const BINANCEF_REST = 'https://fapi.binance.com';
 const BINANCEF_WS = 'wss://fstream.binance.com/stream';
@@ -87,8 +93,34 @@ let cachedBsSymbols = null;
 let cachedBsAt = 0;
 const ctValCache = new Map();
 
-// Session-level history cache so switching timeframes preserves collected real-time order-book columns
-const historyCache = new Map();
+// Session-level per-symbol L2 ring store cache (INDEPENDENT of timeframe & zoom!)
+// so switching 1m <-> 5m <-> 15m preserves ALL recorded L2 heatmap history.
+const storeCache = new Map();
+const PERSIST_PREFIX = 'backframe.of.l2.';
+
+function loadPersistedStore(key, maxSnaps) {
+  const store = new OrderFlowRingStore(maxSnaps);
+  if (typeof localStorage === 'undefined') return store;
+  try {
+    const raw = localStorage.getItem(PERSIST_PREFIX + key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed?.snaps)) store.hydrate(parsed.snaps);
+    }
+  } catch { /* ignore quota / corrupt */ }
+  return store;
+}
+
+function persistStore(key, store) {
+  if (typeof localStorage === 'undefined' || !store?.length) return;
+  try {
+    const payload = JSON.stringify({
+      savedAt: Date.now(),
+      snaps: store.serialize(120, 64),
+    });
+    if (payload.length < 480_000) localStorage.setItem(PERSIST_PREFIX + key, payload);
+  } catch { /* ignore quota */ }
+}
 
 function stripBase(fullSymbol) {
   const s = String(fullSymbol || '').trim().toUpperCase();
@@ -620,6 +652,9 @@ export class OrderFlowFeed {
     this.enabledVenues = { binance: true, bybit: true, okx: true };
     this.basisEnabled = true;
     this.binDensity = 'auto';
+    this.histDepth = 1200;
+    this.sourceType = SOURCE_TYPES.UNAVAILABLE;
+    this.store = new OrderFlowRingStore(this.histDepth);
     this.chartPrice = null;
     this.gen = 0;
 
@@ -684,28 +719,54 @@ export class OrderFlowFeed {
     this.recomputeLiq();
   }
 
-  setOptions({ basisEnabled, binDensity } = {}) {
+  setOptions({ basisEnabled, binDensity, histDepth } = {}) {
     if (typeof basisEnabled === 'boolean') this.basisEnabled = basisEnabled;
     if (binDensity) this.binDensity = binDensity;
+    if (Number.isFinite(histDepth) && histDepth > 0) {
+      this.histDepth = Math.max(60, Math.min(3600, Math.round(histDepth)));
+      this.store.setCapacity(this.histDepth);
+    }
     this.recomputeBook();
     this.scheduleEmit('opts');
   }
 
+  // Timeframe-independent key so changing 1m <-> 5m <-> 15m NEVER discards recorded L2 depth!
   historyKey() {
-    return [this.symbol, this.tfSec, this.basisEnabled, ...Object.values(this.enabledVenues)].join('|');
+    return [this.symbol, this.basisEnabled, ...Object.values(this.enabledVenues)].join('|');
   }
 
   clearHistory() {
     this.columns = [];
+    this.store.clear();
     this.trades = [];
     this.liqPrints = [];
     this.sessionCvd = 0;
     this.barDelta.clear();
     this.tradeWindow = [];
     this.historyGeneration = (this.historyGeneration || 0) + 1;
-    if (this.target?.label) historyCache.delete(this.historyKey());
+    if (this.symbol) {
+      const key = this.historyKey();
+      storeCache.delete(key);
+      try { if (typeof localStorage !== 'undefined') localStorage.removeItem(PERSIST_PREFIX + key); } catch { /* noop */ }
+    }
     this.takeSnapshot(true);
     this.scheduleEmit('clear');
+  }
+
+  /** Strict causal slice of REAL recorded L2 snapshots <= cutoffSec (for deterministic replay). */
+  getRecordedReplaySnapshots(symbol, cutoffSec, limit = 1200) {
+    const key = [symbol, this.basisEnabled, ...Object.values(this.enabledVenues)].join('|');
+    const cached = storeCache.get(key)?.store;
+    if (cached?.length) {
+      const s = cached.sliceCausal(cutoffSec, limit);
+      if (s.length) return s;
+    }
+    const hydrated = loadPersistedStore(key, this.histDepth);
+    if (hydrated.length) {
+      storeCache.set(key, { savedAt: Date.now(), store: hydrated, trades: [] });
+      return hydrated.sliceCausal(cutoffSec, limit);
+    }
+    return [];
   }
 
   updateChartPrice(price, bars = null, tfSec = null) {
@@ -760,19 +821,25 @@ export class OrderFlowFeed {
 
     this.target = resolveOrderFlowTarget(fullSymbol, cachedBfSymbols, cachedBsSymbols);
     if (this.target.mode === 'structural') {
+      this.sourceType = SOURCE_TYPES.UNAVAILABLE;
       this.status = 'structural';
       this.scheduleEmit('structural');
       return;
     }
 
-    // Restore rolling live history collected earlier in this browser session
-    const cached = historyCache.get(this.historyKey());
-    if (cached && Date.now() - cached.savedAt < 30 * 60 * 1000) {
-      this.columns = cached.columns.slice(-SNAPSHOT_CAP);
-      this.trades = cached.trades.slice(-TRADE_CAP);
+    // Restore rolling live L2 ring store (preserved across timeframe changes & reloads!)
+    const hKey = this.historyKey();
+    const cached = storeCache.get(hKey);
+    if (cached?.store) {
+      this.store = cached.store;
+      this.store.setCapacity(this.histDepth);
+      this.trades = (cached.trades || []).slice(-TRADE_CAP);
     } else {
-      this.columns = [];
+      this.store = loadPersistedStore(hKey, this.histDepth);
+      storeCache.set(hKey, { savedAt: Date.now(), store: this.store, trades: [] });
+      this.trades = [];
     }
+    this.columns = [];
 
     if (this.target.mode === 'oanda') {
       await this.pollOandaBook(myGen);
@@ -830,13 +897,15 @@ export class OrderFlowFeed {
   stop() {
     this.active = false;
     this.gen++;
-    // Persist rolling snapshots in session cache before closing
-    if (this.target?.label && this.columns.length) {
-      historyCache.set(this.historyKey(), {
+    // Persist rolling L2 ring store (timeframe-independent!) before closing
+    if (this.symbol && this.store?.length) {
+      const hKey = this.historyKey();
+      storeCache.set(hKey, {
         savedAt: Date.now(),
-        columns: this.columns.slice(-SNAPSHOT_CAP),
+        store: this.store,
         trades: this.trades.slice(-TRADE_CAP),
       });
+      if (this.sourceType === SOURCE_TYPES.LIVE_L2) persistStore(hKey, this.store);
     }
     for (const ws of this.wsList) { try { ws.onclose = null; ws.close(); } catch { /* noop */ } }
     this.wsList = [];
@@ -1334,11 +1403,14 @@ export class OrderFlowFeed {
     const active = this.getActiveBooks();
     if (!Object.keys(active).length) {
       if (this.active && this.status === 'live') this.status = 'structural';
+      this.sourceType = SOURCE_TYPES.UNAVAILABLE;
       this.latestBook = null;
       return;
     }
     const ref = this.chartPrice || this.feedMid || 100;
-    // Estimate visible span: ~1.5% around price for metals/crypto (or bars high-low span if available)
+    const isOandaOnly = Boolean(active.oanda) && Object.keys(active).length === 1;
+    this.sourceType = isOandaOnly ? SOURCE_TYPES.OANDA_BOOK : SOURCE_TYPES.LIVE_L2;
+    // Estimate visible span for display/DOM summary
     let span = ref * 0.015;
     if (this._lastBars?.length >= 20) {
       const tail = this._lastBars.slice(-80);
@@ -1347,38 +1419,70 @@ export class OrderFlowFeed {
       if (hi > lo) span = Math.max(ref * 0.004, Math.min(ref * 0.08, hi - lo));
     }
     const prec = ref < 5 ? 5 : ref < 50 ? 3 : ref < 1000 ? 2 : 1;
-    const step = chooseBinStep(span, prec, this.binDensity);
+    const step = this.binDensity === 'tick'
+      ? canonicalTickStep(ref)
+      : chooseBinStep(span, prec, this.binDensity);
     this.latestBook = aggregateBooks(active, step, this.basis, this.feedMid);
+    this.latestBook.sourceType = this.sourceType;
     if (this.active) this.status = 'live';
   }
 
   takeSnapshot(force = false) {
-    if (!this.latestBook) return;
+    const active = this.getActiveBooks();
+    if (!Object.keys(active).length) return;
     const nowSec = Math.floor(Date.now() / 1000);
-    if (!force && this.columns.length && nowSec - this.columns[this.columns.length - 1].t < 1) return;
+    if (!force && this.store.length && nowSec - this.store.snaps[this.store.length - 1].t < 1) return;
 
-    const bids = new Map();
-    const asks = new Map();
+    const isOandaOnly = Boolean(active.oanda) && Object.keys(active).length === 1;
+    const srcType = isOandaOnly ? SOURCE_TYPES.OANDA_BOOK : SOURCE_TYPES.LIVE_L2;
+    const ref = this.chartPrice || this.feedMid || 100;
+    // Store at FINE canonical step so zooming in or changing timeframe/aggregation NEVER loses resolution!
+    const fineStep = canonicalTickStep(ref);
+    const fineBook = aggregateBooks(active, fineStep, this.basis, this.feedMid);
+    const bidsMap = new Map();
+    const asksMap = new Map();
     let maxUsd = 0;
-    for (const r of this.latestBook.bids) {
-      bids.set(r.p, r.usd);
+    for (const r of fineBook.bids) {
+      bidsMap.set(r.p, r.usd);
       if (r.usd > maxUsd) maxUsd = r.usd;
     }
-    for (const r of this.latestBook.asks) {
-      asks.set(r.p, r.usd);
+    for (const r of fineBook.asks) {
+      asksMap.set(r.p, r.usd);
       if (r.usd > maxUsd) maxUsd = r.usd;
     }
+
+    const snap = buildCanonicalSnapshot({
+      t: nowSec,
+      bids: bidsMap,
+      asks: asksMap,
+      step: fineStep,
+      mid: fineBook.mid,
+      sourceType: srcType,
+      quality: isOandaOnly ? 'percentage_book' : 'live_ws',
+      venueCount: Object.keys(active).length,
+    });
+    if (snap) {
+      this.store.push(snap);
+      // Periodically flush compact L2 snapshot buffer for persistence across reloads
+      if (srcType === SOURCE_TYPES.LIVE_L2 && this.store.length % 15 === 0) {
+        persistStore(this.historyKey(), this.store);
+      }
+    }
+
+    // Keep lightweight compatibility mirror for legacy readers
     this.columns.push({
       t: nowSec,
-      step: this.latestBook.step,
-      mid: this.latestBook.mid,
-      bestBid: this.latestBook.bids[0]?.p ?? null,
-      bestAsk: this.latestBook.asks[0]?.p ?? null,
-      bids,
-      asks,
+      step: fineStep,
+      mid: fineBook.mid,
+      bestBid: fineBook.bids[0]?.p ?? null,
+      bestAsk: fineBook.asks[0]?.p ?? null,
+      bids: bidsMap,
+      asks: asksMap,
       maxUsd,
+      sourceType: srcType,
     });
-    if (this.columns.length > SNAPSHOT_CAP) this.columns.splice(0, this.columns.length - SNAPSHOT_CAP);
+    const cap = Math.max(SNAPSHOT_CAP, this.histDepth);
+    if (this.columns.length > cap) this.columns.splice(0, this.columns.length - cap);
     this.lastSnapshotAt = Date.now();
   }
 

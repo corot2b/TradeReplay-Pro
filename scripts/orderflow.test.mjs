@@ -162,7 +162,7 @@ test('palette LUT, formatter, and config normalization work safely', () => {
   const cfg = normalizeOrderFlowCfg({ liquidity: true, opacity: 999, contrast: 1, palette: 'bogus', venues: { okx: false } });
   assert.equal(cfg.opacity, 95);
   assert.equal(cfg.contrast, 50);
-  assert.equal(cfg.palette, 'thermal');
+  assert.equal(cfg.palette, 'bookmap');
   assert.equal(cfg.venues.okx, false);
   assert.equal(cfg.venues.binance, true);
   assert.equal(isOrderFlowActive(cfg), true);
@@ -232,14 +232,18 @@ test('computeHeatScale resists single mega-wall outliers via percentile clipping
   assert.ok(defScale.hi < 10_000_000);
 });
 
-test('computeLiveTimeAnchor clamps delayed broker feeds onto active bar edge', () => {
+test('computeLiveTimeAnchor preserves honest timestamps by default and supports opt-in snap', () => {
   const barUtc = Date.UTC(2026, 11, 29, 18, 15, 0) / 1000; // 11:45 PM IST
   const liveUtc = barUtc + 28 * 60;                        // 12:13 AM IST (+28m skew)
   const bars = [{ time: barUtc, utcTime: barUtc, close: 3551 }];
   const cols = [{ t: liveUtc, bids: new Map(), asks: new Map() }];
-  const skewed = computeLiveTimeAnchor(cols, bars, 60, 0);
-  assert.equal(skewed.skewed, true);
-  assert.equal(liveUtc + skewed.shiftSec, barUtc + 60);
+  const honest = computeLiveTimeAnchor(cols, bars, 60, 0);
+  assert.equal(honest.skewed, true);
+  assert.equal(honest.shiftSec, 0);
+
+  const snapped = computeLiveTimeAnchor(cols, bars, 60, 0, true);
+  assert.equal(snapped.skewed, true);
+  assert.equal(liveUtc + snapped.shiftSec, barUtc + 60);
 
   const alignedCols = [{ t: barUtc + 30, bids: new Map(), asks: new Map() }];
   const aligned = computeLiveTimeAnchor(alignedCols, bars, 60, 0);
@@ -263,10 +267,10 @@ test('aggregateHeatColumns max-pools colliding subpixel walls and bubble sizing 
   assert.ok(whaleR > singleR);
 
   assert.match(mapHeatColor(0.5, 'inferno', 0.9), /^rgba\(\d+,\d+,\d+,0\.900\)$/);
-  const cfg = normalizeOrderFlowCfg({ palette: 'inferno', cutoff: 99, walls: false, histBackdrop: false, legend: false });
+  const cfg = normalizeOrderFlowCfg({ palette: 'inferno', cutoff: 99, showBids: false, showAsks: true, debugHud: true });
   assert.equal(cfg.palette, 'inferno');
-  assert.equal(cfg.cutoff, 65);
-  assert.equal(cfg.walls, false);
-  assert.equal(cfg.histBackdrop, false);
-  assert.equal(cfg.legend, false);
+  assert.equal(cfg.cutoff, 75);
+  assert.equal(cfg.showBids, false);
+  assert.equal(cfg.showAsks, true);
+  assert.equal(cfg.debugHud, true);
 });

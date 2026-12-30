@@ -7,46 +7,75 @@ import { buildCausalReplayState, fetchCausalBinanceHistory } from './orderflow-r
 import { esc, fixed } from './util.js';
 
 export const DEFAULT_ORDERFLOW_CFG = () => ({
-  liquidity: false,   // Bookmap-style resting order book depth heatmap
-  liquidation: false, // CoinGlass-style OI + leverage liquidation clusters
-  bubbles: false,     // Aggressive trade bubbles (Flowdepth style)
-  delta: false,       // Real per-candle taker buy/sell net delta strip
-  zones: false,       // Structural EQH/EQL stop pools & unfilled FVGs
-  sideBars: true,     // Right-edge resting bid/ask histogram
-  walls: true,        // Horizontal top-wall guide lines & pill labels
-  histBackdrop: true, // Soft causal structural backdrop while live tape accumulates
-  legend: true,       // Compact color-scale & clock-skew indicator pill
-  domLadder: false,   // Compact floating live DOM price ladder
-  antiCheat: true,    // Strict zero-lookahead lock inside Backtest / Bar Replay
-  palette: 'inferno', // 'inferno' | 'thermal' | 'plasma' | 'arctic'
-  opacity: 72,        // 15..95
-  contrast: 130,      // 50..250
-  cutoff: 28,         // 0..65% noise floor clipping
-  binDensity: 'auto', // 'auto' | 'fine' | 'coarse'
-  basisAlign: true,   // Auto-align proxy feeds (e.g. XAUUSDT -> EXNESS:XAUUSD)
+  liquidity: false,      // Real L2 resting order-book heatmap (Bookmap-style crisp striations)
+  liquidation: false,    // OI + leverage liquidation clusters
+  bubbles: false,        // Aggressive executed trade bubbles
+  delta: false,          // Per-candle taker buy/sell net delta strip
+  cvdLine: false,        // Cumulative volume delta sub-line
+  zones: false,          // Structural EQH/EQL stop pools & unfilled FVGs
+  microEvents: false,    // Evidence-based walls/pull/stack/absorb/migration/cancel-watch (L2 only)
+  sideBars: true,        // Right-edge synchronized bid/ask order-book profile
+  showSvp: false,        // Visible-range OHLCV Volume-at-Price (distinct from L2 depth)
+  showBids: true,        // Bid-side resting liquidity visibility
+  showAsks: true,        // Ask-side resting liquidity visibility
+  bidAskSplit: false,    // Separate emerald/crimson hue ramp for bids vs asks
+  legend: true,          // Compact data-source, range & clock-skew pill
+  domLadder: false,      // Floating live DOM ladder
+  ohlcvEstimate: false,  // Explicit opt-in ONLY: estimated OHLCV replay bands when no L2 exists
+  snapDelayed: false,    // Explicit opt-in ONLY: snap delayed bar feeds onto live L2 edge
+  debugHud: false,       // Dev-only telemetry HUD overlay
+  antiCheat: true,       // Strict zero-lookahead lock inside Backtest / Bar Replay
+  palette: 'bookmap',    // 'bookmap' | 'inferno' | 'thermal' | 'plasma' | 'arctic'
+  normMode: 'percentile_log', // 'percentile_log' | 'log' | 'sqrt' | 'linear'
+  opacity: 80,           // 15..95
+  contrast: 125,         // 50..250
+  cutoff: 26,            // 0..75% intensity threshold / noise floor
+  binDensity: 'auto',    // 'tick' | 'fine' | 'auto' | 'coarse'
+  timeAggSec: 0,         // 0=auto | 2 | 5 | 15 | 60 | 300
+  histDepth: 1200,       // 200..2400 snapshots retained per symbol
+  minLiqUsd: 0,          // Minimum resting USD filter (0 = off)
+  maxLiqUsd: 0,          // Max displayed USD cap (0 = auto)
+  basisAlign: true,      // Auto-align proxy feeds (e.g. XAUUSDT -> EXNESS:XAUUSD)
   venues: { binance: true, bybit: true, okx: true },
 });
 
 export function normalizeOrderFlowCfg(raw = {}) {
   const base = DEFAULT_ORDERFLOW_CFG();
   if (!raw || typeof raw !== 'object') return base;
+  const palettes = ['bookmap', 'inferno', 'thermal', 'plasma', 'arctic'];
+  const normModes = ['percentile_log', 'log', 'sqrt', 'linear'];
+  const densities = ['tick', 'fine', 'auto', 'coarse'];
+  const timeAggs = [0, 2, 5, 15, 60, 300];
+  const tAgg = Number(raw.timeAggSec);
   return {
     liquidity: !!raw.liquidity,
     liquidation: !!raw.liquidation,
     bubbles: !!raw.bubbles,
     delta: !!raw.delta,
+    cvdLine: !!raw.cvdLine,
     zones: !!raw.zones,
+    microEvents: !!raw.microEvents,
     sideBars: raw.sideBars !== false,
-    walls: raw.walls !== false,
-    histBackdrop: raw.histBackdrop !== false,
+    showSvp: !!raw.showSvp,
+    showBids: raw.showBids !== false,
+    showAsks: raw.showAsks !== false,
+    bidAskSplit: !!raw.bidAskSplit,
     legend: raw.legend !== false,
     domLadder: !!raw.domLadder,
+    ohlcvEstimate: !!raw.ohlcvEstimate,
+    snapDelayed: !!raw.snapDelayed,
+    debugHud: !!raw.debugHud,
     antiCheat: raw.antiCheat !== false,
-    palette: ['inferno', 'thermal', 'plasma', 'arctic'].includes(raw.palette) ? raw.palette : 'thermal',
-    opacity: Number.isFinite(+raw.opacity) ? Math.max(15, Math.min(95, Math.round(+raw.opacity))) : 68,
-    contrast: Number.isFinite(+raw.contrast) ? Math.max(50, Math.min(250, Math.round(+raw.contrast))) : 120,
-    cutoff: Number.isFinite(+raw.cutoff) ? Math.max(0, Math.min(65, Math.round(+raw.cutoff))) : 28,
-    binDensity: ['auto', 'fine', 'coarse'].includes(raw.binDensity) ? raw.binDensity : 'auto',
+    palette: palettes.includes(raw.palette) ? raw.palette : 'bookmap',
+    normMode: normModes.includes(raw.normMode) ? raw.normMode : 'percentile_log',
+    opacity: Number.isFinite(+raw.opacity) ? Math.max(15, Math.min(95, Math.round(+raw.opacity))) : 80,
+    contrast: Number.isFinite(+raw.contrast) ? Math.max(50, Math.min(250, Math.round(+raw.contrast))) : 125,
+    cutoff: Number.isFinite(+raw.cutoff) ? Math.max(0, Math.min(75, Math.round(+raw.cutoff))) : 26,
+    binDensity: densities.includes(raw.binDensity) ? raw.binDensity : 'auto',
+    timeAggSec: timeAggs.includes(tAgg) ? tAgg : 0,
+    histDepth: Number.isFinite(+raw.histDepth) ? Math.max(60, Math.min(3600, Math.round(+raw.histDepth))) : 1200,
+    minLiqUsd: Number.isFinite(+raw.minLiqUsd) ? Math.max(0, Math.round(+raw.minLiqUsd)) : 0,
+    maxLiqUsd: Number.isFinite(+raw.maxLiqUsd) ? Math.max(0, Math.round(+raw.maxLiqUsd)) : 0,
     basisAlign: raw.basisAlign !== false,
     venues: {
       binance: raw.venues?.binance !== false,
@@ -57,7 +86,7 @@ export function normalizeOrderFlowCfg(raw = {}) {
 }
 
 export function isOrderFlowActive(cfg) {
-  return !!(cfg?.liquidity || cfg?.liquidation || cfg?.bubbles || cfg?.delta || cfg?.zones || cfg?.domLadder);
+  return !!(cfg?.liquidity || cfg?.liquidation || cfg?.bubbles || cfg?.delta || cfg?.cvdLine || cfg?.zones || cfg?.microEvents || cfg?.domLadder || cfg?.debugHud);
 }
 
 const PRESETS = {
@@ -226,7 +255,7 @@ export class OrderFlowController {
     this.replayState = null;
     this._replayCacheKey = '';
 
-    this.feed.setOptions({ basisEnabled: this.cfg.basisAlign, binDensity: this.cfg.binDensity });
+    this.feed.setOptions({ basisEnabled: this.cfg.basisAlign, binDensity: this.cfg.binDensity, histDepth: this.cfg.histDepth });
     for (const [venue, on] of Object.entries(this.cfg.venues)) this.feed.setVenueEnabled(venue, on);
     this.feed.updateChartPrice(lastPrice, this.view.bars, tfSec);
 
@@ -460,7 +489,8 @@ const LAYER_ICONS = {
 const LOCK_ICON = '<svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2.5" y="6.2" width="9" height="6" rx="1.4"/><path d="M4.5 6.2V4.5a2.5 2.5 0 0 1 5 0v1.7"/></svg>';
 const RESET_ICON = '<svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5a4.5 4.5 0 1 1 1 3.3M2.5 3.5v3h3"/></svg>';
 const PALETTE_GRADIENTS = {
-  inferno: 'linear-gradient(90deg, #060a1c 0%, #1060a4 30%, #2abad4 52%, #ffc834 78%, #ff6018 90%, #fff4ba 100%)',
+  bookmap: 'linear-gradient(90deg, #040e22 0%, #0a306c 24%, #1270ba 42%, #30c6ee 58%, #e2f6ff 70%, #ffe25c 80%, #ff7414 91%, #da1422 100%)',
+  inferno: 'linear-gradient(90deg, #080a1c 0%, #162662 24%, #2a94c4 48%, #f4dc80 70%, #ff7618 86%, #fff8cc 100%)',
   thermal: 'linear-gradient(90deg, #040914 0%, #0c5c96 28%, #26b2e0 48%, #caf0ff 64%, #ffe048 78%, #ff7614 90%, #cc1212 100%)',
   plasma:  'linear-gradient(90deg, #160926 0%, #4e1f7d 30%, #b82f8a 62%, #f0923e 86%, #ffe88a 100%)',
   arctic:  'linear-gradient(90deg, #091326 0%, #155898 34%, #28c8de 66%, #ffd658 100%)',
@@ -472,6 +502,7 @@ export function initOrderFlowMenu({ button, menu, getView }) {
   if (!button || !menu) return { sync() {}, close() {} };
 
   let open = false;
+  let activePane = 'layers'; // 'layers' | 'engine'
   const close = () => {
     open = false;
     menu.hidden = true;
@@ -550,8 +581,14 @@ export function initOrderFlowMenu({ button, menu, getView }) {
         ${presetBtn('combo', 'All', isCombo)}
       </div>
 
+      <div class="of-tabs" role="tablist">
+        <button type="button" class="of-tab ${activePane === 'layers' ? 'on' : ''}" data-of-tab="layers" role="tab">Layers</button>
+        <button type="button" class="of-tab ${activePane === 'engine' ? 'on' : ''}" data-of-tab="engine" role="tab">Engine &amp; Filters</button>
+      </div>
+
+      ${activePane === 'layers' ? `
       <div class="of-section">
-        ${toggleRow('liquidity', 'Liquidity map', 'Resting bid/ask depth behind candles')}
+        ${toggleRow('liquidity', 'Liquidity map', 'Real Level 2 resting bid/ask depth')}
         ${toggleRow('liquidation', 'Liquidations', 'OI & leverage liquidation clusters')}
         ${toggleRow('bubbles', 'Trade bubbles', 'Large aggressive buy/sell prints')}
         ${toggleRow('delta', 'Delta strip', 'Net taker buy minus sell volume')}
@@ -559,12 +596,15 @@ export function initOrderFlowMenu({ button, menu, getView }) {
       </div>
 
       <div class="of-inline-toggles">
-        <button type="button" class="of-chip ${cfg.sideBars ? 'on' : ''}" data-of-toggle="sideBars" title="Right-edge resting depth bars">Depth bars</button>
-        <button type="button" class="of-chip ${cfg.walls ? 'on' : ''}" data-of-toggle="walls" title="Top resting bid/ask wall lines">Walls</button>
-        <button type="button" class="of-chip ${cfg.histBackdrop ? 'on' : ''}" data-of-toggle="histBackdrop" title="Show soft structural backdrop while live tape fills in">Backdrop</button>
-        <button type="button" class="of-chip ${cfg.legend ? 'on' : ''}" data-of-toggle="legend" title="Compact color scale and clock skew pill">Legend</button>
+        <button type="button" class="of-chip ${cfg.sideBars ? 'on' : ''}" data-of-toggle="sideBars" title="Right-edge bid/ask order-book profile">Profile</button>
+        <button type="button" class="of-chip ${cfg.showSvp ? 'on' : ''}" data-of-toggle="showSvp" title="Overlay visible-range OHLCV volume profile">SVP</button>
+        <button type="button" class="of-chip ${cfg.cvdLine ? 'on' : ''}" data-of-toggle="cvdLine" title="Cumulative volume delta line">CVD</button>
+        <button type="button" class="of-chip ${cfg.showBids ? 'on' : ''}" data-of-toggle="showBids" title="Show resting bid liquidity">Bids</button>
+        <button type="button" class="of-chip ${cfg.showAsks ? 'on' : ''}" data-of-toggle="showAsks" title="Show resting ask liquidity">Asks</button>
+        <button type="button" class="of-chip ${cfg.microEvents ? 'on' : ''}" data-of-toggle="microEvents" title="Walls, pulling, stacking, absorption, migration & cancel watch (L2 only)">Micro</button>
         <button type="button" class="of-chip ${cfg.domLadder ? 'on' : ''}" data-of-toggle="domLadder" title="Floating order-book ladder">DOM</button>
-        <button type="button" class="of-chip ${cfg.basisAlign ? 'on' : ''}" data-of-toggle="basisAlign" title="Align proxy perp prices to chart price">Basis</button>
+        <button type="button" class="of-chip ${cfg.bidAskSplit ? 'on' : ''}" data-of-toggle="bidAskSplit" title="Distinct bid/ask color hues">Split Hue</button>
+        <button type="button" class="of-chip ${cfg.legend ? 'on' : ''}" data-of-toggle="legend" title="Data source & scale pill">Legend</button>
       </div>
 
       <div class="of-controls">
@@ -580,22 +620,12 @@ export function initOrderFlowMenu({ button, menu, getView }) {
         <div class="of-group-row">
           <span class="of-lbl">Palette</span>
           <div class="of-chips of-chips-wrap">
-            ${['inferno', 'thermal', 'plasma', 'arctic'].map((p) =>
+            ${['bookmap', 'inferno', 'thermal', 'plasma', 'arctic'].map((p) =>
               `<button type="button" class="of-chip of-pal-chip ${cfg.palette === p ? 'on' : ''}" data-of-palette="${p}" title="${p[0].toUpperCase() + p.slice(1)}">
                 <i class="of-swatch" style="background:${PALETTE_GRADIENTS[p]}"></i>
                 <span>${p[0].toUpperCase() + p.slice(1)}</span>
               </button>`
             ).join('')}
-          </div>
-        </div>
-
-        <div class="of-group-row">
-          <span class="of-lbl">Grid</span>
-          <div class="of-chips">
-            ${['auto', 'fine', 'coarse'].map((d) =>
-              `<button type="button" class="of-chip ${cfg.binDensity === d ? 'on' : ''}" data-of-density="${d}">${d[0].toUpperCase() + d.slice(1)}</button>`
-            ).join('')}
-            <button type="button" class="of-chip of-icon-chip" data-of-clear title="Reset rolling buffer">${RESET_ICON}</button>
           </div>
         </div>
       </div>
@@ -611,9 +641,68 @@ export function initOrderFlowMenu({ button, menu, getView }) {
         </label>
         <label>
           <span class="of-sl-hdr"><em>Cutoff</em><b>${cfg.cutoff}%</b></span>
-          <input type="range" min="0" max="65" step="2" value="${cfg.cutoff}" data-of-slider="cutoff">
+          <input type="range" min="0" max="75" step="2" value="${cfg.cutoff}" data-of-slider="cutoff">
         </label>
       </div>
+      ` : `
+      <div class="of-controls">
+        <div class="of-group-row">
+          <span class="of-lbl">Norm</span>
+          <select class="of-select" data-of-select="normMode" aria-label="Normalization method">
+            <option value="percentile_log" ${cfg.normMode === 'percentile_log' ? 'selected' : ''}>Percentile + Log</option>
+            <option value="log" ${cfg.normMode === 'log' ? 'selected' : ''}>Logarithmic</option>
+            <option value="sqrt" ${cfg.normMode === 'sqrt' ? 'selected' : ''}>Square Root</option>
+            <option value="linear" ${cfg.normMode === 'linear' ? 'selected' : ''}>Linear</option>
+          </select>
+        </div>
+
+        <div class="of-group-row">
+          <span class="of-lbl">Price</span>
+          <div class="of-chips">
+            ${['tick', 'fine', 'auto', 'coarse'].map((d) =>
+              `<button type="button" class="of-chip ${cfg.binDensity === d ? 'on' : ''}" data-of-density="${d}">${d[0].toUpperCase() + d.slice(1)}</button>`
+            ).join('')}
+          </div>
+        </div>
+
+        <div class="of-group-row">
+          <span class="of-lbl">Time</span>
+          <select class="of-select" data-of-select="timeAggSec" aria-label="Time aggregation">
+            ${[[0, 'Auto LOD'], [2, '2 sec'], [5, '5 sec'], [15, '15 sec'], [60, '1 min'], [300, '5 min']].map(([v, lbl]) =>
+              `<option value="${v}" ${cfg.timeAggSec === v ? 'selected' : ''}>${lbl}</option>`
+            ).join('')}
+          </select>
+        </div>
+
+        <div class="of-group-row">
+          <span class="of-lbl">Depth</span>
+          <select class="of-select" data-of-select="histDepth" aria-label="Historical depth">
+            ${[200, 600, 1200, 2400].map((v) =>
+              `<option value="${v}" ${cfg.histDepth === v ? 'selected' : ''}>${v} snapshots</option>`
+            ).join('')}
+          </select>
+        </div>
+
+        <div class="of-num-grid">
+          <label>
+            <span>Min USD (0=off)</span>
+            <input type="number" min="0" step="10000" value="${cfg.minLiqUsd}" data-of-num="minLiqUsd">
+          </label>
+          <label>
+            <span>Max USD (0=auto)</span>
+            <input type="number" min="0" step="50000" value="${cfg.maxLiqUsd}" data-of-num="maxLiqUsd">
+          </label>
+        </div>
+
+        <div class="of-inline-toggles">
+          <button type="button" class="of-chip ${cfg.basisAlign ? 'on' : ''}" data-of-toggle="basisAlign" title="Align proxy perp prices to chart price">Basis</button>
+          <button type="button" class="of-chip ${cfg.snapDelayed ? 'on' : ''}" data-of-toggle="snapDelayed" title="Opt-in: visually snap delayed feeds onto last candle">Snap Lag</button>
+          <button type="button" class="of-chip ${cfg.ohlcvEstimate ? 'on' : ''}" data-of-toggle="ohlcvEstimate" title="Opt-in: show estimated OHLCV bands during replay without L2">Est. Replay</button>
+          <button type="button" class="of-chip ${cfg.debugHud ? 'on' : ''}" data-of-toggle="debugHud" title="Development telemetry overlay">Debug HUD</button>
+          <button type="button" class="of-chip of-icon-chip" data-of-clear title="Reset recorded L2 ring buffer">${RESET_ICON}</button>
+        </div>
+      </div>
+      ` }
 
       <div class="of-metrics">
         <small>${s.inReplay || s.status !== 'live' ? 'Estimated depth' : s.venues.includes('OANDA') && s.venues.length === 1 ? 'OANDA · estimated from percentages' : 'Recorded depth · gaps unavailable'}${cfg.liquidation ? ' · Modelled liquidations' : ''}</small>
@@ -673,6 +762,9 @@ export function initOrderFlowMenu({ button, menu, getView }) {
   menu.addEventListener('click', (e) => {
     const ctrl = getView()?.orderflow;
     if (!ctrl) return;
+    const nextTab = e.target.closest('[data-of-tab]')?.dataset.ofTab;
+    if (nextTab) { activePane = nextTab; render(); return; }
+
     const preset = e.target.closest('[data-of-preset]')?.dataset.ofPreset;
     if (preset) { ctrl.applyPreset(preset); render(); syncBtn(); return; }
 
@@ -689,6 +781,23 @@ export function initOrderFlowMenu({ button, menu, getView }) {
     if (density) { ctrl.patch({ binDensity: density }); render(); return; }
 
     if (e.target.closest('[data-of-clear]')) { ctrl.clearHistory(); render(); }
+  });
+
+  menu.addEventListener('change', (e) => {
+    const ctrl = getView()?.orderflow;
+    if (!ctrl) return;
+    const selKey = e.target.dataset?.ofSelect;
+    if (selKey) {
+      const raw = e.target.value;
+      ctrl.patch({ [selKey]: selKey === 'normMode' ? raw : Number(raw) });
+      render();
+      return;
+    }
+    const numKey = e.target.dataset?.ofNum;
+    if (numKey) {
+      ctrl.patch({ [numKey]: Math.max(0, Number(e.target.value) || 0) });
+      render();
+    }
   });
 
   menu.addEventListener('input', (e) => {

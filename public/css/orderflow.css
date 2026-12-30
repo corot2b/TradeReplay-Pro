@@ -358,6 +358,62 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
+.of-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.of-tab {
+  height: 23px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #8A8F98;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.of-tab.on { background: #1F2430; color: #FFFFFF; }
+.of-select {
+  flex: 1;
+  height: 25px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: #12161F;
+  color: #E4E4E7;
+  font-size: 11px;
+}
+.of-num-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.of-num-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10px;
+  color: #71717A;
+}
+.of-num-grid input {
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: #12161F;
+  color: #E4E4E7;
+  font-family: var(--num, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+}
+[data-theme="light"] .of-tabs { background: #F1F2F4; border-color: rgba(0,0,0,0.06); }
+[data-theme="light"] .of-tab.on { background: #FFFFFF; color: #09090B; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+[data-theme="light"] .of-select,
+[data-theme="light"] .of-num-grid input { background: #FFFFFF; color: #18181B; border-color: rgba(0,0,0,0.14); }
 .of-sliders label {
   display: flex;
   flex-direction: column;

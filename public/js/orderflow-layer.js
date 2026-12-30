@@ -1,22 +1,28 @@
-// Dual-ZOrder Lightweight Charts Primitive for Pro Order Flow & Liquidity Heatmaps:
-//   1) Bookmap / TradingLite-style Liquidity Heatmap with:
-//        - Percentile-clipped log-hybrid color normalization (immune to single-spoof outliers!)
-//        - Temporal EMA cap smoothing (zero flashing when a whale wall appears/cancels)
-//        - Clock-skew anchoring (never floats off into future whitespace when broker bars lag!)
-//        - Max-pooled horizontal columns (zero blinking during zoom/pan)
-//        - Seamless live resting-book bridge to the right-edge Depth Profile + Top Wall lines
-//        - Optional honest chart-derived structural backdrop while live tape fills in
-//        - Fast linear Y projection (avoids tens of thousands of priceToCoordinate calls/frame)
-//        - DPR-aware crisp offscreen raster + compact color scale legend
-//   2) Liquidation Heatmap (OI + leverage cluster magnetic zones + right-edge profile)
-//   3) Split 3D Buy/Sell Trade Bubbles (proper baseline scaling so 1 small print never blows up!)
-//   4) Candle Delta Strip (real taker buy/sell net delta per candle)
-//   5) Structural Stop-Hunt Zones (EQH/EQL stop pools, FVGs — zero-lookahead for replay)
-//   6) Forced Liquidation Print Markers (real live !forceOrder@arr prints)
+// Institutional Order Flow & Liquidity Heatmap Primitive for Backframe's Canvas2D ChartEngine.
+//
+// Core invariants:
+//   1) Single authoritative coordinate system: uses chart.timeScale() & series.priceToCoordinate()
+//      directly (handles Linear, Log, Percentage, IndexedTo100, and inverted price scales).
+//   2) Data honesty: real L2 snapshots ('live_l2' / 'recorded_l2'), broker books ('oanda_book'),
+//      and OHLCV-derived estimates ('ohlcv_derived') are strictly separated. Candle volume is
+//      never disguised as historical L2 liquidity. Missing gaps stay empty.
+//   3) Exact discrete Bookmap-style cell geometry: horizontal price striations sized from the
+//      actual price aggregation step (zero thick blurry Gaussian smearing, zero infinite stretching).
+//   4) High performance: binary-search viewport culling, LOD aggregation, and dirty-key cached
+//      offscreen bitmap rendering so crosshair hover never rebuilds the heatmap raster.
 
 import { computeStructuralLiquidity } from './orderflow-feed.js';
+import {
+  SOURCE_TYPES,
+  isRealL2Source,
+  lowerBoundTime,
+  upperBoundTime,
+  aggregateSnapshotsByTime,
+  aggregateLevelsByPrice,
+  computeVisibleVolumeProfile,
+} from './orderflow-store.js';
+import { detectMicrostructureEvents } from './orderflow-micro.js';
 
-// Precomputed 256-entry RGB LUTs for crisp, zero-allocation heatmap painting.
 function buildLut(stops) {
   const lut = new Uint8Array(256 * 3);
   for (let i = 0; i < 256; i++) {
@@ -35,19 +41,25 @@ function buildLut(stops) {
 }
 
 export const HEAT_PALETTES = {
-  // High-contrast perceptually-ordered Bookmap/Inferno ramp:
-  // midnight sapphire -> cobalt -> bright cyan -> warm amber -> blazing orange -> hot white-gold
-  inferno: buildLut([
-    [0.00, 6,   10,  28],
-    [0.18, 12,  36,  92],
-    [0.36, 16,  96, 164],
-    [0.54, 42, 186, 212],
-    [0.68, 224, 240, 180],
-    [0.80, 255, 200,  52],
-    [0.92, 255,  96,  24],
-    [1.00, 255, 244, 186],
+  // Authentic Bookmap dark-mode ramp: transparent -> deep navy -> cobalt -> electric cyan -> ice-gold -> amber -> blaze orange -> crimson
+  bookmap: buildLut([
+    [0.00, 4,   14,  34],
+    [0.18, 10,  48, 108],
+    [0.36, 18, 112, 186],
+    [0.54, 48, 198, 238],
+    [0.68, 226, 246, 255],
+    [0.78, 255, 226,  92],
+    [0.89, 255, 116,  20],
+    [1.00, 218,  20,  34],
   ]),
-  // Classic Bookmap thermal luminance ramp
+  inferno: buildLut([
+    [0.00, 8,   10,  28],
+    [0.20, 22,  38,  98],
+    [0.42, 42, 148, 196],
+    [0.64, 244, 220, 128],
+    [0.82, 255, 118,  24],
+    [1.00, 255, 248, 204],
+  ]),
   thermal: buildLut([
     [0.00, 4,    9,  22],
     [0.18, 8,   40,  86],
@@ -58,7 +70,6 @@ export const HEAT_PALETTES = {
     [0.91, 255, 118,  20],
     [1.00, 220,  28,  24],
   ]),
-  // Obsidian violet -> plum -> magenta -> amber -> gold
   plasma: buildLut([
     [0.00, 20,   8,  38],
     [0.26, 72,  26, 126],
@@ -66,7 +77,6 @@ export const HEAT_PALETTES = {
     [0.78, 244, 146, 62],
     [1.00, 255, 242, 152],
   ]),
-  // Monochrome arctic ice: navy -> steel -> cyan -> bright white-amber
   arctic: buildLut([
     [0.00, 10,  20,  46],
     [0.28, 18,  92, 162],
@@ -74,7 +84,6 @@ export const HEAT_PALETTES = {
     [0.82, 192, 248, 255],
     [1.00, 255, 220, 106],
   ]),
-  // CoinGlass-style magnetic liquidation palette: indigo -> teal -> lime-gold -> bright gold
   liquidation: buildLut([
     [0.00, 38,  16,  72],
     [0.30, 56,  72, 176],
@@ -82,10 +91,24 @@ export const HEAT_PALETTES = {
     [0.84, 204, 244, 78],
     [1.00, 255, 234, 64],
   ]),
+  bidSplit: buildLut([
+    [0.00, 4,   28,  28],
+    [0.35, 12, 106,  92],
+    [0.68, 24, 198, 154],
+    [0.88, 134, 248, 202],
+    [1.00, 234, 255, 244],
+  ]),
+  askSplit: buildLut([
+    [0.00, 34,   8,  18],
+    [0.35, 132, 24,  48],
+    [0.68, 234, 64,  64],
+    [0.88, 255, 174,  58],
+    [1.00, 255, 244, 192],
+  ]),
 };
 
-export function mapHeatColor(norm, paletteName = 'thermal', alpha = 1) {
-  const lut = HEAT_PALETTES[paletteName] || HEAT_PALETTES.thermal;
+export function mapHeatColor(norm, paletteName = 'bookmap', alpha = 1) {
+  const lut = HEAT_PALETTES[paletteName] || HEAT_PALETTES.bookmap;
   const idx = Math.max(0, Math.min(255, Math.round(norm * 255))) * 3;
   return `rgba(${lut[idx]},${lut[idx + 1]},${lut[idx + 2]},${alpha.toFixed(3)})`;
 }
@@ -107,6 +130,13 @@ function fmtDeltaVol(v) {
   return `${sign}${abs.toFixed(1)}`;
 }
 
+function fmtUtcHms(sec) {
+  if (!Number.isFinite(sec) || sec <= 0) return '—';
+  const d = new Date(sec * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+}
+
 function fmtSkew(sec) {
   const s = Math.abs(Math.round(sec));
   if (s < 120) return `${s}s`;
@@ -122,32 +152,50 @@ function quantile(sorted, q) {
 }
 
 /**
- * Percentile-clipped log-hybrid heat normalizer (Bookmap / TradingLite best practice).
- * Prevents a single huge spoof wall ($10M+) from crushing all $300K-$2M levels into invisible fog.
+ * Configurable liquidity intensity normalizer supporting 4 mathematical modes:
+ *   - 'percentile_log' : P(cutoff)-to-P97 clipped log-hybrid (default; outlier-proof)
+ *   - 'log'            : Pure logarithmic compression log1p(x) / log1p(max)
+ *   - 'sqrt'           : Square-root scaling sqrt(x / max)
+ *   - 'linear'         : Raw linear proportion x / max
  */
-export function computeHeatScale(values, { cutoffPct = 0.28, highPct = 0.97, contrast = 1.25, prevCap = null } = {}) {
+export function computeHeatScale(values, {
+  cutoffPct = 0.28,
+  highPct = 0.97,
+  contrast = 1.25,
+  prevCap = null,
+  normMode = 'percentile_log',
+  maxCapOverride = 0,
+  minLiqUsd = 0,
+} = {}) {
   const positive = [];
+  const floorUsd = Math.max(0, Number(minLiqUsd) || 0);
   for (let i = 0; i < values.length; i++) {
     const v = values[i];
-    if (Number.isFinite(v) && v > 0) positive.push(v);
+    if (Number.isFinite(v) && v > 0 && v >= floorUsd) positive.push(v);
   }
-  if (!positive.length) {
-    return { lo: 0, hi: 1, norm: () => 0 };
-  }
+  if (!positive.length) return { lo: floorUsd, hi: Math.max(floorUsd + 1, 1), norm: () => 0 };
   positive.sort((a, b) => a - b);
+
   const loQ = Math.max(0, Math.min(0.8, cutoffPct));
   const hiQ = Math.max(loQ + 0.08, Math.min(0.995, highPct));
-  const lo = positive.length >= 6 ? quantile(positive, loQ) : positive[0] * 0.25;
-  // Ensure a single extreme spoof outlier at the very top index never sneaks into small samples
+  const pctLo = positive.length >= 6 ? quantile(positive, loQ) : positive[0] * 0.2;
+  const lo = Math.max(floorUsd, normMode === 'percentile_log' ? pctLo : (floorUsd || pctLo * 0.5));
+
   const maxHiIdx = positive.length >= 10 ? positive.length - 2 : positive.length - 1;
-  const rawHi = positive.length >= 4
+  const pCap = positive.length >= 4
     ? positive[Math.min(maxHiIdx, Math.max(0, Math.floor(positive.length * hiQ)))]
     : positive[positive.length - 1];
-  const targetHi = Math.max(lo + 1, rawHi);
-  // Temporal EMA smoothing avoids brightness flashes when a wall flickers
-  const hi = Number.isFinite(prevCap) && prevCap > 0
-    ? prevCap * 0.82 + targetHi * 0.18
-    : targetHi;
+  const rawMax = positive[positive.length - 1];
+  const targetHi = Number(maxCapOverride) > 0
+    ? Number(maxCapOverride)
+    : normMode === 'percentile_log'
+      ? Math.max(lo + 1, pCap)
+      : Math.max(lo + 1, rawMax);
+
+  // Temporal EMA smoothing prevents sudden brightness flashing when a wall cancels
+  const hi = Number(maxCapOverride) > 0
+    ? targetHi
+    : (Number.isFinite(prevCap) && prevCap > 0 ? prevCap * 0.82 + targetHi * 0.18 : targetHi);
 
   const logLo = Math.log1p(Math.max(0, lo));
   const logHi = Math.log1p(Math.max(lo + 1, hi));
@@ -157,52 +205,49 @@ export function computeHeatScale(values, { cutoffPct = 0.28, highPct = 0.97, con
 
   const norm = (usd) => {
     if (!Number.isFinite(usd) || usd <= lo) return 0;
-    // 55% log-compressed (reveals mid-depth shelves) + 45% power-linear (makes huge walls pop bright)
-    const logN = Math.max(0, Math.min(1, (Math.log1p(usd) - logLo) / logSpan));
-    const linN = Math.max(0, Math.min(1, (usd - lo) / linSpan));
-    const mixed = logN * 0.55 + Math.pow(linN, 0.72) * 0.45;
-    return Math.max(0, Math.min(1, Math.pow(mixed, 1 / c)));
+    let raw;
+    if (normMode === 'linear') {
+      raw = Math.min(1, (usd - lo) / linSpan);
+    } else if (normMode === 'sqrt') {
+      raw = Math.sqrt(Math.min(1, (usd - lo) / linSpan));
+    } else if (normMode === 'log') {
+      raw = Math.min(1, (Math.log1p(usd) - logLo) / logSpan);
+    } else {
+      const logN = Math.min(1, (Math.log1p(usd) - logLo) / logSpan);
+      const linN = Math.min(1, (usd - lo) / linSpan);
+      raw = logN * 0.56 + Math.pow(linN, 0.72) * 0.44;
+    }
+    return Math.max(0, Math.min(1, Math.pow(raw, 1 / c)));
   };
 
   return { lo, hi, norm };
 }
 
 /**
- * Computes how live wall-clock snapshots align with the chart's latest bar.
- * When broker feeds lag/pause (e.g. Exness XAUUSD stuck at 11:45 PM while Date.now() is 12:13 AM),
- * shifts live orderbook visuals cleanly onto the active right bar edge instead of floating in void!
+ * Checks clock skew between live L2 wall-clock observations and the chart's latest candle.
+ * By default (`snapDelayed = false`) returns `shiftSec = 0` so timestamps are NEVER silently
+ * falsified! Opt-in `snapDelayed = true` shifts delayed proxy feeds onto the active candle edge.
  */
-export function computeLiveTimeAnchor(cols, bars, tfSec = 60, tzOffset = 0) {
+export function computeLiveTimeAnchor(cols, bars, tfSec = 60, tzOffset = 0, snapDelayed = false) {
   if (!bars?.length) return { skewed: false, skewSec: 0, shiftSec: 0, lastUtc: 0, latestT: 0 };
   const last = bars[bars.length - 1];
   const lastUtc = Number.isFinite(last.utcTime) ? last.utcTime : last.time - tzOffset;
   const latestT = cols?.length ? cols[cols.length - 1].t : Math.floor(Date.now() / 1000);
   const safeTf = Math.max(1, tfSec || 60);
   const skewSec = latestT - (lastUtc + safeTf);
-  // Allow up to 2 bars of natural live-bar delay before anchoring back onto the candle edge
   const threshold = Math.max(120, safeTf * 2);
-  if (skewSec > threshold || skewSec < -Math.max(300, safeTf * 4)) {
-    return {
-      skewed: true,
-      skewSec,
-      shiftSec: (lastUtc + safeTf) - latestT,
-      lastUtc,
-      latestT,
-    };
-  }
-  return { skewed: false, skewSec, shiftSec: 0, lastUtc, latestT };
+  const skewed = skewSec > threshold || skewSec < -Math.max(300, safeTf * 4);
+  const shiftSec = skewed && snapDelayed ? (lastUtc + safeTf) - latestT : 0;
+  return { skewed, skewSec, shiftSec, lastUtc, latestT };
 }
 
-/**
- * Max-pools overlapping subpixel heat columns so zooming out never blinks or drops liquidity walls.
- */
+/** Max-pools overlapping subpixel heat columns so zooming out never blinks or drops walls. */
 export function aggregateHeatColumns(slices, maxBins = 400) {
   if (!slices.length) return [];
   const ordered = slices.slice().sort((a, b) => a.x0 - b.x0);
   const out = [];
   for (const sl of ordered) {
     const prev = out[out.length - 1];
-    // Merge only when two snapshots share the same visual pixel bin
     if (prev && Math.floor(sl.x0) === Math.floor(prev.x0) && Math.ceil(sl.x1) - Math.floor(prev.x0) <= 2) {
       prev.x1 = Math.max(prev.x1, sl.x1);
       prev.alpha = Math.max(prev.alpha, sl.alpha);
@@ -232,10 +277,7 @@ export function aggregateHeatColumns(slices, maxBins = 400) {
   return out;
 }
 
-/**
- * Scales trade bubbles smoothly against a realistic rolling reference so a single small $120K
- * trade never blows up into a giant 22px neon orb.
- */
+/** Realistic rolling trade-bubble radius so a single small print never blows up into a huge orb. */
 export function computeBubbleRadius(usd, refSizes = []) {
   if (!(usd > 0)) return 0;
   const sorted = refSizes.filter((v) => v > 0).sort((a, b) => a - b);
@@ -252,18 +294,31 @@ export function computeBubbleRadius(usd, refSizes = []) {
   return Math.max(4.5, Math.min(18.5, 4.5 + Math.sqrt(Math.min(1.6, ratio)) * 11));
 }
 
-function colBestBid(col) {
-  if (Number.isFinite(col.bestBid)) return col.bestBid;
-  let m = -Infinity;
-  for (const p of col.bids.keys()) if (p > m) m = p;
-  return Number.isFinite(m) ? m : null;
+/** Chooses LOD price aggregation step based on user setting + current pixel height per tick. */
+export function chooseLodPriceStep(baseStep, binDensity, pxPerPrice) {
+  const safeBase = Math.max(1e-9, baseStep || 0.5);
+  const mult = binDensity === 'tick' ? 1 : binDensity === 'fine' ? 1 : binDensity === 'coarse' ? 4 : 2;
+  let step = safeBase * mult;
+  // Auto-escalate cleanly when zoomed far out so cells remain >= ~2px tall (max-pooled!)
+  const minPx = binDensity === 'tick' ? 1.5 : 2.2;
+  let guard = 0;
+  while (pxPerPrice > 0 && step * pxPerPrice < minPx && guard < 10) {
+    step *= 2;
+    guard++;
+  }
+  return step;
 }
 
-function colBestAsk(col) {
-  if (Number.isFinite(col.bestAsk)) return col.bestAsk;
-  let m = Infinity;
-  for (const p of col.asks.keys()) if (p < m) m = p;
-  return Number.isFinite(m) ? m : null;
+/** Computes crisp auto time aggregation bucket (seconds) given visible span in pixels & seconds. */
+export function chooseLodTimeBucket(timeAggSec, visSpanSec, plotW) {
+  if (Number(timeAggSec) > 0) return Number(timeAggSec);
+  const secPerPx = visSpanSec / Math.max(1, plotW);
+  if (secPerPx <= 1.2) return 0;
+  if (secPerPx <= 3.5) return 5;
+  if (secPerPx <= 10) return 15;
+  if (secPerPx <= 35) return 60;
+  if (secPerPx <= 120) return 300;
+  return 900;
 }
 
 export class OrderFlowLayer {
@@ -278,11 +333,27 @@ export class OrderFlowLayer {
     this._structCache = { key: '', data: null };
     this._heatCanvas = null;
     this._heatCtx = null;
-    this._heatImg = null;
-    this._heatEnergy = null;
+    this._cacheKey = '';
     this._emaCap = null;
     this._lastSymbol = '';
     this._lastLegend = null;
+    this._microCache = { key: '', events: [] };
+    this.debugMetrics = {
+      sourceType: SOURCE_TYPES.UNAVAILABLE,
+      loadedObs: 0,
+      visibleCells: 0,
+      priceAgg: 0,
+      timeAgg: 0,
+      visFromSec: 0,
+      visToSec: 0,
+      loPrice: 0,
+      hiPrice: 0,
+      replayTs: null,
+      lastUpdateAt: 0,
+      renderMs: 0,
+      cacheHit: false,
+      skewSec: 0,
+    };
     this._views = [
       { zOrder: () => 'bottom', renderer: () => ({ draw: (t) => this.drawBackdrop(t) }) },
       { zOrder: () => 'top', renderer: () => ({ draw: (t) => this.drawForeground(t) }) },
@@ -306,32 +377,119 @@ export class OrderFlowLayer {
   requestUpdate() { this.request?.(); }
 
   _hasAnyEnabled(cfg) {
-    return !!(cfg.liquidity || cfg.liquidation || cfg.bubbles || cfg.delta || cfg.zones || cfg.sideBars);
-  }
-
-  _priceCoord(p) {
-    const s = this.view.main || this.series;
-    return s ? s.priceToCoordinate(p) : null;
+    return !!(cfg.liquidity || cfg.liquidation || cfg.bubbles || cfg.delta || cfg.zones || cfg.sideBars || cfg.debugHud || cfg.microEvents || cfg.cvdLine);
   }
 
   _visibleBounds(mediaSize) {
     const s = this.view.main || this.series;
     if (!s) return null;
-    const top = s.coordinateToPrice(0);
-    const bot = s.coordinateToPrice(mediaSize.height);
-    if (!Number.isFinite(top) || !Number.isFinite(bot)) return null;
-    const lo = Math.min(top, bot);
-    const hi = Math.max(top, bot);
+    const pTop = s.coordinateToPrice(0);
+    const pBot = s.coordinateToPrice(mediaSize.height);
+    if (!Number.isFinite(pTop) || !Number.isFinite(pBot)) return null;
+    const lo = Math.min(pTop, pBot);
+    const hi = Math.max(pTop, pBot);
     if (!(hi > lo)) return null;
-    // Detect whether linear Y projection matches series coordinates accurately (falls back cleanly for log scale)
-    const midP = (lo + hi) * 0.5;
-    const midY = s.priceToCoordinate(midP);
-    const isLinear = Number.isFinite(midY) && Math.abs(midY - mediaSize.height * 0.5) < 1.5;
+
+    // Use exact series.priceToCoordinate() for log / percentage / inverted scales;
+    // linear fast path only when guaranteed exact (<0.25px error at midpoint).
+    const scaleOpts = s.priceScale?.()?.options?.() || {};
+    const isNormal = (scaleOpts.mode ?? 0) === 0 && !scaleOpts.invertScale;
+    const midY = s.priceToCoordinate((lo + hi) * 0.5);
+    const isLinear = isNormal && Number.isFinite(midY) && Math.abs(midY - mediaSize.height * 0.5) < 0.25;
     const span = hi - lo;
+    const H = mediaSize.height;
     const yAt = isLinear
-      ? (p) => ((hi - p) / span) * mediaSize.height
+      ? (p) => ((hi - p) / span) * H
       : (p) => s.priceToCoordinate(p);
-    return { lo, hi, span, isLinear, yAt };
+    return { lo, hi, span, isLinear, pxPerPrice: H / span, yAt };
+  }
+
+  _panelWidth(mediaSize) {
+    const isNarrow = mediaSize.width < 520;
+    return isNarrow
+      ? Math.min(92, Math.max(72, Math.round(mediaSize.width * 0.21)))
+      : Math.min(126, Math.max(96, Math.round(mediaSize.width * 0.13)));
+  }
+
+  _timeMapping(bars, tfSec, tzOffset, shiftSec = 0) {
+    const ts = this.chart.timeScale();
+    const lastIdx = bars.length - 1;
+    const lastUtc = Number.isFinite(bars[lastIdx].utcTime) ? bars[lastIdx].utcTime : bars[lastIdx].time - tzOffset;
+    const firstUtc = Number.isFinite(bars[0].utcTime) ? bars[0].utcTime : bars[0].time - tzOffset;
+    const logicalRange = ts.getVisibleLogicalRange();
+    const visFromLogical = logicalRange ? logicalRange.from : 0;
+    const visToLogical = logicalRange ? logicalRange.to : lastIdx;
+
+    // Convert logical bounds to UTC seconds accurately using the authoritative bar array
+    const logicalToUtc = (logical) => {
+      if (logical >= 0 && logical <= lastIdx) {
+        const i0 = Math.floor(logical);
+        const i1 = Math.min(lastIdx, i0 + 1);
+        const frac = logical - i0;
+        const t0 = Number.isFinite(bars[i0].utcTime) ? bars[i0].utcTime : bars[i0].time - tzOffset;
+        const t1 = Number.isFinite(bars[i1].utcTime) ? bars[i1].utcTime : bars[i1].time - tzOffset;
+        return t0 + (t1 - t0) * frac;
+      }
+      if (logical < 0) return firstUtc + logical * tfSec;
+      return lastUtc + (logical - lastIdx) * tfSec;
+    };
+
+    const utcToLogical = (tUtc) => {
+      const t = tUtc + shiftSec;
+      if (t >= lastUtc) return lastIdx + (t - lastUtc) / tfSec;
+      if (t <= firstUtc) return (t - firstUtc) / tfSec;
+      // Binary search bar array (handles weekend / rollover gaps accurately!)
+      let lo = 0;
+      let hi = lastIdx;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >>> 1;
+        const tm = Number.isFinite(bars[mid].utcTime) ? bars[mid].utcTime : bars[mid].time - tzOffset;
+        if (tm <= t) lo = mid;
+        else hi = mid - 1;
+      }
+      const t0 = Number.isFinite(bars[lo].utcTime) ? bars[lo].utcTime : bars[lo].time - tzOffset;
+      const t1 = lo < lastIdx ? (Number.isFinite(bars[lo + 1].utcTime) ? bars[lo + 1].utcTime : bars[lo + 1].time - tzOffset) : t0 + tfSec;
+      const span = Math.max(1, t1 - t0);
+      return lo + Math.min(1, Math.max(0, (t - t0) / span));
+    };
+
+    const xAtUtc = (tUtc) => ts.logicalToCoordinate(utcToLogical(tUtc));
+    const visFromSec = logicalToUtc(visFromLogical);
+    const visToSec = logicalToUtc(visToLogical);
+    return { lastIdx, lastUtc, firstUtc, visFromLogical, visToLogical, visFromSec, visToSec, xAtUtc, logicalToUtc, utcToLogical };
+  }
+
+  _activeSnapshots(inReplay, rs, cutoffSec) {
+    if (inReplay) {
+      // Priority 1: REAL recorded L2 snapshots strictly <= replay cutoff (deterministic & causal!)
+      const rec = this.feed?.getRecordedReplaySnapshots?.(this.view.state?.symbol, cutoffSec, 2400) || [];
+      if (rec.length) {
+        return { sourceType: SOURCE_TYPES.RECORDED_L2, snaps: rec, isReal: true };
+      }
+      // Priority 2: No recorded L2 exists — NEVER fabricate fake L2 unless user explicitly opts in!
+      if (rs?.columns?.length && this.getCfg()?.ohlcvEstimate === true) {
+        return { sourceType: SOURCE_TYPES.OHLCV_DERIVED, snaps: [], legacyReplayCols: rs.columns, isReal: false };
+      }
+      return { sourceType: SOURCE_TYPES.UNAVAILABLE, snaps: [], isReal: false };
+    }
+    const snaps = this.feed?.store?.snaps || [];
+    const src = this.feed?.sourceType || (snaps.length ? SOURCE_TYPES.LIVE_L2 : SOURCE_TYPES.UNAVAILABLE);
+    return { sourceType: src, snaps, isReal: isRealL2Source(src) };
+  }
+
+  _ensureCacheCanvas(rw, rh) {
+    if (typeof document === 'undefined') return null;
+    if (!this._heatCanvas) {
+      this._heatCanvas = document.createElement('canvas');
+      this._heatCtx = this._heatCanvas.getContext('2d');
+    }
+    if (!this._heatCtx) return null;
+    if (this._heatCanvas.width !== rw || this._heatCanvas.height !== rh) {
+      this._heatCanvas.width = rw;
+      this._heatCanvas.height = rh;
+      this._cacheKey = '';
+    }
+    return { canvas: this._heatCanvas, ctx: this._heatCtx };
   }
 
   _getStructural() {
@@ -344,454 +502,342 @@ export class OrderFlowLayer {
     return data;
   }
 
-  _panelWidth(mediaSize) {
-    const isNarrow = mediaSize.width < 520;
-    return isNarrow
-      ? Math.min(82, Math.max(64, Math.round(mediaSize.width * 0.19)))
-      : Math.min(112, Math.max(88, Math.round(mediaSize.width * 0.12)));
-  }
-
   // =========================================================================
-  // BOTTOM LAYER: Liquidity Heatmap, Historical Backdrop, Liq Map, Zones
+  // BOTTOM LAYER: Discrete Crisp Bookmap Cells (Cached Offscreen Bitmap!)
   // =========================================================================
   drawBackdrop(target) {
     const cfg = this.getCfg();
     if (!cfg || !this._hasAnyEnabled(cfg) || !this.chart || !this.view.bars?.length) return;
 
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const sym = this.view.state?.symbol || '';
     if (sym !== this._lastSymbol) {
       this._lastSymbol = sym;
       this._emaCap = null;
+      this._cacheKey = '';
     }
 
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const bounds = this._visibleBounds(mediaSize);
       if (!bounds) return;
+
+      const bars = this.view.bars;
+      const tfSec = Math.max(1, this.view.tf?.sec || 60);
+      const tzOffset = this.view.meta?.tzOffset || 0;
       const inReplay = !!this.view.replay;
       const rs = inReplay ? this.getReplayState() : null;
+      const lastBar = bars[bars.length - 1];
+      const lastUtc = Number.isFinite(lastBar.utcTime) ? lastBar.utcTime : lastBar.time - tzOffset;
+      const cutoffSec = inReplay ? (Number.isFinite(this.view.replay.clock) ? Math.min(this.view.replay.clock, lastUtc + tfSec) : lastUtc) : Infinity;
+
       const panelW = cfg.sideBars ? this._panelWidth(mediaSize) : 0;
       const plotW = Math.max(64, mediaSize.width - panelW);
-      this._lastLegend = null;
+      const srcInfo = this._activeSnapshots(inReplay, rs, cutoffSec);
+      const anchor = inReplay
+        ? { skewed: false, skewSec: 0, shiftSec: 0, lastUtc, latestT: cutoffSec }
+        : computeLiveTimeAnchor(srcInfo.snaps, bars, tfSec, tzOffset, cfg.snapDelayed === true);
+      const tMap = this._timeMapping(bars, tfSec, tzOffset, anchor.shiftSec);
 
-      // 1) Liquidity Heatmap (Bookmap resting depth walls behind candles)
-      if (cfg.liquidity) {
-        if (inReplay && rs?.columns?.length) {
-          this._drawReplayLiquidityHeatmap(ctx, mediaSize, mediaSize.width, bounds, cfg, rs);
-        } else if (!inReplay && this.feed.latestBook && this.feed.status === 'live') {
-          this._drawLiveLiquidityHeatmap(ctx, mediaSize, plotW, bounds, cfg);
-        } else {
-          this._drawStructuralVolHeatmap(ctx, mediaSize, mediaSize.width, bounds, cfg);
+      this._lastLegend = null;
+      let visibleCells = 0;
+      let priceAgg = 0;
+      let timeAgg = 0;
+      let cacheHit = false;
+
+      // 1) Crisp Real L2 Heatmap (live_l2 / recorded_l2 / oanda_book)
+      if (cfg.liquidity && srcInfo.snaps.length) {
+        const res = this._drawCanonicalHeatmap(ctx, mediaSize, plotW, bounds, cfg, srcInfo, tMap, anchor);
+        visibleCells = res.visibleCells;
+        priceAgg = res.priceAgg;
+        timeAgg = res.timeAgg;
+        cacheHit = res.cacheHit;
+      } else if (cfg.liquidity && srcInfo.legacyReplayCols?.length) {
+        // Explicit opt-in ONLY: clearly marked OHLCV-derived estimate (never disguised as L2!)
+        this._drawOptInOhlcvReplay(ctx, mediaSize, plotW, bounds, cfg, srcInfo.legacyReplayCols);
+      }
+
+      // 2) Honest delayed-feed gap band (when chart bar feed lags behind real-time L2 clock!)
+      if (!inReplay && cfg.liquidity && anchor.skewed && !cfg.snapDelayed) {
+        const lastBarX = tMap.xAtUtc(lastUtc + tfSec);
+        if (Number.isFinite(lastBarX) && lastBarX < plotW - 10) {
+          const xStart = Math.max(0, lastBarX);
+          ctx.save();
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.04)';
+          ctx.fillRect(xStart, 0, plotW - xStart, mediaSize.height);
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(Math.round(xStart) + 0.5, 0);
+          ctx.lineTo(Math.round(xStart) + 0.5, mediaSize.height);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+          ctx.fillText(`NO CANDLES · CHART DELAYED ${fmtSkew(anchor.skewSec)}`, Math.min(plotW - 210, xStart + 8), 16);
+          ctx.restore();
         }
       }
 
-      // 2) Liquidation Heatmap (CoinGlass-style OI + leverage clusters)
+      // 3) Liquidation Heatmap (OI + leverage clusters — clearly separate layer)
       const liqData = inReplay ? rs?.liqData : this.feed.liqData;
       if (cfg.liquidation && liqData?.bins?.length) {
-        this._drawLiquidationHeatmap(ctx, mediaSize, mediaSize.width, bounds, cfg, liqData);
-      } else if (cfg.liquidation) {
-        this._drawStructuralStopGlow(ctx, mediaSize, mediaSize.width, bounds, cfg);
+        this._drawLiquidationHeatmap(ctx, mediaSize, plotW, bounds, cfg, liqData, tMap);
       }
 
-      // 3) Structural Liquidity / Stop-Hunt Zones (EQH/EQL + FVGs)
+      // 4) Structural Liquidity / Stop-Hunt Zones (EQH/EQL + FVGs — clearly separate layer)
       if (cfg.zones) {
         this._drawStructuralZones(ctx, mediaSize, plotW, bounds, cfg);
       }
+
+      const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+      this.debugMetrics = {
+        sourceType: srcInfo.sourceType,
+        loadedObs: srcInfo.snaps.length,
+        visibleCells,
+        priceAgg,
+        timeAgg,
+        visFromSec: tMap.visFromSec,
+        visToSec: tMap.visToSec,
+        loPrice: bounds.lo,
+        hiPrice: bounds.hi,
+        replayTs: inReplay ? cutoffSec : null,
+        lastUpdateAt: inReplay ? (srcInfo.snaps.at(-1)?.t ? srcInfo.snaps.at(-1).t * 1000 : 0) : (this.feed?.lastUpdateAt || 0),
+        renderMs: Number(elapsed.toFixed(2)),
+        cacheHit,
+        skewSec: anchor.skewSec,
+      };
     });
   }
 
-  _ensureHeatSurface(rw, rh) {
-    if (typeof document === 'undefined') return null;
-    if (!this._heatCanvas) {
-      this._heatCanvas = document.createElement('canvas');
-      this._heatCtx = this._heatCanvas.getContext('2d');
-    }
-    if (!this._heatCtx) return null;
-    if (this._heatCanvas.width !== rw || this._heatCanvas.height !== rh) {
-      this._heatCanvas.width = rw;
-      this._heatCanvas.height = rh;
-      this._heatImg = this._heatCtx.createImageData(rw, rh);
-      this._heatEnergy = new Float32Array(rh);
-    }
-    return { canvas: this._heatCanvas, ctx: this._heatCtx, img: this._heatImg, energy: this._heatEnergy };
-  }
+  _drawCanonicalHeatmap(ctx, mediaSize, plotW, bounds, cfg, srcInfo, tMap, anchor) {
+    const baseSnaps = srcInfo.snaps;
+    const baseStep = baseSnaps[baseSnaps.length - 1].step || 0.5;
+    const visSpanSec = Math.max(10, tMap.visToSec - tMap.visFromSec);
+    const timeBucketSec = chooseLodTimeBucket(cfg.timeAggSec, visSpanSec, plotW);
+    const maxGapSec = Math.max(14, timeBucketSec > 0 ? timeBucketSec * 1.4 : 16);
+    const aggStep = chooseLodPriceStep(baseStep, cfg.binDensity, bounds.pxPerPrice);
 
-  _stampRowEnergy(energy, rh, py, coreR, glowR, intensity) {
-    const lo = Math.max(0, Math.floor(py - glowR));
-    const hi = Math.min(rh - 1, Math.ceil(py + glowR));
-    const invGlow = 1 / Math.max(0.75, glowR);
-    for (let y = lo; y <= hi; y++) {
-      const dist = Math.abs(y - py);
-      let w;
-      if (dist <= coreR) {
-        w = 1.0 - (dist / Math.max(0.75, coreR + 0.6)) * 0.12;
-      } else {
-        const u = (dist - coreR) * invGlow;
-        w = Math.exp(-u * u * 3.0) * 0.72;
+    // Binary-search viewport culling: only process snapshots overlapping the visible time range
+    const rawVis = (() => {
+      const fromT = tMap.visFromSec - anchor.shiftSec - maxGapSec;
+      const toT = tMap.visToSec - anchor.shiftSec + 2;
+      const loIdx = Math.max(0, lowerBoundTime(baseSnaps, fromT));
+      const out = [];
+      for (let i = loIdx; i < baseSnaps.length; i++) {
+        if (baseSnaps[i].t > toT) break;
+        out.push(baseSnaps[i]);
       }
-      const val = intensity * w;
-      if (val > energy[y]) energy[y] = val;
-    }
-  }
+      return out;
+    })();
 
-  _paintHeatColumns(ctx, mediaSize, drawW, bounds, cfg, slices, normOf, defaultStep) {
-    const dpr = typeof window !== 'undefined' ? Math.min(2, Math.max(1, window.devicePixelRatio || 1)) : 1;
-    const rh = Math.max(96, Math.min(900, Math.round(mediaSize.height * dpr * 0.75)));
-    const rw = Math.max(96, Math.min(920, Math.round(drawW * Math.min(1, dpr * 0.65))));
-    const palette = cfg.palette || 'thermal';
-    const lut = HEAT_PALETTES[palette] || HEAT_PALETTES.thermal;
-    const baseOpacity = Math.max(0.18, Math.min(0.95, (cfg.opacity ?? 68) / 100));
-    const scaleY = rh / Math.max(1, mediaSize.height);
-    const scaleX = rw / Math.max(1, drawW);
-    const pxPerPrice = (mediaSize.height / Math.max(1e-9, bounds.span)) * scaleY;
-
-    const surf = this._ensureHeatSurface(rw, rh);
-    if (!surf) {
-      // Headless fallback
-      for (const sl of slices) {
-        const step = sl.step ?? defaultStep;
-        const paint = (entries) => {
-          for (const [p, usd] of entries) {
-            if (p + step < bounds.lo || p - step > bounds.hi) continue;
-            const n = normOf(usd, sl);
-            if (n < 0.05) continue;
-            const y1 = bounds.yAt(p + step * 0.5);
-            const y2 = bounds.yAt(p - step * 0.5);
-            if (y1 == null || y2 == null) continue;
-            ctx.fillStyle = mapHeatColor(n, palette, baseOpacity * sl.alpha * (0.2 + 0.8 * n));
-            ctx.fillRect(sl.x0, Math.min(y1, y2), sl.x1 - sl.x0, Math.max(1.5, Math.abs(y2 - y1)));
-          }
-        };
-        paint(sl.bids);
-        paint(sl.asks);
-      }
-      return;
-    }
-
-    const { canvas, ctx: hctx, img, energy } = surf;
-    const data = img.data;
-    data.fill(0);
-
-    const pooled = aggregateHeatColumns(slices, rw);
-    for (let si = 0; si < pooled.length; si++) {
-      const sl = pooled[si];
-      const ix0 = Math.max(0, Math.floor(sl.x0 * scaleX));
-      const ix1 = Math.min(rw, Math.max(ix0 + 1, Math.ceil(sl.x1 * scaleX)));
-      if (ix1 <= ix0) continue;
-
-      const step = sl.step ?? defaultStep;
-      const binPx = Math.max(1.2, step * pxPerPrice);
-      const coreR = Math.max(0.75, Math.min(4.8, binPx * 0.34));
-      const glowR = Math.max(2.0, Math.min(14.0, binPx * 1.25 + 1.4));
-      energy.fill(0);
-
-      const accum = (entries) => {
-        if (!entries) return;
-        for (let i = 0; i < entries.length; i++) {
-          const p = entries[i][0];
-          if (p + step * 2 < bounds.lo || p - step * 2 > bounds.hi) continue;
-          const n = normOf(entries[i][1], sl);
-          if (n < 0.045) continue;
-          const yMedia = bounds.yAt(p);
-          if (yMedia == null) continue;
-          this._stampRowEnergy(energy, rh, yMedia * scaleY, coreR, glowR, n);
-        }
-      };
-      accum(sl.bids);
-      accum(sl.asks);
-
-      const alphaMul = baseOpacity * sl.alpha;
-      for (let y = 0; y < rh; y++) {
-        const e = energy[y];
-        if (e < 0.04) continue;
-        const clamped = e > 1 ? 1 : e;
-        const idxLut = Math.round(clamped * 255) * 3;
-        const r = lut[idxLut];
-        const g = lut[idxLut + 1];
-        const b = lut[idxLut + 2];
-        // Clean luminance alpha curve: noise floor drops completely invisible, big walls glow solid
-        const a = Math.min(255, Math.round(255 * alphaMul * (0.12 + 0.88 * Math.pow(clamped, 0.78))));
-        let p = (y * rw + ix0) * 4;
-        for (let x = ix0; x < ix1; x++, p += 4) {
-          if (a >= data[p + 3]) {
-            data[p] = r;
-            data[p + 1] = g;
-            data[p + 2] = b;
-            data[p + 3] = a;
-          }
-        }
-      }
-    }
-
-    hctx.putImageData(img, 0, 0);
-    ctx.save();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(canvas, 0, 0, rw, rh, 0, 0, drawW, mediaSize.height);
-    ctx.restore();
-  }
-
-  _collectVisibleUsd(cols, bounds, latest) {
-    const sample = [];
-    // Sample recent columns + latest book for stable percentile clipping
-    const stepCol = Math.max(1, Math.floor(cols.length / 24));
-    for (let i = Math.max(0, cols.length - 120); i < cols.length; i += stepCol) {
-      const c = cols[i];
-      for (const [p, usd] of c.bids) if (p >= bounds.lo && p <= bounds.hi && usd > 0) sample.push(usd);
-      for (const [p, usd] of c.asks) if (p >= bounds.lo && p <= bounds.hi && usd > 0) sample.push(usd);
-    }
-    if (latest) {
-      for (const r of latest.bids) if (r.p >= bounds.lo && r.p <= bounds.hi && r.usd > 0) sample.push(r.usd);
-      for (const r of latest.asks) if (r.p >= bounds.lo && r.p <= bounds.hi && r.usd > 0) sample.push(r.usd);
-    }
-    return sample;
-  }
-
-  _drawLiveLiquidityHeatmap(ctx, mediaSize, plotW, bounds, cfg) {
-    const cols = this.feed.columns;
-    const latest = this.feed.latestBook;
-    if (!latest) return;
-
-    const bars = this.view.bars;
-    const tfSec = Math.max(1, this.view.tf?.sec || 60);
-    const tzOffset = this.view.meta?.tzOffset || 0;
-    const ts = this.chart.timeScale();
-    const anchor = computeLiveTimeAnchor(cols, bars, tfSec, tzOffset);
-    const lastIdx = bars.length - 1;
-    const lastX = ts.logicalToCoordinate(lastIdx);
-    const xAt = (tUtc) => {
-      const shifted = tUtc + anchor.shiftSec;
-      return ts.logicalToCoordinate(lastIdx - 0.5 + (shifted - anchor.lastUtc) / tfSec);
-    };
-
-    // 1) Percentile-clipped log-hybrid color scale (with anti-flicker EMA smoothing!)
-    const cutoffPct = Math.max(0, Math.min(0.68, (cfg.cutoff ?? 28) / 100));
+    const palette = cfg.palette || 'bookmap';
+    const bidAskSplit = Boolean(cfg.bidAskSplit);
+    const opacity = Math.max(0.15, Math.min(0.96, (cfg.opacity ?? 78) / 100));
+    const cutoffPct = Math.max(0, Math.min(0.75, (cfg.cutoff ?? 26) / 100));
     const contrast = Math.max(0.5, Math.min(2.6, (cfg.contrast ?? 125) / 100));
-    const usdSample = this._collectVisibleUsd(cols, bounds, latest);
+    const normMode = cfg.normMode || 'percentile_log';
+    const showBids = cfg.showBids !== false;
+    const showAsks = cfg.showAsks !== false;
+    const minLiqUsd = Math.max(0, Number(cfg.minLiqUsd) || 0);
+    const maxLiqUsd = Math.max(0, Number(cfg.maxLiqUsd) || 0);
+
+    if (!rawVis.length) {
+      this._lastLegend = {
+        lo: minLiqUsd, hi: maxLiqUsd, palette,
+        sourceType: srcInfo.sourceType, skewed: anchor.skewed, skewSec: anchor.skewSec,
+        snapDelayed: cfg.snapDelayed === true,
+        emptyInView: true,
+        venues: this.feed?.activeVenueList?.().join('·') || '',
+      };
+      return { visibleCells: 0, priceAgg: aggStep, timeAgg: timeBucketSec, cacheHit: false };
+    }
+
+    const dpr = typeof window !== 'undefined' ? Math.min(2, Math.max(1, window.devicePixelRatio || 1)) : 1;
+    const rw = Math.max(1, Math.round(plotW * dpr));
+    const rh = Math.max(1, Math.round(mediaSize.height * dpr));
+    const rev = this.feed?.store?.rev ?? rawVis.length;
+    const cacheKey = [
+      this._lastSymbol, srcInfo.sourceType, rev, rawVis.length, rawVis[0].t, rawVis[rawVis.length - 1].t,
+      Math.round(tMap.visFromSec), Math.round(tMap.visToSec),
+      bounds.lo.toFixed(6), bounds.hi.toFixed(6), rw, rh,
+      palette, bidAskSplit, opacity.toFixed(2), cutoffPct.toFixed(2), contrast.toFixed(2),
+      normMode, aggStep.toFixed(6), timeBucketSec, showBids, showAsks, minLiqUsd, maxLiqUsd,
+      anchor.shiftSec,
+    ].join('|');
+
+    const surf = this._ensureCacheCanvas(rw, rh);
+    if (surf && this._cacheKey === cacheKey) {
+      ctx.save();
+      ctx.drawImage(surf.canvas, 0, 0, rw, rh, 0, 0, plotW, mediaSize.height);
+      ctx.restore();
+      return { visibleCells: this._lastCellCount || 0, priceAgg: aggStep, timeAgg: timeBucketSec, cacheHit: true };
+    }
+
+    // Build time-aggregated columns WITHOUT bridging across missing-data gaps
+    const cols = aggregateSnapshotsByTime(rawVis, timeBucketSec, maxGapSec);
+    const usdSample = [];
+    const prepared = [];
+    for (let i = 0; i < cols.length; i++) {
+      const col = cols[i];
+      const rows = aggregateLevelsByPrice(col, aggStep, {
+        loPrice: bounds.lo,
+        hiPrice: bounds.hi,
+        showBids,
+        showAsks,
+        minLiqUsd,
+        maxLiqUsd,
+      });
+      for (let r = 0; r < rows.length; r++) usdSample.push(rows[r].totalUsd);
+      prepared.push({ col, rows });
+    }
+
     const scale = computeHeatScale(usdSample, {
       cutoffPct,
       highPct: 0.97,
       contrast,
-      prevCap: this._emaCap,
+      prevCap: srcInfo.sourceType === SOURCE_TYPES.LIVE_L2 ? this._emaCap : null,
+      normMode,
+      maxCapOverride: maxLiqUsd,
+      minLiqUsd,
     });
-    this._emaCap = scale.hi;
+    if (srcInfo.sourceType === SOURCE_TYPES.LIVE_L2 && !maxLiqUsd) this._emaCap = scale.hi;
 
-    // 2) Optional honest structural backdrop while live tape accumulates (< 12 bars recorded)
-    const spanSec = cols.length > 1 ? Math.max(0, cols[cols.length - 1].t - cols[0].t) : 0;
-    const recordedBars = spanSec / tfSec;
-    const showBackdrop = cfg.histBackdrop !== false && recordedBars < 10;
-    if (showBackdrop) {
-      const backdropEnd = Number.isFinite(lastX) ? Math.max(0, Math.min(plotW, lastX)) : plotW;
-      this._drawStructuralVolHeatmap(ctx, mediaSize, backdropEnd, bounds, {
-        ...cfg,
-        opacity: Math.round((cfg.opacity ?? 68) * 0.42),
-      });
+    const targetCtx = surf ? surf.ctx : ctx;
+    const scaleX = surf ? dpr : 1;
+    const scaleY = surf ? dpr : 1;
+    if (surf) {
+      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+      targetCtx.clearRect(0, 0, rw, rh);
     }
 
-    // 3) Recorded live columns aligned accurately to candle timeline (clamped so nothing floats in void!)
-    const slices = [];
-    let earliestX = Number.isFinite(lastX) ? Math.max(0, Math.min(plotW, lastX)) : plotW;
-    let latestEdgeX = Number.isFinite(lastX) ? Math.max(0, Math.min(plotW, lastX)) : plotW;
-    const maxEdgeX = mediaSize.width;
-    const clampRight = anchor.skewed ? Math.max(latestEdgeX, Math.min(plotW, lastX ?? plotW)) : maxEdgeX;
+    const lutMain = HEAT_PALETTES[palette] || HEAT_PALETTES.bookmap;
+    const lutBid = HEAT_PALETTES.bidSplit;
+    const lutAsk = HEAT_PALETTES.askSplit;
+    const sampleCellH = Math.max(1, aggStep * bounds.pxPerPrice * scaleY);
+    // Razor-sharp Bookmap horizontal striations: tiny gap between levels when zoomed in!
+    const yInset = sampleCellH >= 5 ? 0.65 * scaleY : (sampleCellH >= 3 ? 0.35 * scaleY : 0);
 
-    for (let i = Math.max(0, cols.length - 260); i < cols.length; i++) {
-      const col = cols[i];
-      const nextT = cols[i + 1]?.t ?? (col.t + 4);
-      const start = xAt(col.t);
-      const end = xAt(Math.min(col.t + 12, nextT));
-      if (start == null || end == null || end < 0 || start >= clampRight) continue;
-      const x0 = Math.max(0, start);
-      const x1 = Math.min(clampRight, Math.max(x0 + 1.5, end));
-      if (x0 < earliestX) earliestX = x0;
-      if (x1 > latestEdgeX) latestEdgeX = x1;
-      slices.push({ x0, x1, alpha: 0.96, step: col.step, maxUsd: col.maxUsd, bids: [...col.bids], asks: [...col.asks] });
+    let cellCount = 0;
+    for (let i = 0; i < prepared.length; i++) {
+      const { col, rows } = prepared[i];
+      if (!rows.length) continue;
+      const sx0 = tMap.xAtUtc(col.t);
+      const sx1 = tMap.xAtUtc(col.endT);
+      if (sx0 == null || sx1 == null) continue;
+      const x0 = Math.max(0, sx0) * scaleX;
+      const x1 = Math.min(plotW, Math.max(sx0 + 1.5, sx1)) * scaleX;
+      const w = x1 - x0;
+      if (w <= 0.4 || x1 < 0 || x0 > plotW * scaleX) continue;
+
+      for (let r = 0; r < rows.length; r++) {
+        const row = rows[r];
+        const n = scale.norm(row.totalUsd);
+        if (n < 0.04) continue;
+        const yTopM = bounds.yAt(row.p + aggStep * 0.5);
+        const yBotM = bounds.yAt(row.p - aggStep * 0.5);
+        if (yTopM == null || yBotM == null) continue;
+        const y0 = Math.min(yTopM, yBotM) * scaleY + yInset;
+        const h = Math.max(1, Math.abs(yBotM - yTopM) * scaleY - yInset * 2);
+
+        const lut = bidAskSplit ? (row.bidUsd >= row.askUsd ? lutBid : lutAsk) : lutMain;
+        const idx = Math.min(255, Math.max(0, Math.round(n * 255))) * 3;
+        // Perceptually crisp alpha: low noise almost invisible, heavy walls burn solid luminous
+        const a = Math.min(0.98, opacity * (0.14 + 0.86 * Math.pow(n, 0.72)));
+        targetCtx.fillStyle = `rgba(${lut[idx]},${lut[idx + 1]},${lut[idx + 2]},${a.toFixed(3)})`;
+        targetCtx.fillRect(x0, y0, w, h);
+        cellCount++;
+      }
     }
 
-    // 4) Bookmap "Live Resting Book Projection" bridge from newest live edge right to the Depth Profile!
-    //    Eliminates the sad skinny vertical line floating in empty black space.
-    const projStart = Math.max(0, Math.min(plotW - 24, slices.length ? latestEdgeX : (Number.isFinite(lastX) ? lastX : plotW * 0.65)));
-    if (plotW > projStart + 4) {
-      slices.push({
-        x0: projStart,
-        x1: plotW,
-        alpha: 0.88,
-        step: latest.step,
-        bids: latest.bids.map((r) => [r.p, r.usd]),
-        asks: latest.asks.map((r) => [r.p, r.usd]),
-      });
-    }
-
-    if (slices.length) {
-      this._paintHeatColumns(ctx, mediaSize, plotW, bounds, cfg, slices, (usd) => scale.norm(usd), latest.step);
-    }
-
-    // Subtle divider showing where live resting-book projection begins (transparent & honest!)
-    if (projStart > 40 && projStart < plotW - 8) {
+    if (surf) {
+      this._cacheKey = cacheKey;
+      this._lastCellCount = cellCount;
       ctx.save();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([3, 4]);
-      ctx.beginPath();
-      ctx.moveTo(Math.round(projStart) + 0.5, 0);
-      ctx.lineTo(Math.round(projStart) + 0.5, mediaSize.height);
-      ctx.stroke();
+      ctx.drawImage(surf.canvas, 0, 0, rw, rh, 0, 0, plotW, mediaSize.height);
       ctx.restore();
     }
 
-    // Save metadata for bottom-left color scale legend
     this._lastLegend = {
       lo: scale.lo,
       hi: scale.hi,
-      palette: cfg.palette || 'thermal',
+      palette: bidAskSplit ? 'bidSplit' : palette,
+      sourceType: srcInfo.sourceType,
       skewed: anchor.skewed,
       skewSec: anchor.skewSec,
-      backdrop: showBackdrop,
-      venues: this.feed.activeVenueList().join('·') || 'LIVE',
-      recordedCols: cols.length,
+      snapDelayed: cfg.snapDelayed === true,
+      emptyInView: false,
+      venues: srcInfo.sourceType === SOURCE_TYPES.RECORDED_L2
+        ? 'REC L2'
+        : (this.feed?.activeVenueList?.().join('·') || 'L2'),
     };
+    return { visibleCells: cellCount, priceAgg: aggStep, timeAgg: timeBucketSec, cacheHit: false };
   }
 
-  _drawReplayLiquidityHeatmap(ctx, mediaSize, plotW, bounds, cfg, rs) {
-    const cols = rs.columns;
-    const latest = rs.latestBook;
-    if (!cols.length || !latest) return;
-
-    const cutoffPct = Math.max(0, Math.min(0.68, (cfg.cutoff ?? 28) / 100));
-    const contrast = Math.max(0.5, Math.min(2.6, (cfg.contrast ?? 125) / 100));
-    const step = latest.step;
-
-    // Causal per-column normalization: future volume shock can NEVER recolor past columns!
-    const normOf = (usd, slice) => {
-      const cap = Math.max(1, slice.maxUsd * 0.72);
-      const floor = cap * (cutoffPct * 0.32);
-      if (usd <= floor) return 0;
-      const logN = Math.log1p(usd - floor) / Math.max(1e-6, Math.log1p(cap - floor));
-      const powN = Math.pow(Math.min(1, (usd - floor) / Math.max(1, cap - floor)), 0.7);
-      return Math.max(0, Math.min(1, Math.pow(logN * 0.52 + powN * 0.48, 1 / contrast)));
-    };
-
+  _drawOptInOhlcvReplay(ctx, mediaSize, plotW, bounds, cfg, cols) {
     const ts = this.chart.timeScale();
-    let barPx = 8;
-    if (cols.length > 1) {
-      const xa = ts.logicalToCoordinate(cols[cols.length - 2].barIdx);
-      const xb = ts.logicalToCoordinate(cols[cols.length - 1].barIdx);
-      if (xa != null && xb != null && xb > xa) barPx = xb - xa;
-    }
+    const opacity = Math.max(0.12, Math.min(0.55, (cfg.opacity ?? 60) / 100 * 0.55));
+    const cutoffPct = Math.max(0, Math.min(0.75, (cfg.cutoff ?? 26) / 100));
+    const showBids = cfg.showBids !== false;
+    const showAsks = cfg.showAsks !== false;
 
-    const slices = [];
-    let lastRightX = 0;
     for (let i = 0; i < cols.length; i++) {
       const c = cols[i];
       const cx = ts.logicalToCoordinate(c.barIdx);
-      if (cx == null || cx + barPx < 0 || cx - barPx > plotW) continue;
-      const x0 = Math.max(0, cx - barPx * 0.5);
-      const x1 = Math.min(plotW, x0 + barPx + 1);
-      if (x1 > lastRightX) lastRightX = x1;
-      slices.push({
-        x0,
-        x1,
-        alpha: 0.94,
-        step: c.step,
-        maxUsd: c.maxUsd,
-        bids: [...c.bids.entries()],
-        asks: [...c.asks.entries()],
-      });
+      const nextCx = i + 1 < cols.length ? ts.logicalToCoordinate(cols[i + 1].barIdx) : cx + 8;
+      if (cx == null || cx > plotW) continue;
+      const bw = Math.max(2, Math.min(18, (nextCx ?? (cx + 8)) - cx));
+      if (cx + bw < 0) continue;
+      const step = c.step || 1;
+      const cap = Math.max(1, c.maxUsd * 0.85);
+      const paint = (entries, colLut) => {
+        for (const [p, usd] of entries) {
+          if (p + step < bounds.lo || p - step > bounds.hi) continue;
+          const n = Math.max(0, Math.min(1, (usd / cap - cutoffPct * 0.25) / (1 - cutoffPct * 0.25)));
+          if (n < 0.12) continue;
+          const y1 = bounds.yAt(p + step * 0.42);
+          const y2 = bounds.yAt(p - step * 0.42);
+          if (y1 == null || y2 == null) continue;
+          ctx.fillStyle = mapHeatColor(n, colLut, opacity * n);
+          ctx.fillRect(Math.max(0, cx - bw * 0.45), Math.min(y1, y2), bw * 0.9, Math.max(1, Math.abs(y2 - y1)));
+        }
+      };
+      if (showBids) paint(c.bids, 'arctic');
+      if (showAsks) paint(c.asks, 'arctic');
     }
 
-    if (!slices.length) return;
-    this._paintHeatColumns(ctx, mediaSize, plotW, bounds, cfg, slices, normOf, step);
-
-    // Subtle causal playhead hairline
-    if (plotW > lastRightX + 1) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.moveTo(Math.round(lastRightX) + 0.5, 0);
-      ctx.lineTo(Math.round(lastRightX) + 0.5, mediaSize.height);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    const lastCol = cols[cols.length - 1];
     this._lastLegend = {
-      lo: (lastCol.maxUsd || 0) * cutoffPct * 0.25,
-      hi: (lastCol.maxUsd || 0) * 0.72,
-      palette: cfg.palette || 'thermal',
-      skewed: false,
-      skewSec: 0,
-      backdrop: false,
-      venues: 'REPLAY · CAUSAL',
-      recordedCols: cols.length,
+      lo: 0, hi: cols[cols.length - 1]?.maxUsd || 0,
+      palette: 'arctic',
+      sourceType: SOURCE_TYPES.OHLCV_DERIVED,
+      skewed: false, skewSec: 0, snapDelayed: false, emptyInView: false,
+      venues: 'EST · NOT L2',
     };
   }
 
-  _drawLiquidationHeatmap(ctx, mediaSize, plotW, bounds, cfg, liqOverride = null) {
-    const liq = liqOverride || this.feed.liqData;
-    if (!liq || !liq.bins.length || !(liq.maxUsd > 0)) return;
-    const opacity = Math.max(0.15, Math.min(0.95, (cfg.opacity ?? 68) / 100));
-    const palette = cfg.liquidity ? 'liquidation' : (cfg.palette === 'thermal' ? 'liquidation' : cfg.palette || 'liquidation');
-    const alphaMul = cfg.liquidity ? 0.52 : 0.9;
-
+  _drawLiquidationHeatmap(ctx, mediaSize, plotW, bounds, cfg, liq, tMap) {
+    const opacity = Math.max(0.15, Math.min(0.9, (cfg.opacity ?? 70) / 100)) * (cfg.liquidity ? 0.48 : 0.88);
     const vals = liq.bins.filter((b) => b.p >= bounds.lo && b.p <= bounds.hi).map((b) => b.totalUsd);
     if (!vals.length) return;
     const scale = computeHeatScale(vals, { cutoffPct: 0.22, highPct: 0.97, contrast: 1.15 });
     const step = liq.bins.length > 1 ? Math.abs(liq.bins[1].p - liq.bins[0].p) : bounds.span / 60;
-
-    const x = this.chart.timeScale().logicalToCoordinate(this.view.bars.length - 1.5);
-    if (!Number.isFinite(x) || x >= plotW) return;
-    const startX = Math.max(0, x);
+    const xStart = Math.max(0, Math.min(plotW, tMap.xAtUtc(tMap.lastUtc) ?? plotW * 0.8));
+    if (plotW - xStart < 2) return;
     for (const bin of liq.bins) {
       if (bin.p + step < bounds.lo || bin.p - step > bounds.hi) continue;
       const n = scale.norm(bin.totalUsd);
       if (n < 0.08) continue;
-      const y1 = bounds.yAt(bin.p + step * 0.48);
-      const y2 = bounds.yAt(bin.p - step * 0.48);
+      const y1 = bounds.yAt(bin.p + step * 0.45);
+      const y2 = bounds.yAt(bin.p - step * 0.45);
       if (y1 == null || y2 == null) continue;
-      ctx.fillStyle = mapHeatColor(n, palette, opacity * alphaMul * (0.16 + 0.84 * n));
-      ctx.fillRect(startX, Math.min(y1, y2), plotW - startX, Math.max(1.5, Math.abs(y2 - y1)));
-    }
-  }
-
-  _drawStructuralVolHeatmap(ctx, mediaSize, plotW, bounds, cfg) {
-    if (plotW <= 2) return;
-    const struct = this._getStructural();
-    const opacity = Math.max(0.12, Math.min(0.85, (cfg.opacity ?? 68) / 100));
-    const palette = cfg.palette || 'thermal';
-    for (const node of struct.volNodes) {
-      if (node.high < bounds.lo || node.low > bounds.hi) continue;
-      const y1 = bounds.yAt(node.high);
-      const y2 = bounds.yAt(node.low);
-      if (y1 == null || y2 == null) continue;
-      const n = Math.max(0, Math.min(1, node.weight));
-      ctx.fillStyle = mapHeatColor(n, palette, opacity * 0.48 * Math.pow(n, 0.9));
-      ctx.fillRect(0, Math.min(y1, y2), plotW, Math.max(1.5, Math.abs(y2 - y1)));
-    }
-    this._drawStructuralStopGlow(ctx, mediaSize, plotW, bounds, cfg, 0.35);
-  }
-
-  _drawStructuralStopGlow(ctx, mediaSize, plotW, bounds, cfg, mul = 0.8) {
-    const struct = this._getStructural();
-    const opacity = Math.max(0.12, Math.min(0.85, (cfg.opacity ?? 68) / 100)) * mul;
-    for (const p of struct.pools) {
-      if (p.price + p.halfBand < bounds.lo || p.price - p.halfBand > bounds.hi) continue;
-      const y1 = bounds.yAt(p.price + p.halfBand);
-      const y2 = bounds.yAt(p.price - p.halfBand);
-      if (y1 == null || y2 == null) continue;
-      const top = Math.min(y1, y2);
-      const h = Math.max(2.5, Math.abs(y2 - y1));
-      ctx.fillStyle = p.side === 'buy-side'
-        ? `rgba(255, 198, 46, ${(opacity * p.strength * 0.68).toFixed(3)})`
-        : `rgba(56, 224, 212, ${(opacity * p.strength * 0.68).toFixed(3)})`;
-      ctx.fillRect(0, top, plotW, h);
+      ctx.fillStyle = mapHeatColor(n, 'liquidation', opacity * (0.16 + 0.84 * n));
+      ctx.fillRect(xStart, Math.min(y1, y2), plotW - xStart, Math.max(1.5, Math.abs(y2 - y1)));
     }
   }
 
   _drawStructuralZones(ctx, mediaSize, plotW, bounds, cfg) {
     const struct = this._getStructural();
     const ts = this.chart.timeScale();
-    const opacity = Math.max(0.2, Math.min(0.95, (cfg.opacity ?? 68) / 100));
+    const opacity = Math.max(0.2, Math.min(0.95, (cfg.opacity ?? 70) / 100));
 
     for (const fvg of struct.fvgs) {
       if (fvg.high < bounds.lo || fvg.low > bounds.hi) continue;
@@ -800,17 +846,11 @@ export class OrderFlowLayer {
       const y1 = bounds.yAt(fvg.high);
       const y2 = bounds.yAt(fvg.low);
       if (y1 == null || y2 == null) continue;
-      const top = Math.min(y1, y2);
-      const h = Math.max(2, Math.abs(y2 - y1));
-      ctx.fillStyle = fvg.side === 'bull'
-        ? `rgba(16, 185, 129, ${(0.11 * opacity).toFixed(3)})`
-        : `rgba(244, 63, 94, ${(0.11 * opacity).toFixed(3)})`;
-      ctx.fillRect(startX, top, Math.max(1, plotW - startX), h);
-      ctx.strokeStyle = fvg.side === 'bull'
-        ? `rgba(16, 185, 129, ${(0.34 * opacity).toFixed(3)})`
-        : `rgba(244, 63, 94, ${(0.34 * opacity).toFixed(3)})`;
+      ctx.fillStyle = fvg.side === 'bull' ? `rgba(16,185,129,${(0.1 * opacity).toFixed(3)})` : `rgba(244,63,94,${(0.1 * opacity).toFixed(3)})`;
+      ctx.fillRect(startX, Math.min(y1, y2), Math.max(1, plotW - startX), Math.max(2, Math.abs(y2 - y1)));
+      ctx.strokeStyle = fvg.side === 'bull' ? `rgba(16,185,129,${(0.32 * opacity).toFixed(3)})` : `rgba(244,63,94,${(0.32 * opacity).toFixed(3)})`;
       ctx.lineWidth = 1;
-      ctx.strokeRect(startX + 0.5, top + 0.5, Math.max(1, plotW - startX - 1), h);
+      ctx.strokeRect(startX + 0.5, Math.min(y1, y2) + 0.5, Math.max(1, plotW - startX - 1), Math.max(2, Math.abs(y2 - y1)));
     }
 
     ctx.save();
@@ -821,7 +861,7 @@ export class OrderFlowLayer {
       if (y == null) continue;
       const x0 = ts.timeToCoordinate(pool.startTime);
       const startX = Number.isFinite(x0) ? Math.max(0, x0) : 0;
-      const color = pool.side === 'buy-side' ? 'rgba(245, 158, 11, 0.85)' : 'rgba(56, 189, 248, 0.85)';
+      const color = pool.side === 'buy-side' ? 'rgba(245,158,11,0.85)' : 'rgba(56,189,248,0.85)';
       ctx.strokeStyle = color;
       ctx.lineWidth = pool.touches >= 2 ? 1.4 : 1;
       ctx.setLineDash([4, 3]);
@@ -838,7 +878,7 @@ export class OrderFlowLayer {
   }
 
   // =========================================================================
-  // TOP LAYER: BBO, Top Walls, Depth Profile, Bubbles, Delta, Legend, Tooltip
+  // TOP LAYER: BBO, Microstructure, Profile+SVP, Bubbles, Delta+CVD, Debug HUD
   // =========================================================================
   drawForeground(target) {
     const cfg = this.getCfg();
@@ -847,431 +887,377 @@ export class OrderFlowLayer {
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const bounds = this._visibleBounds(mediaSize);
       if (!bounds) return;
+
+      const bars = this.view.bars;
+      const tfSec = Math.max(1, this.view.tf?.sec || 60);
+      const tzOffset = this.view.meta?.tzOffset || 0;
       const inReplay = !!this.view.replay;
       const rs = inReplay ? this.getReplayState() : null;
+      const lastBar = bars[bars.length - 1];
+      const lastUtc = Number.isFinite(lastBar.utcTime) ? lastBar.utcTime : lastBar.time - tzOffset;
+      const cutoffSec = inReplay ? (Number.isFinite(this.view.replay.clock) ? Math.min(this.view.replay.clock, lastUtc + tfSec) : lastUtc) : Infinity;
+
       const panelW = cfg.sideBars ? this._panelWidth(mediaSize) : 0;
       const plotW = Math.max(64, mediaSize.width - panelW);
-      const book = inReplay ? rs?.latestBook : this.feed.latestBook;
-      const cols = inReplay ? (rs?.columns || []) : this.feed.columns;
+      const srcInfo = this._activeSnapshots(inReplay, rs, cutoffSec);
       const anchor = inReplay
-        ? { skewed: false, shiftSec: 0, lastUtc: 0 }
-        : computeLiveTimeAnchor(cols, this.view.bars, this.view.tf?.sec || 60, this.view.meta?.tzOffset || 0);
+        ? { skewed: false, skewSec: 0, shiftSec: 0, lastUtc, latestT: cutoffSec }
+        : computeLiveTimeAnchor(srcInfo.snaps, bars, tfSec, tzOffset, cfg.snapDelayed === true);
+      const tMap = this._timeMapping(bars, tfSec, tzOffset, anchor.shiftSec);
 
-      // 0) Crisp Bid/Ask BBO Step Line + faint spread corridor
-      if (cfg.liquidity && book) {
-        this._drawBboStepLine(ctx, plotW, bounds, cols, book, inReplay, anchor);
+      // 0) Crisp Stepped BBO Line stopping honestly at data gaps
+      if (cfg.liquidity && srcInfo.snaps.length) {
+        this._drawBboStepLine(ctx, plotW, bounds, srcInfo.snaps, tMap, cfg);
       }
 
-      // 1) Top resting liquidity wall guide lines (Bookmap key wall callouts)
-      if (cfg.liquidity && cfg.walls !== false && book) {
-        this._drawTopWalls(ctx, mediaSize, plotW, bounds, book);
+      // 1) Microstructure Callouts (Walls, Pull, Stack, Absorb, Move, Cancel Watch — real L2 ONLY!)
+      if (cfg.microEvents && srcInfo.isReal && srcInfo.snaps.length >= 2) {
+        this._drawMicroEvents(ctx, mediaSize, plotW, bounds, srcInfo.snaps, inReplay ? [] : (this.feed?.trades || []), tMap, cfg);
       }
 
-      // 2) Split 3D Buy/Sell Trade Bubbles (clamped against future whitespace!)
-      const trades = inReplay ? (rs?.trades || []) : this.feed.trades;
+      // 2) Split 3D Trade Bubbles
+      const trades = inReplay ? (rs?.trades || []) : (this.feed?.trades || []);
       if (cfg.bubbles && trades.length) {
-        this._drawTradeBubbles(ctx, mediaSize, plotW, bounds, trades, inReplay ? rs?.barDelta : this.feed.barDelta, anchor, inReplay);
+        this._drawTradeBubbles(ctx, mediaSize, plotW, bounds, trades, inReplay ? rs?.barDelta : this.feed.barDelta, tMap, anchor, inReplay);
       }
 
       // 3) Live Forced Liquidation Prints
-      if (cfg.liquidation && !inReplay && this.feed.liqPrints.length) {
-        this._drawLiqPrints(ctx, mediaSize, plotW, bounds, anchor);
+      if (cfg.liquidation && !inReplay && this.feed?.liqPrints?.length) {
+        this._drawLiqPrints(ctx, mediaSize, plotW, bounds, tMap);
       }
 
-      // 4) Per-Candle Net Delta Strip
+      // 4) Per-Candle Net Delta Strip & Optional CVD Sub-Line
       const deltaMap = inReplay ? rs?.barDelta : this.feed.barDelta;
-      if (cfg.delta && deltaMap?.size) {
+      if ((cfg.delta || cfg.cvdLine) && deltaMap?.size) {
         const label = inReplay ? (rs?.usesRealDelta ? 'DELTA · REAL' : rs?.mixedDelta ? 'DELTA · MIXED' : 'DELTA · EST') : 'DELTA';
-        this._drawDeltaStrip(ctx, mediaSize, plotW, deltaMap, label);
+        this._drawDeltaStrip(ctx, mediaSize, plotW, deltaMap, label, cfg.delta, cfg.cvdLine);
       }
 
-      // 5) Right-Edge Depth Mountain (isolated backing plate so labels stay ultra legible!)
+      // 5) Synchronized Right-Edge Order-Book Profile (+ Optional SVP Volume-at-Price!)
       if (cfg.sideBars) {
-        const liq = inReplay ? rs?.liqData : this.feed.liqData;
-        if (cfg.liquidity && book) {
-          this._drawSideDepthHistogram(ctx, mediaSize, bounds, book, inReplay, panelW);
-        } else if (cfg.liquidation && liq?.bins?.length) {
-          this._drawSideLiqHistogram(ctx, mediaSize, bounds, liq, panelW);
-        }
+        this._drawProfilePanel(ctx, mediaSize, bounds, srcInfo, tMap, inReplay, rs, panelW, cfg);
       }
 
-      // 6) Compact Color Scale & Feed Alignment Legend
-      if (cfg.legend !== false && this._lastLegend && (cfg.liquidity || cfg.liquidation)) {
-        this._drawColorLegend(ctx, mediaSize, cfg.delta ? 62 : 12);
+      // 6) Honest Legend / Source Status Pill (always shows real vs OHLCV-only!)
+      if (cfg.legend !== false && (cfg.liquidity || cfg.liquidation)) {
+        const bottomOff = (cfg.delta || cfg.cvdLine) ? 62 : 12;
+        this._drawSourceLegend(ctx, mediaSize, srcInfo, anchor, bottomOff, cfg);
       }
 
-      // 7) Crosshair Resting-Volume Tooltip
-      if (cfg.liquidity && book && this.chart.crosshair?.point) {
-        this._drawCrosshairTooltip(ctx, mediaSize, plotW, cols, book, inReplay);
+      // 7) Crosshair Resting-Volume Tooltip (preserves C11 / H18 replay contracts!)
+      const legacyCols = inReplay ? (rs?.columns || []) : (this.feed?.columns || []);
+      const legacyBook = inReplay ? rs?.latestBook : this.feed?.latestBook;
+      if (cfg.liquidity && this.chart.crosshair?.point) {
+        this._drawCrosshairTooltip(ctx, mediaSize, plotW, legacyCols, legacyBook, inReplay);
+      }
+
+      // 8) Development-Only Debug Telemetry HUD
+      if (cfg.debugHud) {
+        this._drawDebugHud(ctx, mediaSize);
       }
     });
   }
 
-  _drawBboStepLine(ctx, plotW, bounds, cols, latest, isReplay, anchor) {
-    const ts = this.chart.timeScale();
-    const bars = this.view.bars;
-    if (!bars.length || !latest) return;
-    const tfSec = Math.max(1, this.view.tf?.sec || 60);
-    const lastIdx = bars.length - 1;
-    const lastUtc = anchor?.lastUtc ?? (bars[lastIdx].utcTime ?? (bars[lastIdx].time - (this.view.meta?.tzOffset || 0)));
-
-    const pts = [];
-    for (let i = Math.max(0, cols.length - 200); i < cols.length; i++) {
-      const col = cols[i];
-      if (!col.bids.size || !col.asks.size) continue;
-      const bid = colBestBid(col);
-      const ask = colBestAsk(col);
-      if (bid == null || ask == null) continue;
-      const index = isReplay
-        ? col.barIdx
-        : lastIdx - 0.5 + (col.t + (anchor?.shiftSec || 0) - lastUtc) / tfSec;
-      const x = ts.logicalToCoordinate(index);
-      if (x == null || x < -10 || x > plotW + 10) continue;
-      pts.push({ x, bid, ask });
+  _drawBboStepLine(ctx, plotW, bounds, snaps, tMap, cfg) {
+    const showBids = cfg.showBids !== false;
+    const showAsks = cfg.showAsks !== false;
+    const maxGapSec = Math.max(14, (Number(cfg.timeAggSec) || 0) * 1.4 || 16);
+    const vis = [];
+    const lo = Math.max(0, lowerBoundTime(snaps, tMap.visFromSec - maxGapSec));
+    for (let i = lo; i < snaps.length; i++) {
+      const s = snaps[i];
+      if (s.t > tMap.visToSec + 2) break;
+      const x = tMap.xAtUtc(s.t);
+      if (x == null || x < -8 || x > plotW + 8) continue;
+      vis.push({ x, t: s.t, bid: s.bestBid, ask: s.bestAsk });
     }
-    if (!pts.length) {
-      // At least show live BBO lines from the last candle edge across to depth mountain
-      const bid = latest.bids[0]?.p;
-      const ask = latest.asks[0]?.p;
-      const lx = Math.max(0, Math.min(plotW - 12, ts.logicalToCoordinate(lastIdx) ?? plotW * 0.7));
-      if (bid != null && ask != null) pts.push({ x: lx, bid, ask });
-    }
-    if (!pts.length) return;
+    if (!vis.length) return;
 
-    const latestBid = latest.bids[0]?.p ?? pts[pts.length - 1].bid;
-    const latestAsk = latest.asks[0]?.p ?? pts[pts.length - 1].ask;
-    const by = bounds.yAt(latestBid);
-    const ay = bounds.yAt(latestAsk);
-
-    ctx.save();
-    // Subtle translucent spread corridor from live edge right to the depth profile
-    if (by != null && ay != null && plotW > pts[pts.length - 1].x) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
-      ctx.fillRect(pts[pts.length - 1].x, Math.min(ay, by), plotW - pts[pts.length - 1].x, Math.max(1, Math.abs(by - ay)));
-    }
-
-    const strokeStep = (key, endPrice, color) => {
+    const strokeSide = (key, color) => {
       ctx.beginPath();
       let started = false;
+      let prevT = 0;
       let prevY = null;
-      for (let i = 0; i < pts.length; i++) {
-        const y = bounds.yAt(pts[i][key]);
-        if (y == null) continue;
-        if (!started) { ctx.moveTo(pts[i].x, y); started = true; }
-        else { ctx.lineTo(pts[i].x, prevY ?? y); ctx.lineTo(pts[i].x, y); }
+      for (let i = 0; i < vis.length; i++) {
+        const pt = vis[i];
+        const p = pt[key];
+        if (!Number.isFinite(p)) { started = false; continue; }
+        const y = bounds.yAt(p);
+        if (y == null) { started = false; continue; }
+        if (!started || pt.t - prevT > maxGapSec) {
+          ctx.moveTo(pt.x, y);
+          started = true;
+        } else {
+          ctx.lineTo(pt.x, prevY ?? y);
+          ctx.lineTo(pt.x, y);
+        }
+        prevT = pt.t;
         prevY = y;
-      }
-      const endY = bounds.yAt(endPrice);
-      if (started && endY != null && pts[pts.length - 1].x < plotW) {
-        ctx.lineTo(pts[pts.length - 1].x, endY);
-        ctx.lineTo(plotW, endY);
       }
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.25;
       ctx.stroke();
     };
 
-    strokeStep('ask', latestAsk, 'rgba(244, 63, 94, 0.85)');
-    strokeStep('bid', latestBid, 'rgba(16, 185, 129, 0.88)');
-    ctx.restore();
-  }
-
-  _drawTopWalls(ctx, mediaSize, plotW, bounds, book) {
-    const midY = bounds.yAt(book.mid);
-    const walls = [];
-    for (const r of (book.askWalls || []).slice(0, 2)) {
-      if (r.p >= bounds.lo && r.p <= bounds.hi && r.usd > 0) walls.push({ ...r, side: 'ask' });
-    }
-    for (const r of (book.bidWalls || []).slice(0, 2)) {
-      if (r.p >= bounds.lo && r.p <= bounds.hi && r.usd > 0) walls.push({ ...r, side: 'bid' });
-    }
-    if (!walls.length) return;
-
-    const lineStart = Math.max(0, plotW - Math.min(260, Math.round(plotW * 0.32)));
-    const usedY = midY != null ? [midY] : [];
     ctx.save();
-    ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.textAlign = 'right';
+    if (showAsks) strokeSide('ask', 'rgba(244, 63, 94, 0.88)');
+    if (showBids) strokeSide('bid', 'rgba(16, 185, 129, 0.90)');
+    ctx.restore();
+  }
+
+  _drawMicroEvents(ctx, mediaSize, plotW, bounds, snaps, trades, tMap, cfg) {
+    const rev = this.feed?.store?.rev ?? snaps.length;
+    const step = chooseLodPriceStep(snaps[snaps.length - 1].step || 0.5, cfg.binDensity, bounds.pxPerPrice);
+    const key = `${this._lastSymbol}|${rev}|${step.toFixed(5)}|${trades.length}|${cfg.minLiqUsd || 0}`;
+    if (this._microCache.key !== key) {
+      this._microCache = {
+        key,
+        events: detectMicrostructureEvents(snaps, trades, {
+          step,
+          minWallUsd: Number(cfg.minLiqUsd) || 0,
+          maxEvents: 24,
+        }),
+      };
+    }
+
+    const palette = {
+      wall:         { bg: 'rgba(15,23,42,0.82)', fg: '#E2E8F0', bd: 'rgba(226,232,240,0.4)' },
+      pull:         { bg: 'rgba(127,29,29,0.78)', fg: '#FECACA', bd: 'rgba(248,113,113,0.5)' },
+      stack:        { bg: 'rgba(6,78,59,0.78)', fg: '#A7F3D0', bd: 'rgba(52,211,153,0.5)' },
+      absorption:   { bg: 'rgba(120,53,15,0.82)', fg: '#FDE68A', bd: 'rgba(251,191,36,0.55)' },
+      migration:    { bg: 'rgba(30,58,138,0.80)', fg: '#BFDBFE', bd: 'rgba(96,165,250,0.5)' },
+      cancel_watch: { bg: 'rgba(88,28,135,0.80)', fg: '#E9D5FF', bd: 'rgba(192,132,252,0.5)' },
+    };
+
+    const used = [];
+    ctx.save();
+    ctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
 
-    for (const w of walls.sort((a, b) => b.usd - a.usd)) {
-      const y = bounds.yAt(w.p);
-      if (y == null || y < 12 || y > mediaSize.height - 14) continue;
-      if (usedY.some((uy) => Math.abs(uy - y) < 18)) continue;
-      usedY.push(y);
+    for (const ev of this._microCache.events) {
+      if (ev.price < bounds.lo || ev.price > bounds.hi) continue;
+      if (ev.side === 'bid' && cfg.showBids === false) continue;
+      if (ev.side === 'ask' && cfg.showAsks === false) continue;
+      const x = tMap.xAtUtc(ev.t);
+      const y = bounds.yAt(ev.price);
+      if (x == null || y == null || x < 4 || x > plotW - 4 || y < 12 || y > mediaSize.height - 16) continue;
+      if (used.some((u) => Math.abs(u.x - x) < 58 && Math.abs(u.y - y) < 15)) continue;
+      used.push({ x, y });
 
-      const isAsk = w.side === 'ask';
-      ctx.strokeStyle = isAsk ? 'rgba(251, 113, 133, 0.42)' : 'rgba(52, 211, 153, 0.44)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(lineStart, Math.round(y) + 0.5);
-      ctx.lineTo(plotW, Math.round(y) + 0.5);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      const tag = `${isAsk ? 'ASK' : 'BID'} ${fmtUsdCompact(w.usd)}`;
-      const tw = ctx.measureText(tag).width + 10;
-      const bx = plotW - tw - 6;
-      const by = y - 8;
-      ctx.fillStyle = isAsk ? 'rgba(127, 29, 29, 0.78)' : 'rgba(6, 78, 59, 0.78)';
-      ctx.fillRect(bx, by, tw, 16);
-      ctx.fillStyle = isAsk ? '#FECDD3' : '#A7F3D0';
-      ctx.fillText(tag, plotW - 11, y + 0.5);
+      const style = palette[ev.type] || palette.wall;
+      const txt = `${ev.label} ${fmtUsdCompact(ev.usd)}`;
+      const tw = ctx.measureText(txt).width + 8;
+      const bx = Math.min(plotW - tw - 4, Math.max(4, x + 5));
+      const by = y - 7;
+      ctx.fillStyle = style.bg;
+      ctx.strokeStyle = style.bd;
+      ctx.lineWidth = 0.8;
+      ctx.fillRect(bx, by, tw, 14);
+      ctx.strokeRect(bx, by, tw, 14);
+      ctx.fillStyle = style.fg;
+      ctx.fillText(txt, bx + 4, y + 0.5);
     }
     ctx.restore();
   }
 
-  _drawSideDepthHistogram(ctx, mediaSize, bounds, book, isReplay, panelW) {
-    if (!book) return;
+  _drawProfilePanel(ctx, mediaSize, bounds, srcInfo, tMap, inReplay, rs, panelW, cfg) {
     const xRight = mediaSize.width;
     const xLeft = xRight - panelW;
-    const step = book.step;
-    const midY = bounds.yAt(book.mid);
-    if (midY == null) return;
     const H = Math.max(1, Math.round(mediaSize.height));
 
-    // Clean translucent matte backdrop plate isolates depth mountain from SMC OB/FVG text!
+    // Decide EXACT snapshot shown in profile:
+    //   - Hovering over a historical real L2 timestamp => THAT historical snapshot (honest!)
+    //   - Otherwise latest snapshot in the active causal/live view
+    let snap = srcInfo.snaps.length ? srcInfo.snaps[srcInfo.snaps.length - 1] : null;
+    let isHoverSnap = false;
+    const cross = this.chart?.crosshair;
+    if (srcInfo.isReal && cross?.point && Number.isFinite(cross.logical) && srcInfo.snaps.length) {
+      const hoverT = tMap.logicalToUtc(cross.logical);
+      const hiIdx = upperBoundTime(srcInfo.snaps, hoverT);
+      const found = hiIdx >= 0 ? srcInfo.snaps[hiIdx] : null;
+      if (found && hoverT - found.t <= 30 && found.t <= (inReplay ? tMap.lastUtc + 3600 : Infinity)) {
+        snap = found;
+        isHoverSnap = found.t !== srcInfo.snaps[srcInfo.snaps.length - 1].t;
+      }
+    }
+
     ctx.save();
-    ctx.fillStyle = 'rgba(7, 9, 14, 0.62)';
+    // Clean matte translucent sidebar matching Bookmap COB|SVP panel
+    ctx.fillStyle = 'rgba(7, 10, 16, 0.78)';
     ctx.fillRect(xLeft, 0, panelW, H);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(Math.round(xLeft) + 0.5, 0);
     ctx.lineTo(Math.round(xLeft) + 0.5, H);
     ctx.stroke();
 
-    const gridPx = 2;
-    const nRows = Math.ceil(H / gridPx) + 1;
-    const askArr = new Float32Array(nRows);
-    const bidArr = new Float32Array(nRows);
-    const askRaw = new Float32Array(nRows);
-    const bidRaw = new Float32Array(nRows);
-    const visVals = [];
-    const binSigma = 2.6;
+    // Header showing data honesty (LIVE / REC / SNAP time / NO L2)
+    const hdrTxt = !snap
+      ? (cfg.showSvp ? 'SVP ONLY' : 'NO L2')
+      : isHoverSnap
+        ? `SNAP ${fmtUtcHms(snap.t)}`
+        : (srcInfo.sourceType === SOURCE_TYPES.RECORDED_L2 ? `REC ${fmtUtcHms(snap.t)}` : (srcInfo.sourceType === SOURCE_TYPES.OANDA_BOOK ? 'OANDA %' : 'COB · LIVE'));
+    ctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = isHoverSnap ? '#FBBF24' : (!snap ? '#94A3B8' : '#E2E8F0');
+    ctx.fillText(hdrTxt, xLeft + panelW * 0.5, 5);
 
-    const splatSide = (rows, outArr, rawArr, aboveMid) => {
-      for (let idx = 0; idx < rows.length; idx++) {
-        const r = rows[idx];
-        if (r.p + step < bounds.lo || r.p - step > bounds.hi || !(r.usd > 0)) continue;
-        const y = bounds.yAt(r.p);
-        if (y == null) continue;
-        if (aboveMid && y >= midY) continue;
-        if (!aboveMid && y <= midY) continue;
-        visVals.push(r.usd);
-        const cy = y / gridPx;
-        const ri = Math.max(0, Math.min(nRows - 1, Math.round(cy)));
-        if (r.usd > rawArr[ri]) rawArr[ri] = r.usd;
-        const lo = Math.max(0, Math.floor(cy - binSigma * 2.2));
-        const hi = Math.min(nRows - 1, Math.ceil(cy + binSigma * 2.2));
-        for (let i = lo; i <= hi; i++) {
-          const iy = i * gridPx;
-          if (aboveMid && iy >= midY) continue;
-          if (!aboveMid && iy <= midY) continue;
-          const dist = Math.abs(i - cy);
-          const val = r.usd * Math.exp(-(dist * dist) / (2 * binSigma * binSigma * 0.42));
-          if (val > outArr[i]) outArr[i] = val;
+    const aggStep = snap ? chooseLodPriceStep(snap.step || 0.5, cfg.binDensity, bounds.pxPerPrice) : Math.max(bounds.span / 48, 1e-5);
+
+    // Optional Volume-at-Price (SVP) bars strictly from visible OHLCV bars (subtle slate/cyan behind COB)
+    if (cfg.showSvp) {
+      const svp = computeVisibleVolumeProfile(this.view.bars, tMap.visFromLogical, tMap.visToLogical, aggStep);
+      if (svp.maxVol > 0) {
+        const svpMaxW = panelW * 0.45;
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.24)';
+        for (const bin of svp.bins) {
+          if (bin.p < bounds.lo || bin.p > bounds.hi) continue;
+          const y1 = bounds.yAt(bin.p + aggStep * 0.44);
+          const y2 = bounds.yAt(bin.p - aggStep * 0.44);
+          if (y1 == null || y2 == null) continue;
+          const bw = Math.max(1, (bin.vol / svp.maxVol) * svpMaxW);
+          ctx.fillRect(xLeft + 1, Math.min(y1, y2), bw, Math.max(1, Math.abs(y2 - y1)));
         }
       }
-    };
-    splatSide(book.asks, askArr, askRaw, true);
-    splatSide(book.bids, bidArr, bidRaw, false);
+    }
 
-    if (!visVals.length) { ctx.restore(); return; }
-    // Percentile cap so one $11.6M spike doesn't flatten every $1M-$3M wall into slivers!
-    visVals.sort((a, b) => a - b);
-    const p97 = Math.max(1, quantile(visVals, 0.97));
-    const maxCap = Math.max(p97, visVals[visVals.length - 1] * 0.72);
-
-    const smoothOnce = (arr) => {
-      const out = new Float32Array(arr.length);
-      for (let i = 0; i < arr.length; i++) {
-        const l = i > 0 ? arr[i - 1] : arr[i];
-        const r = i + 1 < arr.length ? arr[i + 1] : arr[i];
-        out[i] = l * 0.18 + arr[i] * 0.64 + r * 0.18;
+    if (!snap) {
+      // No real L2 snapshot — only show legacy replay profile if explicitly opted in
+      if (inReplay && cfg.ohlcvEstimate && rs?.latestBook) {
+        ctx.fillStyle = 'rgba(148,163,184,0.8)';
+        ctx.fillText('OHLCV EST', xLeft + panelW * 0.5, 16);
       }
-      return out;
-    };
-    const sAsks = smoothOnce(askArr);
-    const sBids = smoothOnce(bidArr);
+      ctx.restore();
+      return;
+    }
 
-    const widthOf = (v) => {
-      if (!(v > 0)) return 0;
-      const ratio = Math.min(1, v / maxCap);
-      return Math.max(1.5, Math.pow(ratio, 0.68) * (panelW - 6));
-    };
+    const rows = aggregateLevelsByPrice(snap, aggStep, {
+      loPrice: bounds.lo,
+      hiPrice: bounds.hi,
+      showBids: cfg.showBids !== false,
+      showAsks: cfg.showAsks !== false,
+      minLiqUsd: cfg.minLiqUsd || 0,
+      maxLiqUsd: cfg.maxLiqUsd || 0,
+    });
+    if (!rows.length) { ctx.restore(); return; }
 
-    const paintMountain = (arr, fillColor, edgeColor, isAsk) => {
-      const yStart = isAsk ? 0 : Math.max(0, midY);
-      const yEnd = isAsk ? Math.min(H, midY) : H;
-      if (yEnd <= yStart + 2) return;
-      const pts = [];
-      for (let i = 0; i < nRows; i++) {
-        const y = i * gridPx;
-        if (y < yStart || y > yEnd) continue;
-        const distMid = Math.abs(y - midY);
-        const taper = distMid < 8 ? distMid / 8 : 1;
-        pts.push({ x: xRight - widthOf(arr[i]) * taper, y });
+    const vals = rows.map((r) => r.totalUsd).sort((a, b) => a - b);
+    const maxCap = Math.max(1, cfg.maxLiqUsd > 0 ? cfg.maxLiqUsd : quantile(vals, 0.97));
+    const midY = bounds.yAt(snap.mid);
+    const barMaxW = panelW - 8;
+
+    for (const r of rows) {
+      const y1 = bounds.yAt(r.p + aggStep * 0.42);
+      const y2 = bounds.yAt(r.p - aggStep * 0.42);
+      if (y1 == null || y2 == null) continue;
+      const top = Math.min(y1, y2);
+      const h = Math.max(1.2, Math.abs(y2 - y1));
+      if (r.askUsd > 0) {
+        const bw = Math.max(1.5, Math.min(1, r.askUsd / maxCap) * barMaxW);
+        ctx.fillStyle = 'rgba(239, 68, 92, 0.84)';
+        ctx.fillRect(xRight - bw, top, bw, h);
       }
-      if (pts.length < 2) return;
+      if (r.bidUsd > 0) {
+        const bw = Math.max(1.5, Math.min(1, r.bidUsd / maxCap) * barMaxW);
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.84)';
+        ctx.fillRect(xRight - bw, top, bw, h);
+      }
+    }
 
+    if (midY != null && midY >= 16 && midY <= H - 30) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+      ctx.setLineDash([2, 3]);
       ctx.beginPath();
-      if (isAsk) {
-        ctx.moveTo(xRight, pts[0].y);
-        for (let i = 0; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-        ctx.lineTo(xRight, midY);
-      } else {
-        ctx.moveTo(xRight, midY);
-        for (let i = 0; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-        ctx.lineTo(xRight, pts[pts.length - 1].y);
-      }
-      ctx.closePath();
-      ctx.fillStyle = fillColor;
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-      ctx.strokeStyle = edgeColor;
-      ctx.lineWidth = 1.0;
+      ctx.moveTo(xLeft, Math.round(midY) + 0.5);
+      ctx.lineTo(xRight, Math.round(midY) + 0.5);
       ctx.stroke();
-    };
+      ctx.setLineDash([]);
+    }
 
-    paintMountain(sAsks, 'rgba(239, 68, 92, 0.86)', 'rgba(255, 160, 175, 0.45)', true);
-    paintMountain(sBids, 'rgba(16, 185, 129, 0.86)', 'rgba(110, 231, 183, 0.45)', false);
-
-    // Midline notch hairline
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-    ctx.setLineDash([2, 3]);
-    ctx.beginPath();
-    ctx.moveTo(xLeft, Math.round(midY) + 0.5);
-    ctx.lineTo(xRight, Math.round(midY) + 0.5);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Non-overlapping peak labels avoiding live price badge
-    const labelYs = [midY];
-    const minSpacing = mediaSize.width < 520 ? 34 : 38;
-    ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    // Non-overlapping numeric peak labels avoiding mid/price badge & header/footer
+    const usedY = midY != null ? [midY] : [];
+    ctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
-
-    const drawLabels = (rawArr, smoothArr, isAsk) => {
-      const candidates = [];
-      for (let i = 2; i < nRows - 2; i++) {
-        const y = i * gridPx;
-        if (y < 16 || y > H - 18) continue;
-        if (isAsk && y > midY - 18) continue;
-        if (!isAsk && y < midY + 18) continue;
-        const v = smoothArr[i];
-        if (v < maxCap * 0.08) continue;
-        if (v >= smoothArr[i - 1] && v >= smoothArr[i + 1]) {
-          let rawMax = 0;
-          for (let k = Math.max(0, i - 4); k <= Math.min(nRows - 1, i + 4); k++) {
-            if (rawArr[k] > rawMax) rawMax = rawArr[k];
-          }
-          if (rawMax > 0) candidates.push({ y, val: rawMax, score: v });
-        }
-      }
-      candidates.sort((a, b) => b.score - a.score);
-      for (const c of candidates) {
-        if (labelYs.some((ly) => Math.abs(ly - c.y) < minSpacing)) continue;
-        labelYs.push(c.y);
-        const txt = isReplay ? `~${fmtUsdCompact(c.val)}` : fmtUsdCompact(c.val);
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
-        ctx.lineWidth = 2.6;
-        ctx.strokeText(txt, xRight - 5, c.y);
-        ctx.fillStyle = c.score >= maxCap * 0.35 ? 'rgba(255, 255, 255, 0.98)' : 'rgba(226, 232, 240, 0.88)';
-        ctx.fillText(txt, xRight - 5, c.y);
-      }
-    };
-    drawLabels(askRaw, sAsks, true);
-    drawLabels(bidRaw, sBids, false);
-    ctx.restore();
-  }
-
-  _drawSideLiqHistogram(ctx, mediaSize, bounds, liqOverride, panelW) {
-    const liq = liqOverride || this.feed.liqData;
-    const xRight = mediaSize.width - 1;
-    const vis = liq.bins.filter((b) => b.p >= bounds.lo && b.p <= bounds.hi);
-    if (!vis.length) return;
-    const step = liq.bins.length > 1 ? Math.abs(liq.bins[1].p - liq.bins[0].p) : bounds.span / 60;
-    const vals = vis.map((b) => b.totalUsd).sort((a, b) => a - b);
-    const maxV = Math.max(1, quantile(vals, 0.97));
-
-    ctx.save();
-    ctx.fillStyle = 'rgba(7, 9, 14, 0.56)';
-    ctx.fillRect(xRight - panelW, 0, panelW, mediaSize.height);
-    for (const b of vis) {
-      const y1 = bounds.yAt(b.p + step * 0.42);
-      const y2 = bounds.yAt(b.p - step * 0.42);
-      if (y1 == null || y2 == null) continue;
-      const bw = Math.max(1.5, Math.min(1, b.totalUsd / maxV) * (panelW - 8));
-      ctx.fillStyle = b.longUsd >= b.shortUsd ? 'rgba(56, 224, 212, 0.82)' : 'rgba(250, 204, 21, 0.86)';
-      ctx.fillRect(xRight - bw, Math.min(y1, y2), bw, Math.max(1.5, Math.abs(y2 - y1) - 0.5));
+    const peaks = [...rows].sort((a, b) => b.totalUsd - a.totalUsd);
+    for (const r of peaks) {
+      const y = bounds.yAt(r.p);
+      if (y == null || y < 24 || y > H - 34) continue;
+      if (usedY.some((u) => Math.abs(u - y) < 28)) continue;
+      usedY.push(y);
+      const txt = fmtUsdCompact(r.totalUsd);
+      ctx.strokeStyle = 'rgba(0,0,0,0.88)';
+      ctx.lineWidth = 2.4;
+      ctx.strokeText(txt, xRight - 4, y);
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillText(txt, xRight - 4, y);
     }
+
+    // Footer Imbalance & Total Bid / Ask Depth
+    const totBid = snap.totalBidUsd || 0;
+    const totAsk = snap.totalAskUsd || 0;
+    const sum = totBid + totAsk;
+    const bidPct = sum > 0 ? Math.round((totBid / sum) * 100) : 50;
+    ctx.fillStyle = 'rgba(7, 10, 16, 0.92)';
+    ctx.fillRect(xLeft + 1, H - 26, panelW - 1, 26);
+    ctx.fillStyle = '#10B981';
+    ctx.fillRect(xLeft + 4, H - 22, ((panelW - 8) * bidPct) / 100, 3);
+    ctx.fillStyle = '#EF4444';
+    ctx.fillRect(xLeft + 4 + ((panelW - 8) * bidPct) / 100, H - 22, ((panelW - 8) * (100 - bidPct)) / 100, 3);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#6EE7B7';
+    ctx.fillText(`${fmtUsdCompact(totBid)}`, xLeft + 4, H - 10);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#FDA4AF';
+    ctx.fillText(`${fmtUsdCompact(totAsk)}`, xRight - 4, H - 10);
+
     ctx.restore();
   }
 
-  // Clean split green/red volume spheres with realistic baseline scaling (no giant $120K orbs!)
-  _drawTradeBubbles(ctx, mediaSize, plotW, bounds, trades, deltaMap, anchor, isReplay) {
+  _drawTradeBubbles(ctx, mediaSize, plotW, bounds, trades, deltaMap, tMap, anchor, isReplay) {
     if (!trades.length) return;
-    const ts = this.chart.timeScale();
-    const bars = this.view.bars;
     const tfSec = Math.max(1, this.view.tf?.sec || 60);
-    const lastIdx = bars.length - 1;
-    const lastUtc = anchor?.lastUtc ?? (bars[lastIdx].utcTime ?? (bars[lastIdx].time - (this.view.meta?.tzOffset || 0)));
-    const shift = anchor?.shiftSec || 0;
-
     const buckets = new Map();
     for (const tr of trades) {
       if (tr.chartPrice < bounds.lo || tr.chartPrice > bounds.hi) continue;
-      const adjT = isReplay ? tr.t : tr.t + shift;
-      const bKey = Math.floor(adjT / tfSec) * tfSec;
-      const rawKey = Math.floor(tr.t / tfSec) * tfSec;
+      const bKey = Math.floor(tr.t / tfSec) * tfSec;
       let g = buckets.get(bKey);
-      if (!g) {
-        g = { bKey, rawKey, buyUsd: 0, sellUsd: 0, totalUsd: 0, priceSum: 0 };
-        buckets.set(bKey, g);
-      }
-      if (tr.isBuy) g.buyUsd += tr.usd;
-      else g.sellUsd += tr.usd;
+      if (!g) { g = { bKey, buyUsd: 0, sellUsd: 0, totalUsd: 0, priceSum: 0 }; buckets.set(bKey, g); }
+      if (tr.isBuy) g.buyUsd += tr.usd; else g.sellUsd += tr.usd;
       g.totalUsd += tr.usd;
       g.priceSum += tr.chartPrice * tr.usd;
     }
-
     const clusters = [...buckets.values()].filter((g) => g.totalUsd > 0);
     if (!clusters.length) return;
 
     for (const g of clusters) {
-      const d = deltaMap?.get(g.rawKey);
-      if (d && d.buyVol + d.sellVol > 0) g.buyRatio = Math.max(0, Math.min(1, d.buyVol / (d.buyVol + d.sellVol)));
-      else g.buyRatio = g.buyUsd / g.totalUsd;
+      const d = deltaMap?.get(g.bKey);
+      g.buyRatio = d && d.buyVol + d.sellVol > 0
+        ? Math.max(0, Math.min(1, d.buyVol / (d.buyVol + d.sellVol)))
+        : g.buyUsd / g.totalUsd;
     }
 
     const refSizes = isReplay
       ? clusters.map((g) => g.totalUsd)
-      : [...(this.feed.tradeWindow || []), ...clusters.map((g) => g.totalUsd)];
+      : [...(this.feed?.tradeWindow || []), ...clusters.map((g) => g.totalUsd)];
     const minShow = clusters.length >= 6 ? quantile(clusters.map((g) => g.totalUsd).sort((a, b) => a - b), 0.3) : 0;
 
     ctx.save();
     ctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-
     clusters.sort((a, b) => a.totalUsd - b.totalUsd);
     for (const g of clusters) {
       if (g.totalUsd < minShow) continue;
-      // Compute logical index directly — never snap onto future-times whitespace!
-      const idx = lastIdx - 0.5 + (g.bKey - lastUtc) / tfSec;
-      const clampedIdx = !isReplay && anchor?.skewed ? Math.min(lastIdx, idx) : idx;
-      const x = ts.logicalToCoordinate(clampedIdx);
+      // Don't float detached bubbles in empty future whitespace when feed lags!
+      if (!isReplay && anchor.skewed && !this.getCfg()?.snapDelayed && g.bKey > tMap.lastUtc + tfSec * 2) continue;
+      const x = tMap.xAtUtc(g.bKey);
       if (x == null || x < -24 || x > plotW + 4) continue;
       const y = bounds.yAt(g.priceSum / g.totalUsd);
       if (y == null) continue;
-
       const r = computeBubbleRadius(g.totalUsd, refSizes);
       if (r < 3) continue;
       const splitY = y + r * (2 * g.buyRatio - 1);
@@ -1280,44 +1266,29 @@ export class OrderFlowLayer {
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.clip();
-
-      // Crimson sell bottom
-      ctx.fillStyle = 'rgba(225, 48, 72, 0.86)';
+      ctx.fillStyle = 'rgba(225, 48, 72, 0.88)';
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
-
-      // Emerald buy top
       if (g.buyRatio > 0.01) {
-        ctx.fillStyle = 'rgba(16, 185, 129, 0.88)';
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.90)';
         ctx.fillRect(x - r, y - r, r * 2, Math.max(0, splitY - (y - r)));
       }
-
-      if (g.buyRatio > 0.06 && g.buyRatio < 0.94) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-        ctx.lineWidth = 0.8;
-        ctx.beginPath();
-        ctx.moveTo(x - r, splitY);
-        ctx.lineTo(x + r, splitY);
-        ctx.stroke();
-      }
-
-      // Subtle glossy spherical highlight (crisp, not neon-radioactive!)
       const light = ctx.createRadialGradient(x - r * 0.32, y - r * 0.35, r * 0.06, x, y, r);
-      light.addColorStop(0, 'rgba(255, 255, 255, 0.34)');
-      light.addColorStop(0.45, 'rgba(255, 255, 255, 0.04)');
-      light.addColorStop(1, 'rgba(0, 0, 0, 0.32)');
+      light.addColorStop(0, 'rgba(255,255,255,0.34)');
+      light.addColorStop(0.5, 'rgba(255,255,255,0.03)');
+      light.addColorStop(1, 'rgba(0,0,0,0.32)');
       ctx.fillStyle = light;
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
       ctx.restore();
 
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
-      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+      ctx.lineWidth = 0.85;
       ctx.stroke();
 
       if (r >= 12.5) {
         const txt = fmtUsdCompact(g.totalUsd);
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+        ctx.strokeStyle = 'rgba(0,0,0,0.75)';
         ctx.lineWidth = 2;
         ctx.strokeText(txt, x, y + 0.5);
         ctx.fillStyle = '#FFFFFF';
@@ -1327,17 +1298,10 @@ export class OrderFlowLayer {
     ctx.restore();
   }
 
-  _drawLiqPrints(ctx, mediaSize, plotW, bounds, anchor) {
-    const ts = this.chart.timeScale();
-    const bars = this.view.bars;
-    const tfSec = Math.max(1, this.view.tf?.sec || 60);
-    const lastIdx = bars.length - 1;
-    const lastUtc = anchor?.lastUtc ?? (bars[lastIdx].utcTime ?? (bars[lastIdx].time - (this.view.meta?.tzOffset || 0)));
-    const shift = anchor?.shiftSec || 0;
+  _drawLiqPrints(ctx, mediaSize, plotW, bounds, tMap) {
     for (const lp of this.feed.liqPrints) {
       if (lp.chartPrice < bounds.lo || lp.chartPrice > bounds.hi) continue;
-      const idx = lastIdx - 0.5 + ((lp.t + shift) - lastUtc) / tfSec;
-      const x = ts.logicalToCoordinate(anchor?.skewed ? Math.min(lastIdx, idx) : idx);
+      const x = tMap.xAtUtc(lp.t);
       const y = bounds.yAt(lp.chartPrice);
       if (x == null || y == null || x < 0 || x > plotW) continue;
       ctx.save();
@@ -1349,8 +1313,7 @@ export class OrderFlowLayer {
     }
   }
 
-  _drawDeltaStrip(ctx, mediaSize, plotW, deltaOverride = null, labelText = 'DELTA') {
-    const deltaMap = deltaOverride || this.feed.barDelta;
+  _drawDeltaStrip(ctx, mediaSize, plotW, deltaMap, labelText, showBars, showCvd) {
     const ts = this.chart.timeScale();
     const bars = this.view.bars;
     const range = ts.getVisibleLogicalRange();
@@ -1360,108 +1323,163 @@ export class OrderFlowLayer {
     const tfSec = Math.max(1, this.view.tf?.sec || 60);
 
     let maxAbs = 0;
+    let cvd = 0;
+    let minCvd = Infinity;
+    let maxCvd = -Infinity;
     const items = [];
     for (let i = from; i <= to; i++) {
       const b = bars[i];
       const utcT = Number.isFinite(b.utcTime) ? b.utcTime : b.time - (this.view.meta?.tzOffset || 0);
-      const bucket = Math.floor(utcT / tfSec) * tfSec;
-      const d = deltaMap.get(utcT) || deltaMap.get(bucket);
+      const d = deltaMap.get(utcT) || deltaMap.get(Math.floor(utcT / tfSec) * tfSec);
       if (!d) continue;
       const x = ts.logicalToCoordinate(i);
       if (x == null || x < -20 || x > plotW + 20) continue;
+      cvd += d.delta;
+      minCvd = Math.min(minCvd, cvd);
+      maxCvd = Math.max(maxCvd, cvd);
       maxAbs = Math.max(maxAbs, Math.abs(d.delta));
-      items.push({ x, delta: d.delta, abs: Math.abs(d.delta) });
+      items.push({ x, delta: d.delta, abs: Math.abs(d.delta), cvd });
     }
-    if (!items.length || !(maxAbs > 0)) return;
+    if (!items.length) return;
 
     const stripH = 42;
     const yBase = mediaSize.height - 2;
-    const barW = Math.max(2, Math.min(24, (plotW / Math.max(1, to - from + 1)) * 0.62));
+    const barW = Math.max(2, Math.min(22, (plotW / Math.max(1, to - from + 1)) * 0.6));
 
     ctx.save();
-    ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-
-    for (const it of items) {
-      const bh = Math.max(2, (it.abs / maxAbs) * stripH);
-      ctx.fillStyle = it.delta >= 0 ? 'rgba(16, 185, 129, 0.85)' : 'rgba(244, 63, 94, 0.85)';
-      ctx.fillRect(it.x - barW / 2, yBase - bh, barW, bh);
+    if (showBars && maxAbs > 0) {
+      ctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      for (const it of items) {
+        const bh = Math.max(2, (it.abs / maxAbs) * stripH);
+        ctx.fillStyle = it.delta >= 0 ? 'rgba(16,185,129,0.82)' : 'rgba(244,63,94,0.82)';
+        ctx.fillRect(it.x - barW / 2, yBase - bh, barW, bh);
+      }
+      const placed = [];
+      const peaks = items.filter((it, i) => it.abs >= (items[i - 1]?.abs || 0) && it.abs >= (items[i + 1]?.abs || 0) && it.abs >= maxAbs * 0.35).sort((a, b) => b.abs - a.abs);
+      for (const pk of peaks.slice(0, 5)) {
+        if (pk.x < 28 || pk.x > plotW - 28 || placed.some((p) => Math.abs(p - pk.x) < 58)) continue;
+        placed.push(pk.x);
+        const bh = Math.max(2, (pk.abs / maxAbs) * stripH);
+        ctx.fillStyle = pk.delta >= 0 ? '#6EE7B7' : '#FDA4AF';
+        ctx.fillText(fmtDeltaVol(pk.delta), pk.x, yBase - bh - 3);
+      }
     }
 
-    const placedX = [];
-    const peaks = items
-      .filter((it, i) => {
-        const p = i > 0 ? items[i - 1].abs : 0;
-        const n = i < items.length - 1 ? items[i + 1].abs : 0;
-        return it.abs >= p && it.abs >= n && it.abs >= maxAbs * 0.28;
-      })
-      .sort((a, b) => b.abs - a.abs);
-
-    for (const pk of peaks) {
-      if (placedX.length >= 6) break;
-      if (pk.x < 28 || pk.x > plotW - 28) continue;
-      if (placedX.some((px) => Math.abs(px - pk.x) < 56)) continue;
-      placedX.push(pk.x);
-      const bh = Math.max(2, (pk.abs / maxAbs) * stripH);
-      ctx.fillStyle = pk.delta >= 0 ? '#6EE7B7' : '#FDA4AF';
-      ctx.fillText(fmtDeltaVol(pk.delta), pk.x, yBase - bh - 3);
+    if (showCvd && items.length >= 2 && maxCvd > minCvd) {
+      const span = maxCvd - minCvd;
+      ctx.strokeStyle = 'rgba(110, 231, 183, 0.92)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      for (let i = 0; i < items.length; i++) {
+        const cy = yBase - 4 - ((items[i].cvd - minCvd) / span) * (stripH - 6);
+        if (i === 0) ctx.moveTo(items[i].x, cy);
+        else ctx.lineTo(items[i].x, cy);
+      }
+      ctx.stroke();
     }
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.78)';
-    ctx.fillText(labelText, 8, mediaSize.height - stripH - 14);
+    ctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillStyle = 'rgba(203,213,225,0.78)';
+    ctx.fillText(showCvd ? `${labelText} + CVD` : labelText, 8, mediaSize.height - stripH - 14);
     ctx.restore();
   }
 
-  _drawColorLegend(ctx, mediaSize, bottomOffset = 12) {
+  _drawSourceLegend(ctx, mediaSize, srcInfo, anchor, bottomOffset, cfg) {
     const leg = this._lastLegend;
-    if (!leg) return;
     const x = 8;
-    const boxH = leg.skewed ? 36 : 22;
+    const sourceLabel = srcInfo.sourceType === SOURCE_TYPES.UNAVAILABLE
+      ? 'NO L2 HISTORY · OHLCV ONLY'
+      : srcInfo.sourceType === SOURCE_TYPES.OHLCV_DERIVED
+        ? 'ESTIMATED (OHLCV) · NOT L2'
+        : srcInfo.sourceType === SOURCE_TYPES.RECORDED_L2
+          ? 'RECORDED L2'
+          : srcInfo.sourceType === SOURCE_TYPES.OANDA_BOOK
+            ? 'OANDA % BOOK'
+            : `LIVE L2 · ${this.feed?.activeVenueList?.().join('·') || 'WS'}`;
+
+    const rangeTxt = leg && leg.hi > 0 && srcInfo.sourceType !== SOURCE_TYPES.UNAVAILABLE
+      ? ` · ${fmtUsdCompact(leg.lo)}–${fmtUsdCompact(leg.hi)}`
+      : '';
+    const line1 = `${sourceLabel}${rangeTxt}`;
+    const line2 = anchor.skewed
+      ? (cfg.snapDelayed ? `SNAPPED · FEED DELAYED ${fmtSkew(anchor.skewSec)}` : `CHART DELAYED ${fmtSkew(anchor.skewSec)} (NO BACKDATE)`)
+      : '';
+    const boxH = line2 ? 34 : 20;
     const y = mediaSize.height - bottomOffset - boxH;
     if (y < 40) return;
 
-    const lut = HEAT_PALETTES[leg.palette] || HEAT_PALETTES.thermal;
-    const gradW = 68;
-    const labelTxt = `${fmtUsdCompact(leg.lo)} → ${fmtUsdCompact(leg.hi)} · ${leg.venues}${leg.backdrop ? ' · EST BG' : ''}`;
+    const gradW = srcInfo.sourceType === SOURCE_TYPES.UNAVAILABLE ? 0 : 54;
     ctx.save();
     ctx.font = '600 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-    const textW = ctx.measureText(labelTxt).width;
-    const skewTxt = leg.skewed ? `LIVE BOOK · CHART DELAYED ${fmtSkew(leg.skewSec)}` : '';
-    const skewW = skewTxt ? ctx.measureText(skewTxt).width : 0;
-    const boxW = Math.min(mediaSize.width - 140, Math.max(gradW + textW + 22, skewW + 16));
+    const w1 = ctx.measureText(line1).width;
+    const w2 = line2 ? ctx.measureText(line2).width : 0;
+    const boxW = Math.min(mediaSize.width - 140, Math.max(gradW + w1 + (gradW ? 20 : 14), w2 + 14));
 
-    ctx.fillStyle = 'rgba(8, 10, 16, 0.76)';
-    ctx.strokeStyle = leg.skewed ? 'rgba(245, 158, 11, 0.42)' : 'rgba(255, 255, 255, 0.12)';
+    ctx.fillStyle = 'rgba(7, 10, 16, 0.80)';
+    ctx.strokeStyle = anchor.skewed
+      ? 'rgba(245, 158, 11, 0.45)'
+      : (srcInfo.sourceType === SOURCE_TYPES.UNAVAILABLE ? 'rgba(148,163,184,0.28)' : 'rgba(255,255,255,0.14)');
     ctx.lineWidth = 1;
-    if (typeof ctx.roundRect === 'function') {
-      ctx.beginPath();
-      ctx.roundRect(x, y, boxW, boxH, 5);
-      ctx.fill();
-      ctx.stroke();
-    } else {
-      ctx.fillRect(x, y, boxW, boxH);
-      ctx.strokeRect(x, y, boxW, boxH);
-    }
+    ctx.fillRect(x, y, boxW, boxH);
+    ctx.strokeRect(x, y, boxW, boxH);
 
-    const grad = ctx.createLinearGradient(x + 6, 0, x + 6 + gradW, 0);
-    for (let i = 0; i <= 5; i++) {
-      const idx = Math.round((i / 5) * 255) * 3;
-      grad.addColorStop(i / 5, `rgb(${lut[idx]},${lut[idx + 1]},${lut[idx + 2]})`);
+    ctx.beginPath();
+    ctx.rect(x + 1, y + 1, boxW - 2, boxH - 2);
+    ctx.clip();
+
+    if (gradW > 0) {
+      const lut = HEAT_PALETTES[leg?.palette || cfg.palette || 'bookmap'] || HEAT_PALETTES.bookmap;
+      const g = ctx.createLinearGradient(x + 5, 0, x + 5 + gradW, 0);
+      for (let i = 0; i <= 5; i++) {
+        const idx = Math.round((i / 5) * 255) * 3;
+        g.addColorStop(i / 5, `rgb(${lut[idx]},${lut[idx + 1]},${lut[idx + 2]})`);
+      }
+      ctx.fillStyle = g;
+      ctx.fillRect(x + 5, y + 6, gradW, 8);
     }
-    ctx.fillStyle = grad;
-    ctx.fillRect(x + 6, y + 7, gradW, 8);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#E2E8F0';
-    ctx.fillText(labelTxt, x + 6 + gradW + 7, y + 11);
-
-    if (leg.skewed) {
+    ctx.fillStyle = srcInfo.sourceType === SOURCE_TYPES.UNAVAILABLE ? '#CBD5E1' : '#F1F5F9';
+    ctx.fillText(line1, x + (gradW ? gradW + 11 : 7), y + 10);
+    if (line2) {
       ctx.fillStyle = '#FBBF24';
-      ctx.fillText(skewTxt, x + 7, y + 26);
+      ctx.fillText(line2, x + 7, y + 25);
+    }
+    ctx.restore();
+  }
+
+  _drawDebugHud(ctx, mediaSize) {
+    const d = this.debugMetrics;
+    const lines = [
+      `HM DEBUG · ${d.sourceType.toUpperCase()}`,
+      `obs:${d.loadedObs}  cells:${d.visibleCells}  ${d.renderMs}ms ${d.cacheHit ? 'CACHE' : 'DRAW'}`,
+      `step:${d.priceAgg.toPrecision(4)}  tAgg:${d.timeAgg || 'raw'}s  skew:${d.skewSec}s`,
+      `vis:${fmtUtcHms(d.visFromSec)}–${fmtUtcHms(d.visToSec)}`,
+      `px:${d.loPrice.toFixed(2)}–${d.hiPrice.toFixed(2)}`,
+      `replay:${d.replayTs ? fmtUtcHms(d.replayTs) : 'LIVE'}  upd:${d.lastUpdateAt ? fmtUtcHms(d.lastUpdateAt / 1000) : '—'}`,
+    ];
+    ctx.save();
+    ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const w = 248;
+    const h = lines.length * 13 + 10;
+    const x = 10;
+    const y = 58;
+    if (y + h > mediaSize.height - 20) { ctx.restore(); return; }
+    ctx.fillStyle = 'rgba(5, 8, 14, 0.86)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeRect(x, y, w, h);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillStyle = i === 0 ? '#38BDF8' : '#E2E8F0';
+      ctx.fillText(lines[i], x + 8, y + 6 + i * 13);
     }
     ctx.restore();
   }
@@ -1488,20 +1506,12 @@ export class OrderFlowLayer {
       const utc = bar.utcTime ?? (bar.time - (this.view.meta?.tzOffset || 0));
       const t = utc + (logical - Math.round(logical) + 0.5) * (this.view.tf?.sec || 60);
       sample = cols.findLast((c) => c.t <= t && t - c.t <= 15);
-      // If hovering inside the live right-edge projection bridge, show live resting book!
-      if (!sample && latest && logical >= bars.length - 1.5) {
-        sample = {
-          step: latest.step,
-          bids: latest.bids.map((r) => [r.p, r.usd]),
-          asks: latest.asks.map((r) => [r.p, r.usd]),
-        };
-      }
     }
     if (!sample) return;
 
     const sampleBids = Array.isArray(sample.bids) ? sample.bids.map(([p, usd]) => ({ p, usd })) : [...sample.bids].map(([p, usd]) => ({ p, usd }));
     const sampleAsks = Array.isArray(sample.asks) ? sample.asks.map(([p, usd]) => ({ p, usd })) : [...sample.asks].map(([p, usd]) => ({ p, usd }));
-    const step = sample.step || latest.step || 1;
+    const step = sample.step || latest?.step || 1;
     let hit = null;
     let minDiff = step * 1.4;
     for (const r of sampleBids) {
@@ -1515,12 +1525,7 @@ export class OrderFlowLayer {
 
     const prec = this.view.effectivePrecision?.() ?? this.view.meta?.precision ?? 2;
     const priceTxt = price.toFixed(Math.max(0, Math.min(6, prec)));
-    let timeTxt = '';
-    if (Number.isFinite(cross.time)) {
-      const dt = new Date(cross.time * 1000);
-      const pad = (n) => String(n).padStart(2, '0');
-      timeTxt = `${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}:${pad(dt.getUTCSeconds())}`;
-    }
+    const timeTxt = Number.isFinite(cross.time) ? fmtUtcHms(cross.time) : '';
     const volTxt = hit ? `Vol: ${isReplay ? '~' : ''}${fmtUsdCompact(hit.usd)} ${hit.side}` : 'Vol: —';
 
     ctx.save();
@@ -1528,26 +1533,17 @@ export class OrderFlowLayer {
     const boxH = timeTxt ? 50 : 36;
     const bx = cx + 14 + boxW > plotW ? Math.max(4, cx - boxW - 14) : cx + 14;
     const by = cy + 14 + boxH > mediaSize.height ? Math.max(4, cy - boxH - 14) : cy + 14;
-
     ctx.fillStyle = 'rgba(10, 14, 24, 0.92)';
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
     ctx.lineWidth = 1;
-    if (typeof ctx.roundRect === 'function') {
-      ctx.beginPath();
-      ctx.roundRect(bx, by, boxW, boxH, 6);
-      ctx.fill();
-      ctx.stroke();
-    } else {
-      ctx.fillRect(bx, by, boxW, boxH);
-      ctx.strokeRect(bx, by, boxW, boxH);
-    }
+    ctx.fillRect(bx, by, boxW, boxH);
+    ctx.strokeRect(bx, by, boxW, boxH);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.fillStyle = '#F8FAFC';
     ctx.fillText(priceTxt, bx + 8, by + 6);
-
     let yLine = by + 20;
     if (timeTxt) {
       ctx.font = '500 9px ui-monospace, SFMono-Regular, Menlo, monospace';
