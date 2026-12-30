@@ -21,6 +21,8 @@ import {
   renderOverviewHtml, renderSessionDetailHtml, renderAnalyticsFilterBarHtml,
   renderPerformanceTabHtml, renderDrawdownTabHtml, renderEducationHtml,
 } from './dash-views.js';
+import { computeReadinessReport, defaultReadinessRules, normalizeReadinessRules } from './readiness.js';
+import { renderReadinessTabHtml } from './readiness-view.js';
 import { getAiStatus, sendAiImproveChat, buildAnalyticsAiContext, renderAnalyticsAiHtml } from './ai-improve.js';
 import { bindAccountSettingsEvents, getActiveProfileDisplay, renderAccountSettingsHtml } from './account-settings.js';
 import { JournalController } from './journal-view.js';
@@ -180,6 +182,13 @@ export class BacktestDashboard {
     this.ddHelpOpen = false;
     this.railCollapsed = false;
     this.mobileRailOpen = false;
+    this.readinessUi = { rulesOpen: false, expandedBucket: null };
+    try {
+      const savedRules = JSON.parse(localStorage.getItem('tradereplay.readinessRules') || 'null');
+      this.readinessRules = savedRules ? normalizeReadinessRules(savedRules) : defaultReadinessRules();
+    } catch {
+      this.readinessRules = defaultReadinessRules();
+    }
 
     this.el = this._buildRoot();
     document.body.appendChild(this.el);
@@ -1888,6 +1897,19 @@ export class BacktestDashboard {
         ddHelpOpen: this.ddHelpOpen,
         money, svgIcon,
       });
+    } else if (this.analyticsTab === 'readiness') {
+      const report = computeReadinessReport(liveMode ? m.trades : filterData.trades, {
+        startBalance: am.startBalance,
+        breakevenThreshold: this.beThreshold,
+        timezone: this.filters.timezone || 'UTC',
+        rules: this.readinessRules,
+        modeBuckets: this._collectModeBuckets(),
+      });
+      analyticsBody = renderReadinessTabHtml({
+        report,
+        ui: this.readinessUi,
+        esc, money, svgIcon,
+      });
     } else if (this.analyticsTab === 'ai') {
       if (!this.aiStatus) getAiStatus().then((st) => { this.aiStatus = st; if (this.analyticsTab === 'ai') this.render(); });
       analyticsBody = renderAnalyticsAiHtml({ status: this.aiStatus, messages: this.aiMessages, busy: this.aiBusy, am });
@@ -1909,6 +1931,7 @@ export class BacktestDashboard {
       <div class="fxr-seg">
         <button class="fxr-seg-btn ${this.analyticsTab === 'performance' ? 'on' : ''}" data-seg="performance">${svgIcon('performance', 14)}<span>Performance</span></button>
         <button class="fxr-seg-btn ${this.analyticsTab === 'drawdown' ? 'on' : ''}" data-seg="drawdown">${svgIcon('drawdown', 14)}<span>Drawdown</span></button>
+        <button class="fxr-seg-btn ${this.analyticsTab === 'readiness' ? 'on' : ''}" data-seg="readiness">${svgIcon('award', 14)}<span>Readiness</span></button>
         ${this.mode === 'backtest' ? `<button class="fxr-seg-btn ${this.analyticsTab === 'simulation' ? 'on' : ''}" data-seg="simulation">${svgIcon('simulation', 14)}<span>Simulation</span></button>` : ''}
         <button class="fxr-seg-btn ai-improve-btn ${this.analyticsTab === 'ai' ? 'on' : ''}" data-seg="ai"><span>Ask AI to Improve</span></button>
       </div>
@@ -1916,11 +1939,102 @@ export class BacktestDashboard {
     `;
 
     this._bindAnalyticsEvents(main, am, filterData);
+    this._bindReadinessEvents(main);
     this._bindSimulationEvents(main, am);
     this._bindChartInteractivity(main);
     if (this.analyticsTab === 'ai') {
       this._bindAnalyticsAi(main, am);
     }
+  }
+
+  _collectModeBuckets() {
+    const btTrades = [];
+    const propTrades = [];
+    let btBal = 0;
+    let propBal = 0;
+    for (const s of (Array.isArray(this.sessions) ? this.sessions : [])) {
+      const bal = Number(s.balance) || 0;
+      const list = (Array.isArray(s.trades) ? s.trades : []).map((t) => ({
+        ...t,
+        sessionId: s.id,
+        sessionName: s.name,
+        strategy: t.strategy || s.strategy || '',
+      }));
+      if (s.mode === 'prop') {
+        propBal += bal;
+        propTrades.push(...list);
+      } else {
+        btBal += bal;
+        btTrades.push(...list);
+      }
+    }
+    const paperTrades = Array.isArray(this.paper?.trades) ? this.paper.trades : [];
+    const paperBal = Number(this.paper?.settings?.balance) || 0;
+    const mt5Deals = Array.isArray(this.mt5?.deals)
+      ? this.mt5.deals
+        .filter((d) => d && (d.pnl ?? d.profit) != null)
+        .map((d) => ({
+          ...d,
+          id: d.ticket ?? d.id,
+          symbol: d.symbol,
+          side: d.type ?? d.side ?? 'buy',
+          pnl: d.pnl ?? d.profit,
+          entryTime: d.entryTime ?? d.openTime ?? d.time,
+          exitTime: d.exitTime ?? d.closeTime ?? d.time,
+        }))
+      : [];
+    const mt5Bal = Number(this.mt5?.account?.balance) || 0;
+    return {
+      backtest: { trades: btTrades, startBalance: btBal },
+      prop: { trades: propTrades, startBalance: propBal },
+      paper: { trades: paperTrades, startBalance: paperBal },
+      mt5: { trades: mt5Deals, startBalance: mt5Bal },
+    };
+  }
+
+  _saveReadinessRules(next) {
+    this.readinessRules = normalizeReadinessRules(next);
+    try { localStorage.setItem('tradereplay.readinessRules', JSON.stringify(this.readinessRules)); } catch { /* ignore */ }
+    this.render();
+  }
+
+  _bindReadinessEvents(main) {
+    if (this.analyticsTab !== 'readiness') return;
+    main.querySelector('#rd-toggle-rules')?.addEventListener('click', () => {
+      this.readinessUi.rulesOpen = !this.readinessUi.rulesOpen;
+      this.render();
+    });
+    main.querySelectorAll('[data-rd-window]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this._saveReadinessRules({ ...this.readinessRules, windowMin: Number(btn.dataset.rdWindow) });
+      });
+    });
+    main.querySelectorAll('[data-rd-expand]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.rdExpand;
+        this.readinessUi.expandedBucket = this.readinessUi.expandedBucket === id ? null : id;
+        this.render();
+      });
+    });
+    main.querySelectorAll('[data-rd-sess]').forEach((btn) => {
+      btn.addEventListener('click', () => btn.classList.toggle('on'));
+    });
+    main.querySelector('#rd-save-rules')?.addEventListener('click', () => {
+      const val = (id) => main.querySelector(id)?.value;
+      const sessions = [...main.querySelectorAll('[data-rd-sess].on')].map((el) => el.dataset.rdSess);
+      this._saveReadinessRules({
+        ...this.readinessRules,
+        windowMin: Number(val('#rd-opt-window')),
+        sampleTarget: Number(val('#rd-opt-sample')),
+        outlierCount: Number(val('#rd-opt-outlier')),
+        maxTradesPerDay: Number(val('#rd-opt-maxday')),
+        dailyLossPct: Number(val('#rd-opt-dailyloss')),
+        tiltRiskMultiple: Number(val('#rd-opt-tilt')),
+        minCompliancePct: Number(val('#rd-opt-compliance')),
+        requireSl: Boolean(main.querySelector('#rd-opt-sl')?.checked),
+        allowedSessions: sessions.length ? sessions : ['asia', 'london', 'newyork', 'out'],
+      });
+    });
   }
 
   _bindAnalyticsAi(main, am) {
