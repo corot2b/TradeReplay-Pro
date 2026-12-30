@@ -30,7 +30,7 @@ const EXCHANGE_INFO_TTL = 60 * 60 * 1000;
 const SNAPSHOT_CAP = 360;      // rolling depth columns kept per symbol
 const TRADE_CAP = 500;         // rolling big trade prints kept per symbol
 const LIQ_PRINT_CAP = 120;     // real live forced-liquidation prints
-const DEFAULT_SNAP_MS = 2000;  // snapshot sampling cadence (2s => ~12min rolling live history per 360 cols)
+const DEFAULT_SNAP_MS = 1000;  // 1s real L2 snapshot cadence for crisp Bookmap tape resolution
 
 // Explicit cross-market mappings for traditional symbols to live centralized perpetual order books.
 const PROXY_MAP = {

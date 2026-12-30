@@ -377,7 +377,7 @@ export class OrderFlowLayer {
   requestUpdate() { this.request?.(); }
 
   _hasAnyEnabled(cfg) {
-    return !!(cfg.liquidity || cfg.liquidation || cfg.bubbles || cfg.delta || cfg.zones || cfg.sideBars || cfg.debugHud || cfg.microEvents || cfg.cvdLine);
+    return !!(cfg.liquidity || cfg.liquidation || cfg.bubbles || cfg.delta || cfg.zones || cfg.sideBars || cfg.debugHud || cfg.microEvents || cfg.cvdLine || cfg.liveTape);
   }
 
   _visibleBounds(mediaSize) {
@@ -533,6 +533,14 @@ export class OrderFlowLayer {
       const panelW = cfg.sideBars ? this._panelWidth(mediaSize) : 0;
       const plotW = Math.max(64, mediaSize.width - panelW);
       const srcInfo = this._activeSnapshots(inReplay, rs, cutoffSec);
+
+      // Dedicated Full-Width Bookmap Live Tape Foreground (same Y-scale for tape, BBO, bubbles & COB!)
+      if (cfg.liveTape && !inReplay && srcInfo.snaps.length) {
+        this._drawLiveTapeForeground(ctx, mediaSize, plotW, panelW, cfg, srcInfo);
+        if (cfg.debugHud) this._drawDebugHud(ctx, mediaSize);
+        return;
+      }
+
       const anchor = inReplay
         ? { skewed: false, skewSec: 0, shiftSec: 0, lastUtc, latestT: cutoffSec }
         : computeLiveTimeAnchor(srcInfo.snaps, bars, tfSec, tzOffset, cfg.snapDelayed === true);
@@ -543,6 +551,21 @@ export class OrderFlowLayer {
       let priceAgg = 0;
       let timeAgg = 0;
       let cacheHit = false;
+
+      // 0) Dedicated Real-Time Bookmap Tape Mode (fast 1s x-axis, tight auto-scaled Y-axis)
+      if (cfg.liveTape && !inReplay && srcInfo.snaps.length) {
+        this._drawLiveTapeBackdrop(ctx, mediaSize, plotW, cfg, srcInfo);
+        this.debugMetrics = {
+          ...this.debugMetrics,
+          sourceType: srcInfo.sourceType,
+          loadedObs: srcInfo.snaps.length,
+          replayTs: null,
+          lastUpdateAt: this.feed?.lastUpdateAt || 0,
+          renderMs: Number(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0).toFixed(2)),
+          skewSec: 0,
+        };
+        return;
+      }
 
       // 1) Crisp Real L2 Heatmap (live_l2 / recorded_l2 / oanda_book)
       if (cfg.liquidity && srcInfo.snaps.length) {
@@ -556,24 +579,34 @@ export class OrderFlowLayer {
         this._drawOptInOhlcvReplay(ctx, mediaSize, plotW, bounds, cfg, srcInfo.legacyReplayCols);
       }
 
-      // 2) Honest delayed-feed gap band (when chart bar feed lags behind real-time L2 clock!)
+      // 2) Honest delayed-feed gap band (positioned cleanly so it NEVER overlaps SMC OB labels!)
       if (!inReplay && cfg.liquidity && anchor.skewed && !cfg.snapDelayed) {
         const lastBarX = tMap.xAtUtc(lastUtc + tfSec);
         if (Number.isFinite(lastBarX) && lastBarX < plotW - 10) {
           const xStart = Math.max(0, lastBarX);
           ctx.save();
-          ctx.fillStyle = 'rgba(245, 158, 11, 0.04)';
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.035)';
           ctx.fillRect(xStart, 0, plotW - xStart, mediaSize.height);
-          ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.34)';
           ctx.setLineDash([4, 4]);
           ctx.beginPath();
           ctx.moveTo(Math.round(xStart) + 0.5, 0);
           ctx.lineTo(Math.round(xStart) + 0.5, mediaSize.height);
           ctx.stroke();
           ctx.setLineDash([]);
-          ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
-          ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
-          ctx.fillText(`NO CANDLES · CHART DELAYED ${fmtSkew(anchor.skewSec)}`, Math.min(plotW - 210, xStart + 8), 16);
+          const tag = `DELAYED ${fmtSkew(anchor.skewSec)}`;
+          ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+          const tw = ctx.measureText(tag).width + 12;
+          const tx = Math.min(plotW - tw - 4, xStart + 6);
+          const ty = Math.max(36, mediaSize.height - ((cfg.delta || cfg.cvdLine) ? 86 : 36));
+          ctx.fillStyle = 'rgba(15, 12, 8, 0.86)';
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.45)';
+          ctx.lineWidth = 1;
+          ctx.fillRect(tx, ty, tw, 17);
+          ctx.strokeRect(tx, ty, tw, 17);
+          ctx.fillStyle = '#FBBF24';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tag, tx + 6, ty + 8.5);
           ctx.restore();
         }
       }
@@ -714,8 +747,10 @@ export class OrderFlowLayer {
     const lutBid = HEAT_PALETTES.bidSplit;
     const lutAsk = HEAT_PALETTES.askSplit;
     const sampleCellH = Math.max(1, aggStep * bounds.pxPerPrice * scaleY);
-    // Razor-sharp Bookmap horizontal striations: tiny gap between levels when zoomed in!
-    const yInset = sampleCellH >= 5 ? 0.65 * scaleY : (sampleCellH >= 3 ? 0.35 * scaleY : 0);
+    // Razor-sharp Bookmap striations when zoomed in; gapless solid rows when zoomed out (no confetti dots!)
+    const yInset = sampleCellH >= 7 * scaleY ? 0.6 * scaleY : 0;
+    const minBarH = sampleCellH >= 7 * scaleY ? 1 : Math.max(1.5 * scaleY, sampleCellH);
+    const minBarW = rawVis.length <= 4 ? 3.5 * scaleX : 0.4;
 
     let cellCount = 0;
     for (let i = 0; i < prepared.length; i++) {
@@ -725,8 +760,8 @@ export class OrderFlowLayer {
       const sx1 = tMap.xAtUtc(col.endT);
       if (sx0 == null || sx1 == null) continue;
       const x0 = Math.max(0, sx0) * scaleX;
-      const x1 = Math.min(plotW, Math.max(sx0 + 1.5, sx1)) * scaleX;
-      const w = x1 - x0;
+      const x1 = Math.min(plotW, Math.max(sx0 + (rawVis.length <= 4 ? 3.5 : 1.5), sx1)) * scaleX;
+      const w = Math.max(minBarW, x1 - x0);
       if (w <= 0.4 || x1 < 0 || x0 > plotW * scaleX) continue;
 
       for (let r = 0; r < rows.length; r++) {
@@ -737,7 +772,7 @@ export class OrderFlowLayer {
         const yBotM = bounds.yAt(row.p - aggStep * 0.5);
         if (yTopM == null || yBotM == null) continue;
         const y0 = Math.min(yTopM, yBotM) * scaleY + yInset;
-        const h = Math.max(1, Math.abs(yBotM - yTopM) * scaleY - yInset * 2);
+        const h = Math.max(minBarH, Math.abs(yBotM - yTopM) * scaleY - yInset * 2);
 
         const lut = bidAskSplit ? (row.bidUsd >= row.askUsd ? lutBid : lutAsk) : lutMain;
         const idx = Math.min(255, Math.max(0, Math.round(n * 255))) * 3;
@@ -900,6 +935,14 @@ export class OrderFlowLayer {
       const panelW = cfg.sideBars ? this._panelWidth(mediaSize) : 0;
       const plotW = Math.max(64, mediaSize.width - panelW);
       const srcInfo = this._activeSnapshots(inReplay, rs, cutoffSec);
+
+      // Dedicated Full-Width Bookmap Live Tape Foreground (same Y-scale for tape, BBO, bubbles & COB!)
+      if (cfg.liveTape && !inReplay && srcInfo.snaps.length) {
+        this._drawLiveTapeForeground(ctx, mediaSize, plotW, panelW, cfg, srcInfo);
+        if (cfg.debugHud) this._drawDebugHud(ctx, mediaSize);
+        return;
+      }
+
       const anchor = inReplay
         ? { skewed: false, skewSec: 0, shiftSec: 0, lastUtc, latestT: cutoffSec }
         : computeLiveTimeAnchor(srcInfo.snaps, bars, tfSec, tzOffset, cfg.snapDelayed === true);
@@ -1061,6 +1104,228 @@ export class OrderFlowLayer {
     ctx.restore();
   }
 
+  _tapeViewport(snaps, cfg, plotW, height) {
+    const latest = snaps[snaps.length - 1];
+    const windowSec = cfg.timeAggSec >= 60 ? 3600 : cfg.timeAggSec >= 15 ? 900 : cfg.timeAggSec >= 5 ? 360 : 180;
+    const toT = latest.t + 4;
+    const fromT = toT - windowSec;
+    const loIdx = Math.max(0, lowerBoundTime(snaps, fromT - 6));
+    const vis = snaps.slice(loIdx);
+    let minP = Infinity;
+    let maxP = -Infinity;
+    for (const s of vis) {
+      if (s.mid > 0) {
+        if (s.mid < minP) minP = s.mid;
+        if (s.mid > maxP) maxP = s.mid;
+      }
+    }
+    const mid = latest.mid || ((minP + maxP) * 0.5) || 100;
+    const halfMove = Number.isFinite(minP) && maxP > minP ? (maxP - minP) * 0.8 : 0;
+    const spreadPad = latest.bestBid && latest.bestAsk ? Math.max(0, latest.bestAsk - latest.bestBid) * 28 : 0;
+    const halfSpan = Math.max(mid * 0.0018, halfMove + mid * 0.0012, spreadPad, (latest.step || 0.5) * 18);
+    const lo = mid - halfSpan;
+    const hi = mid + halfSpan;
+    const span = hi - lo;
+    const xAt = (t) => ((t - fromT) / windowSec) * plotW;
+    const yAt = (p) => ((hi - p) / span) * height;
+    return { fromT, toT, windowSec, vis, mid, lo, hi, span, pxPerPrice: height / span, xAt, yAt };
+  }
+
+  _drawLiveTapeBackdrop(ctx, mediaSize, plotW, cfg, srcInfo) {
+    const H = mediaSize.height;
+    ctx.save();
+    ctx.fillStyle = '#05080F';
+    ctx.fillRect(0, 0, plotW, H);
+    ctx.restore();
+    this._tapeState = this._tapeViewport(srcInfo.snaps, cfg, plotW, H);
+    const tv = this._tapeState;
+
+    // Subtle time/price grid
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 6; i++) {
+      const gx = Math.round((plotW * i) / 6) + 0.5;
+      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
+      const gy = Math.round((H * i) / 6) + 0.5;
+      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(plotW, gy); ctx.stroke();
+    }
+    ctx.restore();
+
+    const baseStep = srcInfo.snaps[srcInfo.snaps.length - 1].step || 0.5;
+    const aggStep = chooseLodPriceStep(baseStep, cfg.binDensity, tv.pxPerPrice);
+    const maxGapSec = 8;
+    const cols = aggregateSnapshotsByTime(tv.vis, 0, maxGapSec);
+    const usdSample = [];
+    const prepared = [];
+    for (const col of cols) {
+      const rows = aggregateLevelsByPrice(col, aggStep, {
+        loPrice: tv.lo,
+        hiPrice: tv.hi,
+        showBids: cfg.showBids !== false,
+        showAsks: cfg.showAsks !== false,
+        minLiqUsd: cfg.minLiqUsd || 0,
+        maxLiqUsd: cfg.maxLiqUsd || 0,
+      });
+      for (const r of rows) usdSample.push(r.totalUsd);
+      prepared.push({ col, rows });
+    }
+    const scale = computeHeatScale(usdSample, {
+      cutoffPct: (cfg.cutoff ?? 24) / 100,
+      highPct: 0.97,
+      contrast: (cfg.contrast ?? 130) / 100,
+      prevCap: this._emaCap,
+      normMode: cfg.normMode || 'percentile_log',
+      maxCapOverride: cfg.maxLiqUsd || 0,
+      minLiqUsd: cfg.minLiqUsd || 0,
+    });
+    if (!cfg.maxLiqUsd) this._emaCap = scale.hi;
+
+    const palette = cfg.palette || 'bookmap';
+    const lutMain = HEAT_PALETTES[palette] || HEAT_PALETTES.bookmap;
+    const lutBid = HEAT_PALETTES.bidSplit;
+    const lutAsk = HEAT_PALETTES.askSplit;
+    const bidAskSplit = Boolean(cfg.bidAskSplit);
+    const opacity = Math.max(0.2, Math.min(0.96, (cfg.opacity ?? 88) / 100));
+    const cellH = Math.max(1.5, aggStep * tv.pxPerPrice);
+    const yInset = cellH >= 5 ? 0.5 : 0;
+
+    let cells = 0;
+    for (const { col, rows } of prepared) {
+      const x0 = Math.max(0, tv.xAt(col.t));
+      const x1 = Math.min(plotW, Math.max(x0 + 2, tv.xAt(col.endT)));
+      const w = x1 - x0;
+      if (w <= 0) continue;
+      for (const row of rows) {
+        const n = scale.norm(row.totalUsd);
+        if (n < 0.04) continue;
+        const y0 = tv.yAt(row.p + aggStep * 0.5) + yInset;
+        const h = Math.max(1.5, cellH - yInset * 2);
+        const lut = bidAskSplit ? (row.bidUsd >= row.askUsd ? lutBid : lutAsk) : lutMain;
+        const idx = Math.min(255, Math.max(0, Math.round(n * 255))) * 3;
+        const a = Math.min(0.98, opacity * (0.18 + 0.82 * Math.pow(n, 0.68)));
+        ctx.fillStyle = `rgba(${lut[idx]},${lut[idx + 1]},${lut[idx + 2]},${a.toFixed(3)})`;
+        ctx.fillRect(x0, y0, w, h);
+        cells++;
+      }
+    }
+    this._tapeScale = { lo: scale.lo, hi: scale.hi, palette, cells, aggStep };
+  }
+
+  _drawLiveTapeForeground(ctx, mediaSize, plotW, panelW, cfg, srcInfo) {
+    const H = mediaSize.height;
+    const tv = this._tapeState || this._tapeViewport(srcInfo.snaps, cfg, plotW, H);
+    const latest = srcInfo.snaps[srcInfo.snaps.length - 1];
+
+    // Stepped Best Bid / Best Ask lines
+    const stroke = (key, color) => {
+      ctx.beginPath();
+      let started = false;
+      let prevT = 0;
+      let prevY = null;
+      for (const s of tv.vis) {
+        const p = s[key];
+        if (!Number.isFinite(p)) { started = false; continue; }
+        const x = tv.xAt(s.t);
+        const y = tv.yAt(p);
+        if (!started || s.t - prevT > 8) { ctx.moveTo(x, y); started = true; }
+        else { ctx.lineTo(x, prevY ?? y); ctx.lineTo(x, y); }
+        prevT = s.t; prevY = y;
+      }
+      ctx.strokeStyle = color; ctx.lineWidth = 1.4; ctx.stroke();
+    };
+    ctx.save();
+    if (cfg.showAsks !== false) stroke('bestAsk', '#FB7185');
+    if (cfg.showBids !== false) stroke('bestBid', '#34D399');
+    ctx.restore();
+
+    // Real aggressive trade bubbles riding directly on BBO
+    const trades = (this.feed?.trades || []).filter((tr) => tr.t >= tv.fromT && tr.t <= tv.toT && tr.chartPrice >= tv.lo && tr.chartPrice <= tv.hi);
+    if (trades.length && cfg.bubbles !== false) {
+      const refs = this.feed?.tradeWindow || trades.map((x) => x.usd);
+      ctx.save();
+      for (const tr of trades) {
+        const x = tv.xAt(tr.t);
+        const y = tv.yAt(tr.chartPrice);
+        const r = computeBubbleRadius(tr.usd, refs);
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = tr.isBuy ? 'rgba(16,185,129,0.85)' : 'rgba(225,48,72,0.85)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Price labels along left edge of tape (independent zoomed-in Y-scale!)
+    const prec = this.view.effectivePrecision?.() ?? this.view.meta?.precision ?? 2;
+    ctx.save();
+    ctx.font = '600 8px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (let i = 1; i < 6; i++) {
+      const gy = (H * i) / 6;
+      const gp = tv.hi - (tv.span * i) / 6;
+      ctx.fillStyle = 'rgba(148,163,184,0.85)';
+      ctx.fillText(gp.toFixed(Math.max(0, Math.min(5, prec))), 6, gy);
+    }
+    const midY = tv.yAt(tv.mid);
+    if (midY >= 20 && midY <= H - 20) {
+      const mTxt = tv.mid.toFixed(Math.max(0, Math.min(5, prec)));
+      const mw = ctx.measureText(mTxt).width + 10;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+      ctx.fillRect(plotW - mw - 3, midY - 7.5, mw, 15);
+      ctx.strokeRect(plotW - mw - 3, midY - 7.5, mw, 15);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillText(mTxt, plotW - 8, midY + 0.5);
+    }
+    ctx.restore();
+
+    // Time labels along bottom of tape
+    ctx.save();
+    ctx.font = '600 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillStyle = '#94A3B8';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    for (let i = 1; i < 6; i++) {
+      const gx = (plotW * i) / 6;
+      const t = tv.fromT + (tv.windowSec * i) / 6;
+      ctx.fillText(fmtUtcHms(t), gx, H - 4);
+    }
+
+    // Compact live tape banner
+    const txt = `BOOKMAP TAPE · ${this.feed?.activeVenueList?.().join('·') || 'LIVE L2'} · ${tv.vis.length} obs · ${tv.windowSec}s`;
+    const tw = ctx.measureText(txt).width + 14;
+    ctx.fillStyle = 'rgba(5,8,15,0.86)';
+    ctx.strokeStyle = 'rgba(56,189,248,0.4)';
+    ctx.fillRect(8, 36, tw, 18);
+    ctx.strokeRect(8, 36, tw, 18);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillText(txt, 15, 45);
+    ctx.restore();
+
+    // Synchronized right-edge COB panel locked to tape's exact Y-scale!
+    if (cfg.sideBars && latest) {
+      this._drawProfilePanel(
+        ctx,
+        mediaSize,
+        { lo: tv.lo, hi: tv.hi, span: tv.span, pxPerPrice: tv.pxPerPrice, yAt: tv.yAt },
+        srcInfo,
+        { logicalToUtc: () => latest.t, visFromLogical: 0, visToLogical: 0, lastUtc: latest.t },
+        false,
+        null,
+        panelW,
+        { ...cfg, showSvp: false },
+      );
+    }
+  }
+
   _drawProfilePanel(ctx, mediaSize, bounds, srcInfo, tMap, inReplay, rs, panelW, cfg) {
     const xRight = mediaSize.width;
     const xLeft = xRight - panelW;
@@ -1083,10 +1348,10 @@ export class OrderFlowLayer {
     }
 
     ctx.save();
-    // Clean matte translucent sidebar matching Bookmap COB|SVP panel
-    ctx.fillStyle = 'rgba(7, 10, 16, 0.78)';
+    // Solid matte sidebar hides SMC dashed lines behind depth numbers cleanly
+    ctx.fillStyle = 'rgba(7, 10, 16, 0.95)';
     ctx.fillRect(xLeft, 0, panelW, H);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(Math.round(xLeft) + 0.5, 0);
@@ -1177,42 +1442,52 @@ export class OrderFlowLayer {
       ctx.setLineDash([]);
     }
 
-    // Non-overlapping numeric peak labels avoiding mid/price badge & header/footer
+    // Label ONLY significant walls (>=14% of cap, max 7 per side) inside clean dark pills
     const usedY = midY != null ? [midY] : [];
+    const labelFloor = maxCap * 0.14;
     ctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    const peaks = [...rows].sort((a, b) => b.totalUsd - a.totalUsd);
+    const peaks = [...rows]
+      .filter((r) => r.totalUsd >= labelFloor)
+      .sort((a, b) => b.totalUsd - a.totalUsd);
+    let askLabels = 0;
+    let bidLabels = 0;
     for (const r of peaks) {
+      const isAskSide = midY != null ? r.p >= snap.mid : false;
+      if (isAskSide && askLabels >= 6) continue;
+      if (!isAskSide && bidLabels >= 6) continue;
       const y = bounds.yAt(r.p);
-      if (y == null || y < 24 || y > H - 34) continue;
-      if (usedY.some((u) => Math.abs(u - y) < 28)) continue;
+      if (y == null || y < 24 || y > H - 36) continue;
+      if (usedY.some((u) => Math.abs(u - y) < 24)) continue;
       usedY.push(y);
+      if (isAskSide) askLabels++; else bidLabels++;
       const txt = fmtUsdCompact(r.totalUsd);
-      ctx.strokeStyle = 'rgba(0,0,0,0.88)';
-      ctx.lineWidth = 2.4;
-      ctx.strokeText(txt, xRight - 4, y);
-      ctx.fillStyle = '#F8FAFC';
-      ctx.fillText(txt, xRight - 4, y);
+      const tw = ctx.measureText(txt).width + 6;
+      ctx.fillStyle = 'rgba(7, 10, 16, 0.82)';
+      ctx.fillRect(xRight - tw - 2, y - 6.5, tw, 13);
+      ctx.fillStyle = isAskSide ? '#FECDD3' : '#A7F3D0';
+      ctx.fillText(txt, xRight - 5, y + 0.5);
     }
 
-    // Footer Imbalance & Total Bid / Ask Depth
+    // Footer Imbalance & Total Bid / Ask Depth (clean non-overlapping padding)
     const totBid = snap.totalBidUsd || 0;
     const totAsk = snap.totalAskUsd || 0;
     const sum = totBid + totAsk;
     const bidPct = sum > 0 ? Math.round((totBid / sum) * 100) : 50;
-    ctx.fillStyle = 'rgba(7, 10, 16, 0.92)';
-    ctx.fillRect(xLeft + 1, H - 26, panelW - 1, 26);
+    ctx.fillStyle = 'rgba(7, 10, 16, 0.98)';
+    ctx.fillRect(xLeft + 1, H - 28, panelW - 1, 28);
     ctx.fillStyle = '#10B981';
-    ctx.fillRect(xLeft + 4, H - 22, ((panelW - 8) * bidPct) / 100, 3);
+    ctx.fillRect(xLeft + 5, H - 23, ((panelW - 10) * bidPct) / 100, 3);
     ctx.fillStyle = '#EF4444';
-    ctx.fillRect(xLeft + 4 + ((panelW - 8) * bidPct) / 100, H - 22, ((panelW - 8) * (100 - bidPct)) / 100, 3);
+    ctx.fillRect(xLeft + 5 + ((panelW - 10) * bidPct) / 100, H - 23, ((panelW - 10) * (100 - bidPct)) / 100, 3);
+    ctx.font = '700 7.5px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'left';
     ctx.fillStyle = '#6EE7B7';
-    ctx.fillText(`${fmtUsdCompact(totBid)}`, xLeft + 4, H - 10);
+    ctx.fillText(fmtUsdCompact(totBid), xLeft + 5, H - 10);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#FDA4AF';
-    ctx.fillText(`${fmtUsdCompact(totAsk)}`, xRight - 4, H - 10);
+    ctx.fillText(fmtUsdCompact(totAsk), xRight - 5, H - 10);
 
     ctx.restore();
   }

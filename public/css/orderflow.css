@@ -414,6 +414,22 @@
 [data-theme="light"] .of-tab.on { background: #FFFFFF; color: #09090B; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
 [data-theme="light"] .of-select,
 [data-theme="light"] .of-num-grid input { background: #FFFFFF; color: #18181B; border-color: rgba(0,0,0,0.14); }
+.of-live-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  background: rgba(245, 158, 11, 0.10);
+  color: #FCD34D;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.of-live-switch:hover { background: rgba(245, 158, 11, 0.18); }
+.of-live-switch b { color: #FFFFFF; white-space: nowrap; }
 .of-sliders label {
   display: flex;
   flex-direction: column;

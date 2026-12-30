@@ -16,6 +16,7 @@ export const DEFAULT_ORDERFLOW_CFG = () => ({
   microEvents: false,    // Evidence-based walls/pull/stack/absorb/migration/cancel-watch (L2 only)
   sideBars: true,        // Right-edge synchronized bid/ask order-book profile
   showSvp: false,        // Visible-range OHLCV Volume-at-Price (distinct from L2 depth)
+  liveTape: false,       // Full-width real-time Bookmap Tape (1s x-axis, auto-scaled Y!)
   showBids: true,        // Bid-side resting liquidity visibility
   showAsks: true,        // Ask-side resting liquidity visibility
   bidAskSplit: false,    // Separate emerald/crimson hue ramp for bids vs asks
@@ -57,6 +58,7 @@ export function normalizeOrderFlowCfg(raw = {}) {
     microEvents: !!raw.microEvents,
     sideBars: raw.sideBars !== false,
     showSvp: !!raw.showSvp,
+    liveTape: !!raw.liveTape,
     showBids: raw.showBids !== false,
     showAsks: raw.showAsks !== false,
     bidAskSplit: !!raw.bidAskSplit,
@@ -86,7 +88,7 @@ export function normalizeOrderFlowCfg(raw = {}) {
 }
 
 export function isOrderFlowActive(cfg) {
-  return !!(cfg?.liquidity || cfg?.liquidation || cfg?.bubbles || cfg?.delta || cfg?.cvdLine || cfg?.zones || cfg?.microEvents || cfg?.domLadder || cfg?.debugHud);
+  return !!(cfg?.liquidity || cfg?.liquidation || cfg?.bubbles || cfg?.delta || cfg?.cvdLine || cfg?.zones || cfg?.microEvents || cfg?.domLadder || cfg?.debugHud || cfg?.liveTape);
 }
 
 const PRESETS = {
@@ -596,6 +598,7 @@ export function initOrderFlowMenu({ button, menu, getView }) {
       </div>
 
       <div class="of-inline-toggles">
+        <button type="button" class="of-chip ${cfg.liveTape ? 'on' : ''}" data-of-toggle="liveTape" title="Full-width real-time Bookmap Tape view (1s axis)">Live Tape</button>
         <button type="button" class="of-chip ${cfg.sideBars ? 'on' : ''}" data-of-toggle="sideBars" title="Right-edge bid/ask order-book profile">Profile</button>
         <button type="button" class="of-chip ${cfg.showSvp ? 'on' : ''}" data-of-toggle="showSvp" title="Overlay visible-range OHLCV volume profile">SVP</button>
         <button type="button" class="of-chip ${cfg.cvdLine ? 'on' : ''}" data-of-toggle="cvdLine" title="Cumulative volume delta line">CVD</button>
@@ -606,6 +609,10 @@ export function initOrderFlowMenu({ button, menu, getView }) {
         <button type="button" class="of-chip ${cfg.bidAskSplit ? 'on' : ''}" data-of-toggle="bidAskSplit" title="Distinct bid/ask color hues">Split Hue</button>
         <button type="button" class="of-chip ${cfg.legend ? 'on' : ''}" data-of-toggle="legend" title="Data source & scale pill">Legend</button>
       </div>
+      ${!s.inReplay && s.target?.isProxy && s.target?.venues?.binanceF ? `
+        <button type="button" class="of-live-switch" data-of-switch-sym="BINANCEF:${esc(s.target.venues.binanceF)}">
+          <span>Chart feed is delayed? Switch to live</span><b>${esc(s.target.venues.binanceF)} →</b>
+        </button>` : ''}
 
       <div class="of-controls">
         <div class="of-group-row">
@@ -762,6 +769,13 @@ export function initOrderFlowMenu({ button, menu, getView }) {
   menu.addEventListener('click', (e) => {
     const ctrl = getView()?.orderflow;
     if (!ctrl) return;
+    const switchSym = e.target.closest('[data-of-switch-sym]')?.dataset.ofSwitchSym;
+    if (switchSym) {
+      ctrl.view?.setSymbol?.(switchSym);
+      close();
+      return;
+    }
+
     const nextTab = e.target.closest('[data-of-tab]')?.dataset.ofTab;
     if (nextTab) { activePane = nextTab; render(); return; }
 
